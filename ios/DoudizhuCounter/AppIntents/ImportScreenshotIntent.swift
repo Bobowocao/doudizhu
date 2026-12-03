@@ -93,6 +93,24 @@ struct DoudizhuAppShortcuts: AppShortcutsProvider {
             shortTitle: "重置记牌器",
             systemImageName: "arrow.counterclockwise"
         )
+        AppShortcut(
+            intent: ToggleCounterPiPDisplayIntent(),
+            phrases: [
+                "用\(.applicationName)切换记牌器显示",
+                "隐藏或唤醒\(.applicationName)画中画",
+            ],
+            shortTitle: "切换记牌器显示",
+            systemImageName: "pip.swap"
+        )
+        AppShortcut(
+            intent: ToggleCounterPiPDisguiseIntent(),
+            phrases: [
+                "用\(.applicationName)切换记牌器伪装模式",
+                "切换\(.applicationName)伪装显示",
+            ],
+            shortTitle: "切换伪装模式",
+            systemImageName: "eye.slash"
+        )
     }
 }
 #endif

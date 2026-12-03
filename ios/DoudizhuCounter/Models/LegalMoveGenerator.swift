@@ -4,6 +4,260 @@
 //
 import Foundation
 
+enum DoudizhuMoveFormatter {
+    static func visualRankTitle(_ rank: CardRank) -> String {
+        switch rank {
+        case .bigJoker: return "大王"
+        case .smallJoker: return "小王"
+        default: return rank.displayTitle
+        }
+    }
+
+    static func spokenRank(_ rank: CardRank) -> String {
+        switch rank {
+        case .three: return "三"
+        case .four: return "四"
+        case .five: return "五"
+        case .six: return "六"
+        case .seven: return "七"
+        case .eight: return "八"
+        case .nine: return "九"
+        case .ten: return "十"
+        case .jack: return "勾"
+        case .queen: return "圈"
+        case .king: return "K"
+        case .ace: return "尖"
+        case .two: return "二"
+        case .smallJoker: return "小王"
+        case .bigJoker: return "大王"
+        }
+    }
+
+    static func rankWithPower(_ power: Int) -> CardRank? {
+        CardRank.allCases.first(where: { $0.power == power })
+    }
+
+    static func airplaneBodyRanks(for play: HandPlay) -> [CardRank] {
+        guard play.sequenceLength > 0 else { return [play.mainRank] }
+        return (0..<play.sequenceLength).compactMap { rankWithPower(play.mainPower + $0) }
+    }
+
+    static func extractFourWithTwoSinglesKickers(for play: HandPlay) -> [CardRank] {
+        var rem = LegalMoveGenerator.countMap(from: play.cards)
+        rem[play.mainRank] = max(0, (rem[play.mainRank] ?? 0) - 4)
+        var kickers: [CardRank] = []
+        for rank in CardRank.allCases where (rem[rank] ?? 0) > 0 {
+            kickers.append(contentsOf: repeatElement(rank, count: rem[rank] ?? 0))
+        }
+        return kickers.sorted { $0.power > $1.power }
+    }
+
+    static func extractFourWithTwoPairsKickers(for play: HandPlay) -> [CardRank] {
+        var rem = LegalMoveGenerator.countMap(from: play.cards)
+        rem[play.mainRank] = max(0, (rem[play.mainRank] ?? 0) - 4)
+        var pairs: [CardRank] = []
+        for rank in CardRank.allCases {
+            let count = rem[rank] ?? 0
+            if count >= 2 {
+                pairs.append(contentsOf: repeatElement(rank, count: count / 2))
+            }
+        }
+        return pairs.sorted { $0.power > $1.power }
+    }
+
+    static func extractAirplaneSingleWings(for play: HandPlay) -> [CardRank] {
+        var rem = LegalMoveGenerator.countMap(from: play.cards)
+        for rank in airplaneBodyRanks(for: play) {
+            rem[rank] = max(0, (rem[rank] ?? 0) - 3)
+        }
+        var wings: [CardRank] = []
+        for rank in CardRank.allCases where (rem[rank] ?? 0) > 0 {
+            wings.append(contentsOf: repeatElement(rank, count: rem[rank] ?? 0))
+        }
+        return wings.sorted { $0.power < $1.power }
+    }
+
+    static func extractAirplanePairWings(for play: HandPlay) -> [CardRank] {
+        var rem = LegalMoveGenerator.countMap(from: play.cards)
+        for rank in airplaneBodyRanks(for: play) {
+            rem[rank] = max(0, (rem[rank] ?? 0) - 3)
+        }
+        var pairs: [CardRank] = []
+        for rank in CardRank.allCases {
+            let count = rem[rank] ?? 0
+            if count >= 2 {
+                pairs.append(contentsOf: repeatElement(rank, count: count / 2))
+            }
+        }
+        return pairs.sorted { $0.power < $1.power }
+    }
+
+    static func visualLabel(for play: HandPlay) -> String {
+        let main = play.mainRank.displayTitle
+        switch play.handType {
+        case .rocket:
+            return "王炸"
+        case .bomb:
+            return "炸弹\(main)"
+        case .single:
+            if play.mainRank == .bigJoker || play.mainRank == .smallJoker {
+                return visualRankTitle(play.mainRank)
+            }
+            return "单\(main)"
+        case .pair:
+            return "对\(main)"
+        case .triple:
+            return "三\(main)"
+        case .tripleWithSingle:
+            let kicker = play.cards.first(where: { $0 != play.mainRank }) ?? play.mainRank
+            return "三\(main)带\(visualRankTitle(kicker))"
+        case .tripleWithPair:
+            let kicker = play.cards.first(where: { $0 != play.mainRank }) ?? play.mainRank
+            return "三\(main)带对\(visualRankTitle(kicker))"
+        case .fourWithTwoSingles:
+            let kickers = extractFourWithTwoSinglesKickers(for: play)
+            return "四\(main)带\(kickers.map(visualRankTitle).joined())"
+        case .fourWithTwoPairs:
+            let pairs = extractFourWithTwoPairsKickers(for: play)
+            return "四\(main)带\(pairs.map { "对\(visualRankTitle($0))" }.joined())"
+        case .straight:
+            let sorted = play.cards.sorted { $0.power < $1.power }
+            let endRank = sorted.last ?? play.mainRank
+            return "\(main)-\(endRank.displayTitle)顺"
+        case .doubleStraight:
+            let sorted = play.cards.sorted { $0.power < $1.power }
+            let endRank = sorted.last ?? play.mainRank
+            return "\(main)-\(endRank.displayTitle)连对"
+        case .airplane:
+            let body = airplaneBodyRanks(for: play).map(\.displayTitle).joined()
+            return "飞机\(body)"
+        case .airplaneWithSingles:
+            let body = airplaneBodyRanks(for: play).map(\.displayTitle).joined()
+            let wings = extractAirplaneSingleWings(for: play).map(visualRankTitle).joined()
+            return "飞机\(body)带\(wings)"
+        case .airplaneWithPairs:
+            let body = airplaneBodyRanks(for: play).map(\.displayTitle).joined()
+            let pairs = extractAirplanePairWings(for: play).map { "对\(visualRankTitle($0))" }.joined()
+            return "飞机\(body)带\(pairs)"
+        }
+    }
+
+    static func spokenText(for play: HandPlay) -> String {
+        let main = spokenRank(play.mainRank)
+        switch play.handType {
+        case .rocket:
+            return "王炸"
+        case .bomb:
+            return "炸弹，\(main)"
+        case .single:
+            return main
+        case .pair:
+            return "对\(main)"
+        case .triple:
+            return "三个\(main)"
+        case .tripleWithSingle:
+            let kicker = play.cards.first(where: { $0 != play.mainRank }) ?? play.mainRank
+            return "三个\(main)带\(spokenRank(kicker))"
+        case .tripleWithPair:
+            let kicker = play.cards.first(where: { $0 != play.mainRank }) ?? play.mainRank
+            return "三个\(main)带对\(spokenRank(kicker))"
+        case .fourWithTwoSingles:
+            let kickers = extractFourWithTwoSinglesKickers(for: play).map(spokenRank)
+            if kickers.count == 2 {
+                return "四个\(main)，带\(kickers[0])和\(kickers[1])"
+            }
+            return "四个\(main)，带\(kickers.joined())"
+        case .fourWithTwoPairs:
+            let pairs = extractFourWithTwoPairsKickers(for: play).map { "对\(spokenRank($0))" }.joined()
+            return "四个\(main)，带\(pairs)"
+        case .straight:
+            let sorted = play.cards.sorted { $0.power < $1.power }
+            let start = spokenRank(sorted.first ?? play.mainRank)
+            let end = spokenRank(sorted.last ?? play.mainRank)
+            return "顺子，\(start)到\(end)"
+        case .doubleStraight:
+            let sorted = play.cards.sorted { $0.power < $1.power }
+            let start = spokenRank(sorted.first ?? play.mainRank)
+            let end = spokenRank(sorted.last ?? play.mainRank)
+            return "连对，\(start)到\(end)"
+        case .airplane:
+            let body = airplaneBodyRanks(for: play).map(spokenRank).joined()
+            return "飞机\(body)"
+        case .airplaneWithSingles:
+            let body = airplaneBodyRanks(for: play).map(spokenRank).joined()
+            let wings = extractAirplaneSingleWings(for: play).map(spokenRank)
+            if wings.count == 2 {
+                return "飞机\(body)，带\(wings[0])和\(wings[1])"
+            }
+            if wings.count >= 3 {
+                let prefix = wings.dropLast().joined(separator: "、")
+                return "飞机\(body)，带\(prefix)和\(wings.last!)"
+            }
+            return "飞机\(body)"
+        case .airplaneWithPairs:
+            let body = airplaneBodyRanks(for: play).map(spokenRank).joined()
+            let pairs = extractAirplanePairWings(for: play).map { "对\(spokenRank($0))" }.joined()
+            return "飞机\(body)，带\(pairs)"
+        }
+    }
+
+    static func rightPanelLines(for play: HandPlay) -> (line1: String, line1Font: Double, line2: String?, line2Font: Double) {
+        let main = play.mainRank.displayTitle
+        switch play.handType {
+        case .rocket:
+            return ("王炸", 70, nil, 0)
+        case .bomb:
+            let text = "炸弹\(main)"
+            return (text, main.count == 1 ? 58 : 52, nil, 0)
+        case .single:
+            if play.mainRank == .bigJoker || play.mainRank == .smallJoker {
+                return (visualRankTitle(play.mainRank), 66, nil, 0)
+            }
+            let text = "单\(main)"
+            return (text, main.count == 1 ? 66 : 58, nil, 0)
+        case .pair:
+            let text = "对\(main)"
+            return (text, main.count == 1 ? 68 : 60, nil, 0)
+        case .triple:
+            let text = "三\(main)"
+            return (text, main.count == 1 ? 66 : 58, nil, 0)
+        case .tripleWithSingle:
+            let kicker = play.cards.first(where: { $0 != play.mainRank }) ?? play.mainRank
+            return ("三\(main)", 52, "带\(visualRankTitle(kicker))", 46)
+        case .tripleWithPair:
+            let kicker = play.cards.first(where: { $0 != play.mainRank }) ?? play.mainRank
+            return ("三\(main)", 50, "带对\(visualRankTitle(kicker))", 44)
+        case .fourWithTwoSingles:
+            let kickers = extractFourWithTwoSinglesKickers(for: play).map(visualRankTitle).joined()
+            return ("四\(main)", 52, "带\(kickers)", 44)
+        case .fourWithTwoPairs:
+            let pairs = extractFourWithTwoPairsKickers(for: play).map { "对\(visualRankTitle($0))" }.joined()
+            return ("四\(main)", 50, "带\(pairs)", 38)
+        case .straight:
+            let sorted = play.cards.sorted { $0.power < $1.power }
+            let startT = sorted.first?.displayTitle ?? main
+            let endT = sorted.last?.displayTitle ?? main
+            return ("\(startT)-\(endT)", 52, "\(max(5, play.sequenceLength))顺", 46)
+        case .doubleStraight:
+            let sorted = play.cards.sorted { $0.power < $1.power }
+            let startT = sorted.first?.displayTitle ?? main
+            let endT = sorted.last?.displayTitle ?? main
+            return ("\(startT)-\(endT)", 52, "连对", 46)
+        case .airplane:
+            let body = airplaneBodyRanks(for: play).map(\.displayTitle).joined()
+            return ("飞机\(body)", 52, nil, 0)
+        case .airplaneWithSingles:
+            let body = airplaneBodyRanks(for: play).map(\.displayTitle).joined()
+            let wings = extractAirplaneSingleWings(for: play).map(visualRankTitle).joined()
+            return ("飞机\(body)", 48, wings.isEmpty ? nil : "带\(wings)", 42)
+        case .airplaneWithPairs:
+            let body = airplaneBodyRanks(for: play).map(\.displayTitle).joined()
+            let pairs = extractAirplanePairWings(for: play).map { "对\(visualRankTitle($0))" }.joined()
+            return ("飞机\(body)", 48, pairs.isEmpty ? nil : "带\(pairs)", 38)
+        }
+    }
+}
+
 struct DouZeroCandidateMove: Equatable, Codable, Sendable {
     let cards: [CardRank]
     let handPlay: HandPlay?
@@ -14,54 +268,9 @@ struct DouZeroCandidateMove: Equatable, Codable, Sendable {
 
     var compactLabel: String {
         guard let play = handPlay, !cards.isEmpty else {
-            return "不出"
+            return "不要"
         }
-        let mainTitle = play.mainRank.displayTitle
-        switch play.handType {
-        case .rocket:
-            return "王炸"
-        case .bomb:
-            return "炸弹\(mainTitle)"
-        case .single:
-            if play.mainRank == .bigJoker || play.mainRank == .smallJoker {
-                return "\(mainTitle)王"
-            }
-            return "单\(mainTitle)"
-        case .pair:
-            return "对\(mainTitle)"
-        case .triple:
-            return "三\(mainTitle)"
-        case .tripleWithSingle:
-            let kicker = cards.first(where: { $0 != play.mainRank }) ?? play.mainRank
-            if mainTitle.count == 1 {
-                return "\(mainTitle)\(mainTitle)\(mainTitle)带\(kicker.displayTitle)"
-            }
-            return "三\(mainTitle)带\(kicker.displayTitle)"
-        case .tripleWithPair:
-            let kicker = cards.first(where: { $0 != play.mainRank }) ?? play.mainRank
-            return "三\(mainTitle)带对\(kicker.displayTitle)"
-        case .straight:
-            let endRank = cards.last ?? play.mainRank
-            return "\(mainTitle)-\(endRank.displayTitle)顺"
-        case .doubleStraight:
-            let endRank = cards.last ?? play.mainRank
-            return "\(mainTitle)-\(endRank.displayTitle)连"
-        case .airplane:
-            let endRank = rankWithPower(play.mainPower + play.sequenceLength - 1) ?? play.mainRank
-            return "\(mainTitle)-\(endRank.displayTitle)飞"
-        case .airplaneWithSingles:
-            let endRank = rankWithPower(play.mainPower + play.sequenceLength - 1) ?? play.mainRank
-            return "\(mainTitle)-\(endRank.displayTitle)飞单"
-        case .airplaneWithPairs:
-            let endRank = rankWithPower(play.mainPower + play.sequenceLength - 1) ?? play.mainRank
-            return "\(mainTitle)-\(endRank.displayTitle)飞对"
-        case .fourWithTwoSingles, .fourWithTwoPairs:
-            return "四\(mainTitle)带二"
-        }
-    }
-
-    private func rankWithPower(_ power: Int) -> CardRank? {
-        CardRank.allCases.first(where: { $0.power == power })
+        return DoudizhuMoveFormatter.visualLabel(for: play)
     }
 }
 

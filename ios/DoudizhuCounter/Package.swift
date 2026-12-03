@@ -73,6 +73,7 @@ let package = Package(
                 "V096UpgradeAndFixTests.swift",
                 "V0961HotfixRegressionTests.swift",
                 "V100ResNetBrainTests.swift",
+                "V101VoiceAndPiPIntentTests.swift",
             ],
             resources: [
                 .copy("Fixtures"),

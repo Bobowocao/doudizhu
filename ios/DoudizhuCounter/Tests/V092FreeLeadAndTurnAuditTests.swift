@@ -392,7 +392,7 @@ final class V092FreeLeadAndTurnAuditTests: XCTestCase {
         ]
         for style in DouZeroPlayStyle.allCases {
             let rec = try XCTUnwrap(engine.recommendBidding(selfHand: LegalMoveGenerator.countMap(from: strong17), style: style))
-            XCTAssertEqual(rec.primaryLabel, "必抢", "Strong rocket+bomb hand must return 必抢 under \(style.rawValue)")
+            XCTAssertEqual(rec.primaryLabel, "抢地主", "Strong rocket+bomb hand must return 抢地主 under \(style.rawValue)")
         }
     }
 

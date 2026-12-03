@@ -14,6 +14,7 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
     @Published private(set) var isActive: Bool = false
     @Published private(set) var isUserArmed: Bool = false
     @Published private(set) var isHiddenByUser: Bool = true
+    @Published private(set) var isDisguiseMode: Bool = false
     @Published private(set) var isProcessingPaused: Bool = true
     @Published private(set) var lastError: String?
     @Published private(set) var lastRenderSizeDescription: String = "未启动"
@@ -244,6 +245,7 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
             isDouZeroEnabled: lastIsDouZeroEnabled,
             playStyle: lastDouZeroStyle,
             isHardFuse: lastIsHardFuse,
+            isDisguiseMode: isDisguiseMode,
             subtitle: subtitle,
             alertBanner: alertBanner ?? lastAlertBanner,
             timestamp: pts
@@ -351,9 +353,26 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
         if let isDouZeroEnabled { lastIsDouZeroEnabled = isDouZeroEnabled }
         if let playStyle { lastDouZeroStyle = playStyle }
         if let isHardFuse { lastIsHardFuse = isHardFuse }
+        isDisguiseMode = false
 
         lifecycleController.start()
         syncPublishedLifecycleFlags()
+    }
+
+    /// 原地静默切换伪装态（纯黑极简计算器 0），保持画中画存活与后台记牌不中断。
+    func setDisguiseMode(_ enabled: Bool) {
+        isDisguiseMode = enabled
+        guard lifecycleController.isUserArmed || isActive || UIApplication.shared.applicationState == .active else {
+            return
+        }
+        _ = updateBoard(
+            counts: lastCounts,
+            roundSequence: lastRoundSequence,
+            viewMode: lastViewMode,
+            alertBanner: lastAlertBanner,
+            flushBeforeEnqueue: true
+        )
+        pipController?.invalidatePlaybackState()
     }
 
     /// Full stop & disarm without altering any deck/session state. Prevents background PiP auto-resurrection.
@@ -538,6 +557,18 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
 
     func bridgeStartPictureInPicture() {
         pipController?.startPictureInPicture()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self,
+                      self.lifecycleController.isUserArmed,
+                      !self.lifecycleController.isActive,
+                      self.pipController?.isPictureInPictureActive != true,
+                      UIApplication.shared.applicationState == .active else { return }
+                self.bridgeEnqueueBoardFrame()
+                self.bridgeInvalidatePlaybackState()
+                self.pipController?.startPictureInPicture()
+            }
+        }
     }
 
     func bridgeStopPictureInPicture() {

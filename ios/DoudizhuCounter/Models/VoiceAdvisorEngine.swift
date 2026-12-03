@@ -338,59 +338,21 @@ final class VoiceAdvisorEngine: ObservableObject {
         let body: String = {
             if rec.kind == .bidding {
                 switch rec.primaryLabel {
-                case DouZeroBiddingTier.pass.rawValue: return DouZeroBiddingTier.pass.spokenText
-                case DouZeroBiddingTier.callNoGrab.rawValue: return DouZeroBiddingTier.callNoGrab.spokenText
-                case DouZeroBiddingTier.mustGrab.rawValue: return DouZeroBiddingTier.mustGrab.spokenText
-                default: return rec.primaryLabel == "不叫" ? "不叫" : "叫地主"
+                case DouZeroBiddingTier.pass.rawValue:
+                    return DouZeroBiddingTier.pass.spokenText
+                case DouZeroBiddingTier.callNoGrab.rawValue:
+                    return DouZeroBiddingTier.callNoGrab.spokenText
+                case DouZeroBiddingTier.mustGrab.rawValue, DouZeroBiddingTier.mustGrab.visualLabel, "叫地主":
+                    return DouZeroBiddingTier.mustGrab.spokenText
+                default:
+                    return rec.primaryLabel == "不叫" ? "不叫" : DouZeroBiddingTier.mustGrab.spokenText
                 }
             }
-            if rec.kind == .pass || rec.primaryLabel == "不出" {
-                return "不出"
+            if rec.kind == .pass || rec.primaryLabel == "不要" || rec.primaryLabel == "不出" {
+                return "不要"
             }
             if let play = DoudizhuRules.classify(rec.recommendedCards) {
-                let main = spokenRank(play.mainRank)
-                switch play.handType {
-                case .rocket:
-                    return "王炸"
-                case .bomb:
-                    return "炸弹\(main)"
-                case .single:
-                    if play.mainRank == .bigJoker || play.mainRank == .smallJoker {
-                        return main
-                    }
-                    return "单\(main)"
-                case .pair:
-                    return "对\(main)"
-                case .triple:
-                    return "三个\(main)"
-                case .tripleWithSingle:
-                    let kicker = rec.recommendedCards.first(where: { $0 != play.mainRank }) ?? play.mainRank
-                    return "三\(main)带\(spokenRank(kicker))"
-                case .tripleWithPair:
-                    let kicker = rec.recommendedCards.first(where: { $0 != play.mainRank }) ?? play.mainRank
-                    return "三\(main)带对\(spokenRank(kicker))"
-                case .straight:
-                    let sorted = rec.recommendedCards.sorted { $0.power < $1.power }
-                    let s = spokenRank(sorted.first ?? play.mainRank)
-                    let e = spokenRank(sorted.last ?? play.mainRank)
-                    return "顺子\(s)到\(e)"
-                case .doubleStraight:
-                    let sorted = rec.recommendedCards.sorted { $0.power < $1.power }
-                    let s = spokenRank(sorted.first ?? play.mainRank)
-                    let e = spokenRank(sorted.last ?? play.mainRank)
-                    return "连对\(s)到\(e)"
-                case .airplane:
-                    let sorted = rec.recommendedCards.sorted { $0.power < $1.power }
-                    let s = spokenRank(sorted.first ?? play.mainRank)
-                    let e = spokenRank(sorted.last ?? play.mainRank)
-                    return "飞机\(s)到\(e)"
-                case .airplaneWithSingles:
-                    return "飞机带单"
-                case .airplaneWithPairs:
-                    return "飞机带对"
-                case .fourWithTwoSingles, .fourWithTwoPairs:
-                    return "四\(main)带二"
-                }
+                return DoudizhuMoveFormatter.spokenText(for: play)
             }
             return rec.primaryLabel
         }()
@@ -402,22 +364,6 @@ final class VoiceAdvisorEngine: ObservableObject {
     }
 
     static func spokenRank(_ rank: CardRank) -> String {
-        switch rank {
-        case .bigJoker: return "大王"
-        case .smallJoker: return "小王"
-        case .two: return "二"
-        case .ace: return "A"
-        case .king: return "K"
-        case .queen: return "Q"
-        case .jack: return "J"
-        case .ten: return "十"
-        case .nine: return "九"
-        case .eight: return "八"
-        case .seven: return "七"
-        case .six: return "六"
-        case .five: return "五"
-        case .four: return "四"
-        case .three: return "三"
-        }
+        DoudizhuMoveFormatter.spokenRank(rank)
     }
 }

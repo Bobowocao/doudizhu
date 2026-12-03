@@ -23,6 +23,7 @@ enum PiPCardBoardRenderer {
         isDouZeroEnabled: Bool = true,
         playStyle: DouZeroPlayStyle = .balanced,
         isHardFuse: Bool = false,
+        isDisguiseMode: Bool = false,
         subtitle: String? = nil,
         alertBanner: String? = nil,
         timestamp: CMTime
@@ -47,6 +48,7 @@ enum PiPCardBoardRenderer {
             isDouZeroEnabled: isDouZeroEnabled,
             playStyle: playStyle,
             isHardFuse: isHardFuse,
+            isDisguiseMode: isDisguiseMode,
             subtitle: subtitle,
             alertBanner: alertBanner
         )
@@ -100,6 +102,7 @@ enum PiPCardBoardRenderer {
         isDouZeroEnabled: Bool,
         playStyle: DouZeroPlayStyle,
         isHardFuse: Bool,
+        isDisguiseMode: Bool,
         subtitle: String?,
         alertBanner: String?
     ) -> Bool {
@@ -113,6 +116,13 @@ enum PiPCardBoardRenderer {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
         ) else { return false }
+
+        if isDisguiseMode {
+            context.translateBy(x: 0, y: canvasSize.height)
+            context.scaleBy(x: 1, y: -1)
+            PiPCoreGraphicsBackdropRenderer.drawDisguiseCalculatorFrame(in: context, canvasSize: canvasSize)
+            return true
+        }
 
         PiPCoreGraphicsBackdropRenderer.fillCharcoalBackdrop(in: context, canvasSize: canvasSize)
 

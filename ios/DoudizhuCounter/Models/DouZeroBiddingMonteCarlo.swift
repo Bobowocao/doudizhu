@@ -21,11 +21,19 @@ enum DouZeroBiddingTier: String, Codable, Sendable, Equatable {
         return .mustGrab
     }
 
+    var visualLabel: String {
+        switch self {
+        case .pass: return "不叫"
+        case .callNoGrab: return "可叫(不抢)"
+        case .mustGrab: return "抢地主"
+        }
+    }
+
     var spokenText: String {
         switch self {
         case .pass: return "不叫"
         case .callNoGrab: return "可叫，不抢"
-        case .mustGrab: return "必抢地主"
+        case .mustGrab: return "抢地主"
         }
     }
 }

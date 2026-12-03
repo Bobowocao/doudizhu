@@ -228,3 +228,53 @@ final class PiPLifecycleController {
         }
     }
 }
+
+/// Coordinates v1.0.1 two-intent PiP visibility ("切换记牌器显示") & zero-app-switch disguise ("切换记牌器伪装模式").
+@MainActor
+final class PiPVisibilityCoordinatorState {
+    static let pendingAutoStartKey = "pip.pendingAutoStartPiP.v1"
+
+    private let defaults: UserDefaults
+    private(set) var isDisguiseMode: Bool = false
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    var pendingAutoStartPiP: Bool {
+        get { defaults.bool(forKey: Self.pendingAutoStartKey) }
+        set {
+            defaults.set(newValue, forKey: Self.pendingAutoStartKey)
+            defaults.synchronize()
+        }
+    }
+
+    func toggleDisplay(isCurrentlyVisible: Bool, onHide: () -> Void) -> String {
+        if isCurrentlyVisible {
+            pendingAutoStartPiP = false
+            onHide()
+            return "已隐藏"
+        }
+        pendingAutoStartPiP = true
+        return "需唤醒"
+    }
+
+    @discardableResult
+    func consumePendingAutoStartIfNeeded(onStart: () -> Void) -> Bool {
+        guard pendingAutoStartPiP else { return false }
+        pendingAutoStartPiP = false
+        isDisguiseMode = false
+        onStart()
+        return true
+    }
+
+    func toggleDisguiseMode(onRenderChanged: (Bool) -> Void) -> String {
+        isDisguiseMode.toggle()
+        onRenderChanged(isDisguiseMode)
+        return isDisguiseMode ? "已伪装" : "已恢复"
+    }
+
+    func setDisguiseMode(_ enabled: Bool) {
+        isDisguiseMode = enabled
+    }
+}

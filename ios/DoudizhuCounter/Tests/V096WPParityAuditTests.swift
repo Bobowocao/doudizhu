@@ -121,7 +121,7 @@ final class V096WPParityAuditTests: XCTestCase {
     }
 
     private func label(_ codes: [Int]) -> String {
-        guard !codes.isEmpty else { return "不出" }
+        guard !codes.isEmpty else { return "不要" }
         let cards = codes.map(rank)
         return DouZeroCandidateMove(cards: cards, handPlay: DoudizhuRules.classify(cards)).compactLabel
     }

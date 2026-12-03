@@ -17,7 +17,10 @@ final class AppRuntimeCoordinator {
     private weak var boundAutoCaptureTimer: AutoCaptureTimerManager?
     private var headlessTracker: GameTrackerState?
     private var headlessPipeline: AutoFramePipeline?
-    private(set) var pendingAutoRestorePiPOnForeground: Bool = false
+    let visibilityState = PiPVisibilityCoordinatorState()
+    var pendingAutoRestorePiPOnForeground: Bool {
+        visibilityState.pendingAutoStartPiP
+    }
     private lazy var fallbackRecognizer: KnownLayoutCardRecognizer? = try? KnownLayoutCardRecognizer(bundle: .main)
 
     private init() {}
@@ -80,7 +83,8 @@ final class AppRuntimeCoordinator {
     /// Silently hides PiP in background without resetting deck state, pausing counting, or stopping background voice.
     func hidePiPSilentlyPreservingSession() {
         let wasVisible = isPiPCurrentlyVisible
-        pendingAutoRestorePiPOnForeground = false
+        visibilityState.pendingAutoStartPiP = false
+        visibilityState.setDisguiseMode(false)
         if let tracker = boundTracker, let pipeline = boundPipeline {
             pipeline.setPaused(false)
             try? SessionPersistence.save(pipeline.makeCombinedSnapshot(tracker: tracker))
@@ -100,6 +104,22 @@ final class AppRuntimeCoordinator {
         }
     }
 
+    /// v1.0.1 Intent 1：真隐藏 + 闪切复活；显示态隐藏并返回 "已隐藏"，关闭态写入持久化 pendingAutoStartPiP=true 并返回 "需唤醒"。
+    func toggleCounterPiPDisplay() -> String {
+        visibilityState.toggleDisplay(isCurrentlyVisible: isPiPCurrentlyVisible) {
+            self.hidePiPSilentlyPreservingSession()
+        }
+    }
+
+    /// v1.0.1 Intent 2：原地伪装切换（零跳出微信）；保持画中画存活，在纯黑极简计算器 0 与正常记牌器间来回切换。
+    func toggleCounterPiPDisguiseMode() -> String {
+        boundPipeline?.setPaused(false)
+        headlessPipeline?.setPaused(false)
+        return visibilityState.toggleDisguiseMode { disguised in
+            self.boundPiP?.setDisguiseMode(disguised)
+        }
+    }
+
     /// Arms PiP restore from latest persisted/live ledger counts when opened via "启动画中画" Shortcut.
     func showOrRestorePiP() {
         boundPipeline?.setPaused(false)
@@ -108,23 +128,25 @@ final class AppRuntimeCoordinator {
            let tracker = boundTracker,
            let pipeline = boundPipeline,
            UIApplication.shared.applicationState == .active {
+            visibilityState.pendingAutoStartPiP = false
+            visibilityState.setDisguiseMode(false)
             restorePiPNow(pip: pip, tracker: tracker, pipeline: pipeline)
-            pendingAutoRestorePiPOnForeground = false
         } else {
-            pendingAutoRestorePiPOnForeground = true
+            visibilityState.pendingAutoStartPiP = true
         }
     }
 
     func consumePendingRestorePiPIfNeeded() {
         syncBoundStateFromDiskIfNewer()
-        guard pendingAutoRestorePiPOnForeground,
-              let pip = boundPiP,
+        guard let pip = boundPiP,
               let tracker = boundTracker,
               let pipeline = boundPipeline else {
             return
         }
-        pendingAutoRestorePiPOnForeground = false
-        restorePiPNow(pip: pip, tracker: tracker, pipeline: pipeline)
+        visibilityState.consumePendingAutoStartIfNeeded {
+            pipeline.setPaused(false)
+            self.restorePiPNow(pip: pip, tracker: tracker, pipeline: pipeline)
+        }
     }
 
     private func syncBoundStateFromDiskIfNewer() {

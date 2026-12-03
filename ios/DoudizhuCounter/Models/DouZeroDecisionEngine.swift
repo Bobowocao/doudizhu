@@ -343,12 +343,12 @@ struct DouZeroRecommendation: Equatable, Codable, Sendable {
             return ""
         }
         if isGuaranteedWin && kind == .playMove {
-            return "必胜:\(primaryLabel) 100%"
+            return "必胜·\(primaryLabel)"
         }
         let prefix = missingCardWarningCount > 0 ? "参(漏\(missingCardWarningCount)):" : "荐:"
         switch kind {
         case .pass:
-            return "\(prefix)不出"
+            return "\(prefix)不要"
         case .bidding:
             if primaryLabel == "不叫" {
                 return "\(prefix)不叫"
@@ -684,7 +684,7 @@ struct DouZeroBaselinePolicyProvider: DouZeroPolicyProvider {
         if lacksTopControl {
             label = "不叫"
         } else if prob >= callThreshold {
-            label = "叫地主"
+            label = "抢地主"
         } else if prob >= maybeThreshold {
             label = "可叫"
         } else {
@@ -954,7 +954,7 @@ struct DouZeroDecisionEngine: Sendable {
                     snapshot: snapshot,
                     style: style,
                     scored: [winnerScore] + otherScores,
-                    chosenLabel: "必胜:\(winner.compactLabel)",
+                    chosenLabel: "必胜·\(winner.compactLabel)",
                     modeSuffix: "/必胜短路",
                     winPercentOverride: 100
                 )

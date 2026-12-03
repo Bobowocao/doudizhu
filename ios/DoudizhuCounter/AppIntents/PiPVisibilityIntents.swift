@@ -49,4 +49,32 @@ struct ShowPiPIntent: AppIntent {
         return .result()
     }
 }
+
+@available(iOS 16.0, *)
+struct ToggleCounterPiPDisplayIntent: AppIntent {
+    static var title: LocalizedStringResource = "切换记牌器显示"
+    static var description = IntentDescription(
+        "画中画显示时静默隐藏并保留牌局（返回“已隐藏”）；画中画已关闭时记录待唤醒标记（返回“需唤醒”），供快捷指令闪切前台自动拉起画中画。"
+    )
+    static var openAppWhenRun: Bool = false
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        .result(value: AppRuntimeCoordinator.shared.toggleCounterPiPDisplay())
+    }
+}
+
+@available(iOS 16.0, *)
+struct ToggleCounterPiPDisguiseIntent: AppIntent {
+    static var title: LocalizedStringResource = "切换记牌器伪装模式"
+    static var description = IntentDescription(
+        "保持画中画存活并零跳出微信，在纯黑极简计算器“0”伪装态与正常记牌器界面之间原地静默切换。"
+    )
+    static var openAppWhenRun: Bool = false
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        .result(value: AppRuntimeCoordinator.shared.toggleCounterPiPDisguiseMode())
+    }
+}
 #endif

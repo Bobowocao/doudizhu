@@ -247,7 +247,7 @@ enum DouZeroRightPanelFormatter {
         let microTag: String
         let microColor: PiPRGBAColor
         if rec.isGuaranteedWin {
-            microTag = "必胜 (100%)"
+            microTag = "必胜·100%"
             microColor = goldMain
         } else if mildCount > 0 {
             microTag = "参·漏\(mildCount)"
@@ -261,11 +261,11 @@ enum DouZeroRightPanelFormatter {
         }
 
         // 4. Special handling for bidding / pass / rocket / bombs
-        if rec.kind == .pass || rec.primaryLabel == "不出" {
+        if rec.kind == .pass || rec.primaryLabel == "不要" || rec.primaryLabel == "不出" {
             return DouZeroRightPanelLayoutSpec(
                 microTag: microTag,
                 microTagColor: microColor,
-                line1: "不出",
+                line1: "不要",
                 line1FontSize: 68,
                 line2: nil,
                 line2FontSize: 0,
@@ -276,7 +276,7 @@ enum DouZeroRightPanelFormatter {
         }
 
         if rec.kind == .bidding {
-            // v0.9.6 三档：不叫 / 可叫(不抢) / 必抢；第二行给出蒙特卡洛期望胜率。
+            // v1.0.1 三档：不叫 / 可叫(不抢) / 抢地主；第二行给出蒙特卡洛期望胜率。
             let isPassBid = (rec.primaryLabel == DouZeroBiddingTier.pass.rawValue)
             let mainClr = isPassBid ? passMain : goldMain
             let pct = "\(rec.winPercentInt)%"
@@ -286,8 +286,8 @@ enum DouZeroRightPanelFormatter {
             case DouZeroBiddingTier.callNoGrab.rawValue:
                 line1 = "可叫"
                 line2 = "不抢 \(pct)"
-            case DouZeroBiddingTier.mustGrab.rawValue:
-                line1 = "必抢"
+            case DouZeroBiddingTier.mustGrab.rawValue, DouZeroBiddingTier.mustGrab.visualLabel:
+                line1 = "抢地主"
                 line2 = pct
             default:
                 line1 = rec.primaryLabel.count <= 4 ? rec.primaryLabel : String(rec.primaryLabel.prefix(4))
@@ -297,7 +297,7 @@ enum DouZeroRightPanelFormatter {
                 microTag: microTag,
                 microTagColor: microColor,
                 line1: line1,
-                line1FontSize: line1.count <= 2 ? 68 : 56,
+                line1FontSize: line1.count <= 2 ? 68 : 52,
                 line2: line2,
                 line2FontSize: line2 == nil ? 0 : 36,
                 mainColor: mainClr,
@@ -343,70 +343,12 @@ enum DouZeroRightPanelFormatter {
         cards: [CardRank],
         handPlay: HandPlay?
     ) -> (line1: String, line1Font: CGFloat, line2: String?, line2Font: CGFloat) {
-        // Normalize bomb display ("炸弹8" -> "炸8", "炸弹10" -> "炸10")
-        if primaryLabel == "王炸" {
-            return ("王炸", 70, nil, 0)
-        }
-        if primaryLabel.hasPrefix("炸弹") {
-            let rankPart = String(primaryLabel.dropFirst(2))
-            let short = "炸\(rankPart)"
-            return (short, short.count <= 2 ? 70 : 62, nil, 0)
-        }
-        if let ht = handPlay?.handType {
-            let mainTitle = handPlay!.mainRank.displayTitle
-            switch ht {
-            case .single:
-                let short = (handPlay!.mainRank == .bigJoker || handPlay!.mainRank == .smallJoker)
-                    ? "\(mainTitle)王"
-                    : mainTitle
-                return (short, short.count == 1 ? 74 : 66, nil, 0)
-            case .pair:
-                let short = "对\(mainTitle)"
-                return (short, short.count <= 2 ? 70 : 62, nil, 0)
-            case .triple:
-                let short = mainTitle.count == 1 ? "\(mainTitle)\(mainTitle)\(mainTitle)" : "三\(mainTitle)"
-                return (short, 62, nil, 0)
-            case .rocket:
-                return ("王炸", 70, nil, 0)
-            case .bomb:
-                let short = "炸\(mainTitle)"
-                return (short, short.count <= 2 ? 70 : 62, nil, 0)
-            case .straight:
-                let sorted = cards.sorted { $0.power < $1.power }
-                let startT = sorted.first?.displayTitle ?? mainTitle
-                let endT = sorted.last?.displayTitle ?? mainTitle
-                return ("\(startT)-\(endT)", 52, "\(max(5, cards.count))顺", 46)
-            case .doubleStraight:
-                let sorted = cards.sorted { $0.power < $1.power }
-                let startT = sorted.first?.displayTitle ?? mainTitle
-                let endT = sorted.last?.displayTitle ?? mainTitle
-                return ("\(startT)-\(endT)", 52, "\(max(3, cards.count / 2))连", 46)
-            case .tripleWithSingle:
-                let kicker = cards.first(where: { $0 != handPlay!.mainRank }) ?? handPlay!.mainRank
-                let top = mainTitle.count == 1 ? "\(mainTitle)\(mainTitle)\(mainTitle)" : "三\(mainTitle)"
-                return (top, 52, "带\(kicker.displayTitle)", 46)
-            case .tripleWithPair:
-                let kicker = cards.first(where: { $0 != handPlay!.mainRank }) ?? handPlay!.mainRank
-                let top = mainTitle.count == 1 ? "\(mainTitle)\(mainTitle)\(mainTitle)" : "三\(mainTitle)"
-                return (top, 50, "带对\(kicker.displayTitle)", 44)
-            case .airplane:
-                let endRank = CardRank.allCases.first(where: { $0.power == handPlay!.mainPower + handPlay!.sequenceLength - 1 }) ?? handPlay!.mainRank
-                return ("\(mainTitle)-\(endRank.displayTitle)", 50, "飞机", 46)
-            case .airplaneWithSingles:
-                let endRank = CardRank.allCases.first(where: { $0.power == handPlay!.mainPower + handPlay!.sequenceLength - 1 }) ?? handPlay!.mainRank
-                let wings = cards.filter { $0.power < handPlay!.mainPower || $0.power > endRank.power }.map(\.displayTitle).joined()
-                let bottom = wings.isEmpty || wings.count > 4 ? "飞单" : "带\(wings)"
-                return ("\(mainTitle)-\(endRank.displayTitle)飞", 48, bottom, 44)
-            case .airplaneWithPairs:
-                let endRank = CardRank.allCases.first(where: { $0.power == handPlay!.mainPower + handPlay!.sequenceLength - 1 }) ?? handPlay!.mainRank
-                return ("\(mainTitle)-\(endRank.displayTitle)飞", 48, "带对", 44)
-            case .fourWithTwoSingles, .fourWithTwoPairs:
-                let suffix = (ht == .fourWithTwoPairs) ? "带两对" : "带二"
-                return ("四\(mainTitle)", 52, suffix, 44)
-            }
+        if let play = handPlay {
+            let lines = DoudizhuMoveFormatter.rightPanelLines(for: play)
+            return (lines.line1, CGFloat(lines.line1Font), lines.line2, CGFloat(lines.line2Font))
         }
 
-        // String-based fallback when cards array is empty in synthetic unit tests (e.g. primaryLabel = "3-9顺", "888带3").
+        // String-based fallback when cards array is empty in synthetic unit tests (e.g. primaryLabel = "3-9顺", "三8带3").
         if primaryLabel.count <= 3 {
             let sz: CGFloat = primaryLabel.count == 1 ? 74 : (primaryLabel.count == 2 ? 70 : 62)
             return (primaryLabel, sz, nil, 0)
@@ -414,6 +356,10 @@ enum DouZeroRightPanelFormatter {
         if primaryLabel.hasSuffix("顺") {
             let core = String(primaryLabel.dropLast())
             return (core, 52, "顺子", 46)
+        }
+        if primaryLabel.hasSuffix("连对") {
+            let core = String(primaryLabel.dropLast(2))
+            return (core, 52, "连对", 46)
         }
         if primaryLabel.hasSuffix("连") {
             let core = String(primaryLabel.dropLast())
@@ -471,6 +417,33 @@ enum PiPCoreGraphicsBackdropRenderer {
         let bounds = CGRect(origin: .zero, size: canvasSize)
         context.setFillColor(makeCGColor(PiPThreatStyleResolver.backdropRGBA))
         context.fill(bounds)
+    }
+
+    /// 伪装态纯黑极简渲染：整块画布全黑，仅右侧极简显示数字「0」，零牌面/余牌/建议泄露。
+    static func drawDisguiseCalculatorFrame(in context: CGContext, canvasSize: CGSize) {
+        let bounds = CGRect(origin: .zero, size: canvasSize)
+        context.saveGState()
+        context.setFillColor(CGColor(srgbRed: 0.0, green: 0.0, blue: 0.0, alpha: 1.0))
+        context.fill(bounds)
+        context.restoreGState()
+
+        let digitRect = CGRect(
+            x: max(12, canvasSize.width - 140),
+            y: max(8, (canvasSize.height - 92) * 0.5),
+            width: 108,
+            height: 92
+        )
+        drawTwoPassCenteredText(
+            in: context,
+            text: "0",
+            fontSize: 64,
+            inTopDownRect: digitRect,
+            fillColor: makeCGColor(PiPRGBAColor(r: 0.78, g: 0.78, b: 0.80, a: 0.92)),
+            strokeColor: nil,
+            strokeWidth: 0,
+            glowColor: nil,
+            glowBlur: 0
+        )
     }
 
     static func singleRowCellRect(
@@ -952,7 +925,8 @@ enum PiPCoreGraphicsBackdropRenderer {
         recommendation: DouZeroRecommendation? = nil,
         showRightDouZeroPanel: Bool = false,
         playStyle: DouZeroPlayStyle = .balanced,
-        isHardFuse: Bool = false
+        isHardFuse: Bool = false,
+        isDisguiseMode: Bool = false
     ) -> CVPixelBuffer? {
         let canvasSize = singleRowCanvasSize
         guard let buffer = makePixelBuffer(size: canvasSize) else { return nil }
@@ -967,6 +941,13 @@ enum PiPCoreGraphicsBackdropRenderer {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
         ) else { return nil }
+
+        if isDisguiseMode {
+            context.translateBy(x: 0, y: canvasSize.height)
+            context.scaleBy(x: 1, y: -1)
+            drawDisguiseCalculatorFrame(in: context, canvasSize: canvasSize)
+            return buffer
+        }
 
         fillCharcoalBackdrop(in: context, canvasSize: canvasSize)
         context.translateBy(x: 0, y: canvasSize.height)

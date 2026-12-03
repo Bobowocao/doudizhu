@@ -235,8 +235,8 @@ final class V091DouZeroRealWeightsTests: XCTestCase {
         let cases: [(DouZeroRecommendation?, String?, Bool, String)] = [
             (DouZeroRecommendation(kind: .playMove, primaryLabel: "对9", winProbability: 0.78, style: .balanced, engineBadge: "kwai/douzero_WP", candidateMovesCount: 5, recommendedCards: [.nine, .nine], alternativeLabel: nil), nil, false, "对9"),
             (DouZeroRecommendation(kind: .playMove, primaryLabel: "3-9顺", winProbability: 0.81, style: .balanced, engineBadge: "kwai/douzero_WP", candidateMovesCount: 5, recommendedCards: [.three, .four, .five, .six, .seven, .eight, .nine], alternativeLabel: nil), nil, false, "3-9顺"),
-            (DouZeroRecommendation(kind: .playMove, primaryLabel: "888带3", winProbability: 0.72, style: .aggressive, engineBadge: "kwai/douzero_ADP", candidateMovesCount: 4, recommendedCards: [.eight, .eight, .eight, .three], alternativeLabel: nil), nil, false, "888带3"),
-            (DouZeroRecommendation(kind: .pass, primaryLabel: "不出", winProbability: 0.65, style: .conservative, engineBadge: "kwai/douzero_WP", candidateMovesCount: 3, recommendedCards: [], alternativeLabel: nil), nil, false, "不出"),
+            (DouZeroRecommendation(kind: .playMove, primaryLabel: "三8带3", winProbability: 0.72, style: .aggressive, engineBadge: "kwai/douzero_ADP", candidateMovesCount: 4, recommendedCards: [.eight, .eight, .eight, .three], alternativeLabel: nil), nil, false, "三8带3"),
+            (DouZeroRecommendation(kind: .pass, primaryLabel: "不要", winProbability: 0.65, style: .conservative, engineBadge: "kwai/douzero_WP", candidateMovesCount: 3, recommendedCards: [], alternativeLabel: nil), nil, false, "不要"),
             (DouZeroRecommendation(kind: .playMove, primaryLabel: "对9", winProbability: 0.70, style: .balanced, engineBadge: "kwai/douzero_WP", candidateMovesCount: 5, recommendedCards: [.nine, .nine], alternativeLabel: nil, missingCardWarningCount: 1), "漏1张", false, "参·漏1"),
             (nil, "漏3张", true, "漏3张硬熔断"),
         ]
@@ -294,7 +294,7 @@ final class V091DouZeroRealWeightsTests: XCTestCase {
             alertBanner: nil,
             isHardFuse: false
         )
-        XCTAssertEqual(tripleSpec.line1, "888")
+        XCTAssertEqual(tripleSpec.line1, "三8")
         XCTAssertEqual(tripleSpec.line2, "带3")
         XCTAssertGreaterThanOrEqual(tripleSpec.line1FontSize, 44)
 

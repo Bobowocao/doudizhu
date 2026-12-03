@@ -838,7 +838,7 @@ struct DouZeroResNetPolicyProvider: DouZeroPolicyProvider {
             let eval = try biddingEvaluator.evaluate(hand17: selfHand)
             return DouZeroRecommendation(
                 kind: .bidding,
-                primaryLabel: eval.tier.rawValue,
+                primaryLabel: eval.tier.visualLabel,
                 winProbability: eval.meanWinProbability,
                 style: style,
                 engineBadge: "DouZero-ResNet(v5.7)-landlord·MC\(eval.sampleWinProbabilities.count)",
@@ -855,7 +855,7 @@ struct DouZeroResNetPolicyProvider: DouZeroPolicyProvider {
             let tier = DouZeroBiddingTier.from(winProbability: base.winProbability)
             return DouZeroRecommendation(
                 kind: .bidding,
-                primaryLabel: tier.rawValue,
+                primaryLabel: tier.visualLabel,
                 winProbability: base.winProbability,
                 style: base.style,
                 engineBadge: "Fallback-BiddingBaseline",

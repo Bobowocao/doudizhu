@@ -223,7 +223,7 @@ final class V095UpgradeAndAuditTests: XCTestCase {
             XCTAssertEqual(rec.recommendedCards.count, 5)
             XCTAssertNotEqual(rec.primaryLabel, "单3")
             XCTAssertTrue(rec.pipCompactText.contains("必胜"))
-            XCTAssertEqual(rec.decisionAudit?.chosenLabel, "必胜:三3带对10")
+            XCTAssertEqual(rec.decisionAudit?.chosenLabel, "必胜·三3带对10")
         }
 
         // 2. 跟牌场景同样支持一手清手必胜（如 [10 10 6 6 6] 接三带对 [4 4 4 5 5]）
@@ -524,7 +524,7 @@ final class V095UpgradeAndAuditTests: XCTestCase {
             alternativeLabel: nil,
             isGuaranteedWin: true
         )
-        XCTAssertEqual(VoiceAdvisorEngine.formatSpokenText(for: recWin), "必胜，三三带对十")
+        XCTAssertEqual(VoiceAdvisorEngine.formatSpokenText(for: recWin), "必胜，三个三带对十")
 
         // 1. 纯视觉 mode: silent even with Bluetooth
         mockRoute.simulateRouteChange(to: [.bluetoothA2DP])
@@ -541,8 +541,8 @@ final class V095UpgradeAndAuditTests: XCTestCase {
 
         // 3. Bluetooth headphones connected -> speaks once per turn
         mockRoute.simulateRouteChange(to: [.bluetoothA2DP])
-        XCTAssertEqual(voice.handleRecommendation(recWin, turnToken: "r1:t1", mode: .earpieceOnly), .spoken("必胜，三三带对十"))
-        XCTAssertEqual(mockSynth.spokenTexts, ["必胜，三三带对十"])
+        XCTAssertEqual(voice.handleRecommendation(recWin, turnToken: "r1:t1", mode: .earpieceOnly), .spoken("必胜，三个三带对十"))
+        XCTAssertEqual(mockSynth.spokenTexts, ["必胜，三个三带对十"])
         XCTAssertTrue(mockSynth.isSpeaking)
 
         // 4. Same turn duplicate frame -> suppressed!
@@ -566,8 +566,8 @@ final class V095UpgradeAndAuditTests: XCTestCase {
             recommendedCards: [.four, .five, .six, .seven, .eight, .nine, .ten],
             alternativeLabel: nil
         )
-        XCTAssertEqual(voice.handleRecommendation(recStraight, turnToken: "r1:t2", mode: .visualAndEarpiece), .spoken("顺子四到十"))
-        XCTAssertEqual(mockSynth.spokenTexts.last, "顺子四到十")
+        XCTAssertEqual(voice.handleRecommendation(recStraight, turnToken: "r1:t2", mode: .visualAndEarpiece), .spoken("顺子，四到十"))
+        XCTAssertEqual(mockSynth.spokenTexts.last, "顺子，四到十")
 
         // 7. Plain-text diagnostic log includes 输出= and 播报=
         let sampleRec = FrameDiagnosticRecord(
@@ -607,11 +607,11 @@ final class V095UpgradeAndAuditTests: XCTestCase {
             pipRefreshMs: 2,
             totalMs: 15,
             outputModeLabel: AdvisorOutputMode.earpieceOnly.rawValue,
-            voiceStatusSummary: VoiceSpeechOutcome.spoken("必胜，三三带对十").logSummary
+            voiceStatusSummary: VoiceSpeechOutcome.spoken("必胜，三个三带对十").logSummary
         )
         let logText = DecisionTraceLogger.formatPlainText(records: [sampleRec])
         XCTAssertTrue(logText.contains("输出=纯耳机"))
-        XCTAssertTrue(logText.contains("播报=已读(耳机:必胜，三三带对十)"))
+        XCTAssertTrue(logText.contains("播报=已读(耳机:必胜，三个三带对十)"))
     }
 
     // T_V095_6: 计算器四则运算、错误暗码拦截、默认8888=与自定义改密解锁、后台/一键回锁零清盘
