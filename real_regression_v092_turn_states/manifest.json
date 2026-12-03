@@ -1,0 +1,110 @@
+[
+  {
+    "filename": "IMG_4950_free_lead_11cards.jpg",
+    "category": "free_lead",
+    "width": 512,
+    "height": 237,
+    "expected_hand_count": 11,
+    "expected_self_action_turn": true,
+    "expected_free_lead": true,
+    "expected_cannot_beat": false,
+    "expected_bidding_or_doubling": false,
+    "sha256": "0ec055022a263326c8a0115b9714e7c058dd3e6623bf5416ae2599ae3e51d301"
+  },
+  {
+    "filename": "IMG_4956_free_lead_13cards.jpg",
+    "category": "free_lead",
+    "width": 512,
+    "height": 237,
+    "expected_hand_count": 13,
+    "expected_self_action_turn": true,
+    "expected_free_lead": true,
+    "expected_cannot_beat": false,
+    "expected_bidding_or_doubling": false,
+    "sha256": "b4d63ff00ecf7a49619dcf9b731a5e55118ed67d2bb944a609a8fadddb9f45b7"
+  },
+  {
+    "filename": "IMG_4958_free_lead_09cards.jpg",
+    "category": "free_lead",
+    "width": 512,
+    "height": 237,
+    "expected_hand_count": 9,
+    "expected_self_action_turn": true,
+    "expected_free_lead": true,
+    "expected_cannot_beat": false,
+    "expected_bidding_or_doubling": false,
+    "sha256": "f3423ce90a06b9c6b24b7621bd6bd57860568dd35cc97b7b4e0ff0bc37d30368"
+  },
+  {
+    "filename": "IMG_4955_doubling_20cards.jpg",
+    "category": "doubling",
+    "width": 512,
+    "height": 237,
+    "expected_hand_count": 20,
+    "expected_self_action_turn": false,
+    "expected_free_lead": false,
+    "expected_cannot_beat": false,
+    "expected_bidding_or_doubling": true,
+    "sha256": "e3061a6bd9ee2e606129f34acee6232f406beccb6025eb58decd97438c70256c"
+  },
+  {
+    "filename": "doubling_17cards_real.jpg",
+    "category": "doubling",
+    "width": 1024,
+    "height": 472,
+    "expected_hand_count": 17,
+    "expected_self_action_turn": false,
+    "expected_free_lead": false,
+    "expected_cannot_beat": false,
+    "expected_bidding_or_doubling": true,
+    "sha256": "9ae821bb9b1276388a1c03f9b1520b4247889fdee096ec3ca558854b05798bfd"
+  },
+  {
+    "filename": "follow_play_raised_1card_real.jpg",
+    "category": "follow_play",
+    "width": 1024,
+    "height": 472,
+    "expected_hand_count": 17,
+    "expected_self_action_turn": true,
+    "expected_free_lead": false,
+    "expected_cannot_beat": false,
+    "expected_bidding_or_doubling": false,
+    "sha256": "d1893e02b2c202807fc0d3653de0702ebb0219610bd40b058789b4fb67b53af6"
+  },
+  {
+    "filename": "follow_play_raised_5cards_real.jpg",
+    "category": "follow_play",
+    "width": 1024,
+    "height": 472,
+    "expected_hand_count": 16,
+    "expected_self_action_turn": true,
+    "expected_free_lead": false,
+    "expected_cannot_beat": false,
+    "expected_bidding_or_doubling": false,
+    "sha256": "c77f141cf4e23a5ce36f58ddae789ae52a12fae29837335b5bc2295246fa3423"
+  },
+  {
+    "filename": "cannot_beat_real_1.jpg",
+    "category": "cannot_beat",
+    "width": 1024,
+    "height": 472,
+    "expected_hand_count": 16,
+    "expected_self_action_turn": false,
+    "expected_free_lead": false,
+    "expected_cannot_beat": true,
+    "expected_bidding_or_doubling": false,
+    "sha256": "3df1f3050c7c09f44f63d2a519c8009b58ee124a9ad2428bff2ed7290f252801"
+  },
+  {
+    "filename": "cannot_beat_real_2.jpg",
+    "category": "cannot_beat",
+    "width": 1024,
+    "height": 472,
+    "expected_hand_count": 16,
+    "expected_self_action_turn": false,
+    "expected_free_lead": false,
+    "expected_cannot_beat": true,
+    "expected_bidding_or_doubling": false,
+    "sha256": "3b2e67f60d30746a1a6930e547ce77a7f7a7ac13946c1257e96f36e3716341e8"
+  }
+]

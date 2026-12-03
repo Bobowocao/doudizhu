@@ -1,0 +1,10 @@
+# 目标环境：Windows 11 + Python 3.11（说明书 §2.1 安装清单）
+# 本机开发验证用 Python 3.12，见 README 的 Task 2 状态说明，不冒充 3.11。
+# Windows 上用 opencv-python；Linux 开发机实测用等价的 opencv-python-headless
+#（同为 cv2 API），不要同时装两份。
+opencv-python>=4.9
+numpy>=1.26
+Pillow>=10.0
+PySide6>=6.6
+pytest>=8.0
+pydantic>=2.0

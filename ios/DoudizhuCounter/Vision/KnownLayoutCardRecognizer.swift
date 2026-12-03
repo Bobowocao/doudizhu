@@ -1,0 +1,875 @@
+//
+// KnownLayoutCardRecognizer.swift
+// DoudizhuCounterCore (Pure Swift Vision Core - Pending macOS/Xcode build)
+// 1:1 native Swift port of vision/known_layout.py::KnownLayoutRecognizer.recognize_compatible.
+//
+import CryptoKit
+import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
+
+struct RawGlyphDetection: Sendable {
+    let box: IntRect
+    let rank: CardRank?
+    let bestCode: String?
+    let score: Double
+    let margin: Double
+}
+
+struct RawTableSeatPlay: Sendable {
+    let seat: PlayerSeat
+    let status: String
+    let cards: [CardRank]
+    let glyphs: [RawGlyphDetection]
+    let box: IntRect
+    let fingerprint: String?
+}
+
+struct RawTableReading: Sendable {
+    let status: String
+    let cards: [CardRank]
+    let glyphs: [RawGlyphDetection]
+    let box: IntRect?
+    let fingerprint: String?
+    let plays: [RawTableSeatPlay]
+    let publicKittyDetected: [CardRank]
+
+    init(
+        status: String,
+        cards: [CardRank],
+        glyphs: [RawGlyphDetection],
+        box: IntRect?,
+        fingerprint: String?,
+        plays: [RawTableSeatPlay],
+        publicKittyDetected: [CardRank] = []
+    ) {
+        self.status = status
+        self.cards = cards
+        self.glyphs = glyphs
+        self.box = box
+        self.fingerprint = fingerprint
+        self.plays = plays
+        self.publicKittyDetected = publicKittyDetected
+    }
+}
+
+struct RawLayoutResult: Sendable {
+    let hand: [RawGlyphDetection]
+    let table: RawTableReading
+    let opponentCounts: OpponentCountsResult
+    let landlordHat: LandlordHatDetectionResult
+    var publicKittyResult: PublicKittyDetectionResult? = nil
+    var isBiddingOrDoublingStage: Bool = false
+    var isSelfActionTurnVisible: Bool = false
+    var isFreeLeadTurn: Bool = false
+    var isCannotBeatVisible: Bool = false
+    var selfTurnHitFeatures: [String] = []
+    let normalized: Bool
+    let sourceWidth: Int
+    let sourceHeight: Int
+    let tableGuide: IntRect
+}
+
+final class KnownLayoutCardRecognizer: @unchecked Sendable {
+    let engineVersion = "known-layout-v1-swift"
+    private let bank: TemplateBank
+    private let minMargin = 0.10
+
+    init(templateBank: TemplateBank) {
+        self.bank = templateBank
+    }
+
+    convenience init(bundle: Bundle = .main) throws {
+        self.init(templateBank: try TemplateBank.loadFromBundle(bundle))
+    }
+
+    func recognizeCompatible(buffer: BGRImageBuffer) throws -> RawLayoutResult {
+        guard buffer.isCompatibleLayout else {
+            throw NSError(
+                domain: "KnownLayoutCardRecognizer",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "当前自动识别仅适配 2556×1179 及同比例截图（>=800×360）"]
+            )
+        }
+
+        let srcW = buffer.width
+        let srcH = buffer.height
+        let normalized = !(srcW == BGRImageBuffer.calibratedWidth && srcH == BGRImageBuffer.calibratedHeight)
+        let calibrated = normalized
+            ? buffer.resized(toWidth: BGRImageBuffer.calibratedWidth, height: BGRImageBuffer.calibratedHeight)
+            : buffer
+
+        let handROI = calibrated.crop(x: 80, y: 622, width: 2420, height: 441)
+        let rawHand = detectGlyphs(roi: handROI, offsetX: 80, offsetY: 622)
+        let rawTable = detectTable(image: calibrated)
+        let opponentCounts = OpponentCountRecognizer.recognize(calibratedBuffer: calibrated)
+        let landlordHat = LandlordIdentityRecognizer.detectHat(in: calibrated)
+        let publicKittyResult = PublicKittyRecognizer.recognize(
+            in: calibrated,
+            templateBank: bank,
+            doublingStageCards: rawTable.publicKittyDetected
+        )
+        let hasOppTable = rawTable.plays.contains {
+            ($0.seat == .left || $0.seat == .right) && $0.status == "visible" && !$0.cards.isEmpty
+        }
+        let hasSelfTable = rawTable.plays.contains {
+            $0.seat == .selfSeat && $0.status == "visible" && !$0.cards.isEmpty
+        }
+        let buttonSignals = scanActionButtonSignals(
+            in: calibrated,
+            hasOpponentTablePlay: hasOppTable,
+            hasSelfTablePlay: hasSelfTable,
+            isSettlement: rawTable.status == "settlement",
+            isDoublingKittyEnlarged: (publicKittyResult?.source == .doublingCenterEnlarged)
+        )
+        let isBiddingOrDoubling = (publicKittyResult?.source == .doublingCenterEnlarged) || buttonSignals.isBiddingOrDoubling
+        let isSelfActionTurn = !isBiddingOrDoubling && buttonSignals.isSelfActionTurn
+        let isFreeLeadTurn = isSelfActionTurn && buttonSignals.isFreeLead
+        let isCannotBeatVisible = buttonSignals.isCannotBeat
+        let selfTurnHitFeatures = isSelfActionTurn ? buttonSignals.hitFeatures : []
+
+        if !normalized {
+            return RawLayoutResult(
+                hand: rawHand,
+                table: rawTable,
+                opponentCounts: opponentCounts,
+                landlordHat: landlordHat,
+                publicKittyResult: publicKittyResult,
+                isBiddingOrDoublingStage: isBiddingOrDoubling,
+                isSelfActionTurnVisible: isSelfActionTurn,
+                isFreeLeadTurn: isFreeLeadTurn,
+                isCannotBeatVisible: isCannotBeatVisible,
+                selfTurnHitFeatures: selfTurnHitFeatures,
+                normalized: false,
+                sourceWidth: srcW,
+                sourceHeight: srcH,
+                tableGuide: BGRImageBuffer.calibratedTableGuide
+            )
+        }
+
+        let sx = Double(srcW) / Double(BGRImageBuffer.calibratedWidth)
+        let sy = Double(srcH) / Double(BGRImageBuffer.calibratedHeight)
+        let cg = BGRImageBuffer.calibratedTableGuide
+        let gx0 = max(0, min(srcW - 1, Int(floor(Double(cg.x) * sx))))
+        let gy0 = max(0, min(srcH - 1, Int(floor(Double(cg.y) * sy))))
+        let gx1 = max(gx0 + 1, min(srcW, Int(ceil(Double(cg.x + cg.width) * sx))))
+        let gy1 = max(gy0 + 1, min(srcH, Int(ceil(Double(cg.y + cg.height) * sy))))
+        let guide = IntRect(x: gx0, y: gy0, width: gx1 - gx0, height: gy1 - gy0)
+
+        let mappedHand = rawHand.map {
+            RawGlyphDetection(
+                box: scaleBox($0.box, sx: sx, sy: sy, maxW: srcW, maxH: srcH),
+                rank: $0.rank,
+                bestCode: $0.bestCode,
+                score: $0.score,
+                margin: $0.margin
+            )
+        }
+        let mappedGlyphs = rawTable.glyphs.map {
+            RawGlyphDetection(
+                box: scaleBox($0.box, sx: sx, sy: sy, maxW: srcW, maxH: srcH),
+                rank: $0.rank,
+                bestCode: $0.bestCode,
+                score: $0.score,
+                margin: $0.margin
+            )
+        }
+        let mappedPlays = rawTable.plays.map { play in
+            RawTableSeatPlay(
+                seat: play.seat,
+                status: play.status,
+                cards: play.cards,
+                glyphs: play.glyphs.map {
+                    RawGlyphDetection(
+                        box: scaleBox($0.box, sx: sx, sy: sy, maxW: srcW, maxH: srcH),
+                        rank: $0.rank,
+                        bestCode: $0.bestCode,
+                        score: $0.score,
+                        margin: $0.margin
+                    )
+                },
+                box: scaleBox(play.box, sx: sx, sy: sy, maxW: srcW, maxH: srcH, bounds: guide),
+                fingerprint: play.fingerprint
+            )
+        }
+        let mappedTableBox = rawTable.box.map {
+            scaleBox($0, sx: sx, sy: sy, maxW: srcW, maxH: srcH, bounds: guide)
+        }
+        let mappedTable = RawTableReading(
+            status: rawTable.status,
+            cards: rawTable.cards,
+            glyphs: mappedGlyphs,
+            box: mappedTableBox,
+            fingerprint: rawTable.fingerprint,
+            plays: mappedPlays,
+            publicKittyDetected: rawTable.publicKittyDetected
+        )
+
+        return RawLayoutResult(
+            hand: mappedHand,
+            table: mappedTable,
+            opponentCounts: opponentCounts,
+            landlordHat: landlordHat,
+            publicKittyResult: publicKittyResult,
+            isBiddingOrDoublingStage: isBiddingOrDoubling,
+            isSelfActionTurnVisible: isSelfActionTurn,
+            isFreeLeadTurn: isFreeLeadTurn,
+            isCannotBeatVisible: isCannotBeatVisible,
+            selfTurnHitFeatures: selfTurnHitFeatures,
+            normalized: true,
+            sourceWidth: srcW,
+            sourceHeight: srcH,
+            tableGuide: guide
+        )
+    }
+
+    private func scaleBox(
+        _ box: IntRect,
+        sx: Double,
+        sy: Double,
+        maxW: Int,
+        maxH: Int,
+        bounds: IntRect? = nil
+    ) -> IntRect {
+        var x0 = max(0, min(maxW - 1, Int((Double(box.x) * sx).rounded())))
+        var y0 = max(0, min(maxH - 1, Int((Double(box.y) * sy).rounded())))
+        var x1 = max(x0 + 1, min(maxW, Int((Double(box.x + box.width) * sx).rounded())))
+        var y1 = max(y0 + 1, min(maxH, Int((Double(box.y + box.height) * sy).rounded())))
+        if let b = bounds {
+            x0 = max(b.x, min(b.x + b.width - 1, x0))
+            y0 = max(b.y, min(b.y + b.height - 1, y0))
+            x1 = max(x0 + 1, min(b.x + b.width, x1))
+            y1 = max(y0 + 1, min(b.y + b.height, y1))
+        }
+        return IntRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+    }
+
+    private func detectGlyphs(roi: BGRImageBuffer, offsetX: Int, offsetY: Int) -> [RawGlyphDetection] {
+        let candidates = HandGlyphLocator.locateWithoutWarmOverlays(roi: roi)
+        var detections: [RawGlyphDetection] = []
+        detections.reserveCapacity(candidates.count)
+
+        for cand in candidates {
+            let box = cand.box
+            let outBox = IntRect(x: box.x + offsetX, y: box.y + offsetY, width: box.width, height: box.height)
+            let crop = roi.crop(x: box.x, y: box.y, width: box.width, height: box.height)
+            guard let feat = TemplateBank.extractFeature(crop: crop),
+                  let match = bank.match(feature: feat) else {
+                detections.append(RawGlyphDetection(box: outBox, rank: nil, bestCode: nil, score: 0, margin: 0))
+                continue
+            }
+
+            var resolvedRank: CardRank?
+            if match.bestCode == "BJ" || match.bestCode == "SJ" {
+                resolvedRank = JokerEvidenceInspector.inspect(roi: roi, box: box).rank
+            } else if match.bestCode == "J" && box.height <= 45 && box.width <= 26 {
+                // Resized smaller screenshots can shrink red/black JOKER 'J' stem so it hits "J"; probe stacked O-K-E-R below it.
+                if let detectedJoker = probeStackedLettersBelowNarrowJoker(roi: roi, stemBox: box) {
+                    resolvedRank = detectedJoker
+                } else if match.margin >= minMargin {
+                    resolvedRank = CardRank(rawValue: match.bestCode)
+                }
+            } else if match.margin >= minMargin {
+                resolvedRank = CardRank(rawValue: match.bestCode)
+            }
+            detections.append(RawGlyphDetection(
+                box: outBox,
+                rank: resolvedRank,
+                bestCode: match.bestCode,
+                score: match.score,
+                margin: match.margin
+            ))
+        }
+        return detections
+    }
+
+    private func isPalePixel(b: Int, g: Int, r: Int) -> Bool {
+        let minC = min(b, min(g, r))
+        let maxC = max(b, max(g, r))
+        return minC > 145 && (maxC - minC) < 43
+    }
+
+    private func classifyTableSeat(x: Int, width: Int) -> PlayerSeat {
+        let midX = Double(x) + Double(width) / 2.0
+        if x <= 560 || midX < 920.0 {
+            return .left
+        }
+        if x + width >= 2000 || midX > 1640.0 {
+            return .right
+        }
+        return .selfSeat
+    }
+
+    private func filterTableGlyphs(_ glyphs: [RawGlyphDetection], groupBox: IntRect) -> [RawGlyphDetection] {
+        let maxRelX = max(60, groupBox.width - 115)
+        return glyphs.filter { item in
+            let relX = item.box.x - groupBox.x
+            let relY = item.box.y - groupBox.y
+            return relX >= 0 && relX <= maxRelX && relY >= 0 && relY <= 30
+        }
+    }
+
+    private func detectTable(image: BGRImageBuffer) -> RawTableReading {
+        // Settlement check: pale mean >= 0.30 inside [30:175, 850:1690]
+        let settleROI = image.crop(x: 850, y: 30, width: 840, height: 145)
+        var settlePale = 0
+        let settleTotal = settleROI.width * settleROI.height
+        for i in 0..<settleTotal {
+            let p = i * 3
+            if isPalePixel(b: Int(settleROI.bytes[p]), g: Int(settleROI.bytes[p + 1]), r: Int(settleROI.bytes[p + 2])) {
+                settlePale += 1
+            }
+        }
+        if Double(settlePale) / Double(max(1, settleTotal)) >= 0.30 {
+            return RawTableReading(status: "settlement", cards: [], glyphs: [], box: nil, fingerprint: nil, plays: [])
+        }
+
+        let left = 350
+        let top = 195
+        let right = 2220
+        let bottom = 618
+        let tblROI = image.crop(x: left, y: top, width: right - left, height: bottom - top)
+        let pxCount = tblROI.width * tblROI.height
+        var paleMask = [UInt8](repeating: 0, count: pxCount)
+        for i in 0..<pxCount {
+            let p = i * 3
+            if isPalePixel(b: Int(tblROI.bytes[p]), g: Int(tblROI.bytes[p + 1]), r: Int(tblROI.bytes[p + 2])) {
+                paleMask[i] = 1
+            }
+        }
+
+        let closed = BGRImageBuffer.morphClose(mask: paleMask, width: tblROI.width, height: tblROI.height, kernelHeight: 13, kernelWidth: 15)
+        let cc = BGRImageBuffer.connectedComponents(mask: closed, width: tblROI.width, height: tblROI.height)
+        var groups: [IntRect] = []
+        for stat in cc.stats {
+            if stat.width >= 75 && stat.height >= 120 {
+                let fill = Double(stat.area) / Double(stat.width * stat.height)
+                if fill >= 0.40 {
+                    groups.append(IntRect(x: stat.x + left, y: stat.y + top, width: stat.width, height: stat.height))
+                }
+            }
+        }
+
+        if groups.isEmpty {
+            return RawTableReading(status: "empty", cards: [], glyphs: [], box: nil, fingerprint: nil, plays: [])
+        }
+        groups.sort { ($0.x, $0.y) < ($1.x, $1.y) }
+
+        var plays: [RawTableSeatPlay] = []
+        plays.reserveCapacity(groups.count)
+        for gBox in groups {
+            let gx = gBox.x - 4
+            let gy = gBox.y - 9
+            let gROI = image.crop(x: gx, y: gy, width: gBox.width + 8, height: 260)
+            let rawGlyphs = detectGlyphs(roi: gROI, offsetX: gx, offsetY: gy)
+            var glyphs = filterTableGlyphs(rawGlyphs, groupBox: gBox)
+            let seat = classifyTableSeat(x: gBox.x, width: gBox.width)
+            if seat == .right && glyphs.contains(where: { $0.rank == nil }) && hasRightRedEnvelopeOverlay(image: image, groupBox: gBox) {
+                glyphs = recoverRightRedEnvelopeGlyphs(glyphs, in: image, groupBox: gBox)
+            }
+            let cards = glyphs.compactMap(\.rank)
+            let isVisible = !glyphs.isEmpty && cards.count == glyphs.count
+            var fp: String? = nil
+            if isVisible {
+                let fpROI = image.crop(x: gBox.x, y: gBox.y, width: gBox.width, height: min(gBox.height, 200))
+                let digest = SHA256.hash(data: Data(fpROI.bytes))
+                fp = digest.map { String(format: "%02x", $0) }.joined()
+            }
+            plays.append(RawTableSeatPlay(
+                seat: seat,
+                status: isVisible ? "visible" : "obscured",
+                cards: isVisible ? cards : [],
+                glyphs: glyphs,
+                box: gBox,
+                fingerprint: fp
+            ))
+        }
+
+        if isCenterEnlargedKittyDisplay(plays: plays) {
+            let kitty = plays.flatMap(\.cards)
+            return RawTableReading(
+                status: "empty",
+                cards: [],
+                glyphs: [],
+                box: nil,
+                fingerprint: nil,
+                plays: [],
+                publicKittyDetected: kitty
+            )
+        }
+
+        if plays.count == 1, let only = plays.first {
+            if only.status != "visible" {
+                return RawTableReading(status: "obscured", cards: [], glyphs: only.glyphs, box: only.box, fingerprint: nil, plays: plays)
+            }
+            return RawTableReading(status: "visible", cards: only.cards, glyphs: only.glyphs, box: only.box, fingerprint: only.fingerprint, plays: plays)
+        }
+
+        let visiblePlays = plays.filter { $0.status == "visible" }
+        guard !visiblePlays.isEmpty else {
+            return RawTableReading(status: "obscured", cards: [], glyphs: [], box: nil, fingerprint: nil, plays: plays)
+        }
+        let mergedCards = visiblePlays.flatMap(\.cards)
+        let mergedGlyphs = visiblePlays.flatMap(\.glyphs)
+        let combinedSeed = visiblePlays.map { "\($0.seat.rawValue):\($0.fingerprint ?? "")" }.joined(separator: "\n")
+        let combinedDigest = SHA256.hash(data: Data(combinedSeed.utf8))
+        let combinedHex = combinedDigest.map { String(format: "%02x", $0) }.joined()
+        return RawTableReading(
+            status: "visible",
+            cards: mergedCards,
+            glyphs: mergedGlyphs,
+            box: visiblePlays.first?.box,
+            fingerprint: combinedHex,
+            plays: plays
+        )
+    }
+
+    private func isCenterEnlargedKittyDisplay(plays: [RawTableSeatPlay]) -> Bool {
+        guard plays.count == 3 else { return false }
+        for play in plays {
+            guard play.seat == .selfSeat,
+                  play.box.x >= 850,
+                  (play.box.x + play.box.width) <= 1720,
+                  play.box.y <= 235,
+                  (140...230).contains(play.box.width),
+                  (200...290).contains(play.box.height),
+                  play.cards.count <= 1 else {
+                return false
+            }
+        }
+        let gap1 = plays[1].box.x - (plays[0].box.x + plays[0].box.width)
+        let gap2 = plays[2].box.x - (plays[1].box.x + plays[1].box.width)
+        return (15...120).contains(gap1) && (15...120).contains(gap2)
+    }
+
+    func buildReport(from buffer: BGRImageBuffer, sourceLabel: String) throws -> ScreenshotRecognitionReport {
+        let startTime = CFAbsoluteTimeGetCurrent()
+        let raw = try recognizeCompatible(buffer: buffer)
+        let now = Date()
+        var readings: [RecognizedCardReading] = []
+
+        for item in raw.hand {
+            let status: RecognitionOutcomeStatus = item.rank != nil
+                ? (item.margin >= 0.10 ? .confirmed : .reviewRequired)
+                : .failed
+            readings.append(RecognizedCardReading(
+                id: UUID(),
+                rank: item.rank,
+                count: 1,
+                box: item.box,
+                confidence: item.score,
+                margin: item.margin,
+                gameRegion: .hand,
+                sourceLabel: sourceLabel,
+                recognizedAt: now,
+                status: status,
+                anomalyNote: item.rank == nil ? "手牌字形待人工核对" : nil
+            ))
+        }
+        for item in raw.table.glyphs {
+            let status: RecognitionOutcomeStatus = item.rank != nil ? .reviewRequired : .failed
+            readings.append(RecognizedCardReading(
+                id: UUID(),
+                rank: item.rank,
+                count: 1,
+                box: item.box,
+                confidence: item.score,
+                margin: item.margin,
+                gameRegion: .table,
+                sourceLabel: sourceLabel,
+                recognizedAt: now,
+                status: status,
+                anomalyNote: item.rank == nil ? "桌面字形待人工核对" : nil
+            ))
+        }
+
+        let tablePlays = raw.table.plays.map { play -> TableSeatPlay in
+            let valid = play.glyphs.filter { $0.rank != nil }
+            return TableSeatPlay(
+                seat: play.seat,
+                status: play.status,
+                cards: play.cards,
+                box: play.box,
+                fingerprint: play.fingerprint,
+                minConfidence: valid.map(\.score).min(),
+                minMargin: valid.map(\.margin).min()
+            )
+        }
+
+        var anomaly: String?
+        if raw.hand.contains(where: { $0.rank == nil }) {
+            anomaly = "部分手牌字形待人工核对，绝不自动扣牌"
+        } else if raw.table.status == "obscured" {
+            anomaly = "桌面出牌存在特效或遮挡，点数待人工核对"
+        } else if raw.table.plays.contains(where: { $0.status != "visible" }) {
+            let blockedSeats = raw.table.plays.filter { $0.status != "visible" }.map {
+                switch $0.seat {
+                case .selfSeat: return "本方"
+                case .left: return "左侧"
+                case .right: return "右侧"
+                }
+            }.joined(separator: "/")
+            anomaly = "桌面\(blockedSeats)存在部分遮挡，其余清晰座位仍正常处理"
+        }
+
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0
+        return ScreenshotRecognitionReport(
+            engineVersion: engineVersion,
+            readings: readings,
+            handRanks: raw.hand.map(\.rank),
+            tableStatus: raw.table.status,
+            tableCards: raw.table.cards,
+            tableBox: raw.table.box,
+            tableGuide: raw.tableGuide,
+            tableFingerprint: raw.table.fingerprint,
+            tablePlays: tablePlays,
+            leftRemainingCount: raw.opponentCounts.left.count,
+            rightRemainingCount: raw.opponentCounts.right.count,
+            leftCountConfidence: raw.opponentCounts.left.confidence,
+            rightCountConfidence: raw.opponentCounts.right.confidence,
+            leftCountRejectionReason: raw.opponentCounts.left.rejectionReason,
+            rightCountRejectionReason: raw.opponentCounts.right.rejectionReason,
+            publicKittyDetected: raw.publicKittyResult?.cards ?? raw.table.publicKittyDetected,
+            publicKittySource: raw.publicKittyResult?.source,
+            normalized: raw.normalized,
+            imageWidth: raw.sourceWidth,
+            imageHeight: raw.sourceHeight,
+            sourceLabel: sourceLabel,
+            recognizedAt: now,
+            processingTimeMs: elapsedMs,
+            anomalyState: anomaly,
+            landlordHatResult: raw.landlordHat,
+            isBiddingOrDoublingStage: raw.isBiddingOrDoublingStage,
+            isSelfActionTurnVisible: raw.isSelfActionTurnVisible,
+            isFreeLeadTurn: raw.isFreeLeadTurn,
+            isCannotBeatVisible: raw.isCannotBeatVisible,
+            selfTurnHitFeatures: raw.selfTurnHitFeatures
+        )
+    }
+
+    /// Multi-feature parallel turn-state detector calibrated on 2556x1179 iPhone 15 screenshots across 4 turn states
+    /// and 3 Wélé action-bar layouts:
+    /// - 3-button layout (不出 + 提示 + 出牌[亮黄/亮橙/暗橙褐/置灰])
+    /// - 2-button centered free-lead layout (提示[绿/蓝] + 出牌[灰/黄/暗橙] shifted toward center)
+    /// - Single large center button (要不起)
+    /// - Auxiliary fallback: self countdown digits / alarm clock icon on green table felt
+    private func scanActionButtonSignals(
+        in calibrated: BGRImageBuffer,
+        hasOpponentTablePlay: Bool,
+        hasSelfTablePlay: Bool,
+        isSettlement: Bool,
+        isDoublingKittyEnlarged: Bool
+    ) -> (isBiddingOrDoubling: Bool, isSelfActionTurn: Bool, isFreeLead: Bool, isCannotBeat: Bool, hitFeatures: [String]) {
+        struct ZoneCounts {
+            var brightBlue = 0
+            var dimBlue = 0
+            var blueHint = 0
+            var greenHint = 0
+            var brightYellowOrange = 0
+            var orangeAll = 0
+            var grayPlay = 0
+            var redSuper = 0
+            var crispWhite = 0
+            var greenFelt = 0
+            var alarmGold = 0
+        }
+
+        func scanZone(x0: Int, y0: Int, w: Int, h: Int) -> ZoneCounts {
+            var counts = ZoneCounts()
+            let maxY = min(calibrated.height, y0 + h)
+            let maxX = min(calibrated.width, x0 + w)
+            guard x0 < maxX, y0 < maxY else { return counts }
+            for y in stride(from: y0, to: maxY, by: 2) {
+                let rowOff = y * calibrated.width
+                for x in stride(from: x0, to: maxX, by: 2) {
+                    let p = (rowOff + x) * 3
+                    let b = Int(calibrated.bytes[p])
+                    let g = Int(calibrated.bytes[p + 1])
+                    let r = Int(calibrated.bytes[p + 2])
+                    let maxC = max(r, max(g, b))
+                    let minC = min(r, min(g, b))
+
+                    if b >= 180 && (b - r) >= 60 && g <= 185 {
+                        counts.brightBlue += 1
+                    } else if b >= 115 && b < 185 && (b - r) >= 22 && (b - g) >= 12 && r >= 60 && r <= 145 {
+                        counts.dimBlue += 1
+                    } else if g >= 125 && (g - r) >= 35 && (g - b) >= 15 && r <= 110 {
+                        counts.greenHint += 1
+                    }
+
+                    if b >= 175 && g >= 125 && (b - r) >= 50 && (b - g) <= 75 {
+                        counts.blueHint += 1
+                    }
+
+                    if (r >= 185 && g >= 145 && b <= 110 && (r - b) >= 75)
+                        || (r >= 195 && g >= 115 && (r - b) >= 95) {
+                        counts.brightYellowOrange += 1
+                        counts.orangeAll += 1
+                    } else if r >= 125 && r < 205 && g >= 75 && g <= 155 && b <= 95 && (r - b) >= 45 && (r - g) >= 20 {
+                        counts.orangeAll += 1
+                    }
+
+                    if r >= 95 && r <= 188 && g >= 95 && g <= 188 && b >= 95 && b <= 188 && (maxC - minC) <= 35 {
+                        counts.grayPlay += 1
+                    }
+
+                    if r >= 165 && (r - g) >= 60 && (r - b) >= 65 && g <= 125 {
+                        counts.redSuper += 1
+                    }
+
+                    if r >= 210 && g >= 210 && b >= 210 {
+                        counts.crispWhite += 1
+                    }
+                    if g >= 90 && (g - r) >= 15 && r < 100 {
+                        counts.greenFelt += 1
+                    }
+                    if r >= 175 && g >= 140 && b <= 115 && (r - b) >= 55 {
+                        counts.alarmGold += 1
+                    }
+                }
+            }
+            return counts
+        }
+
+        // Standard 3-button / bidding / cannot-beat calibrated zones
+        let left = scanZone(x0: 590, y0: 495, w: 385, h: 115)
+        let center = scanZone(x0: 1120, y0: 495, w: 360, h: 115)
+        let midGreen = scanZone(x0: 1180, y0: 495, w: 370, h: 115)
+        let right = scanZone(x0: 1585, y0: 495, w: 380, h: 115)
+
+        // 2-button centered free-lead shifted zones + self countdown / alarm clock zones
+        let centeredHintZone = scanZone(x0: 800, y0: 495, w: 420, h: 115)
+        let centeredPlayZone = scanZone(x0: 1320, y0: 495, w: 440, h: 115)
+        let selfClockZone = scanZone(x0: 975, y0: 495, w: 200, h: 115)
+        let centerClockZone = scanZone(x0: 1170, y0: 485, w: 220, h: 120)
+
+        let leftBlueTotal = left.brightBlue + left.dimBlue
+        let rightOrangeTotal = right.orangeAll + right.redSuper
+        let rightPlayTotal = rightOrangeTotal + right.grayPlay
+
+        let isCannotBeat = (center.brightBlue >= 2500)
+            && (leftBlueTotal < 800)
+            && (midGreen.greenHint < 400)
+            && (rightPlayTotal < 800)
+
+        let isBidding = isDoublingKittyEnlarged || (
+            !isCannotBeat
+            && !isSettlement
+            && !hasOpponentTablePlay
+            && (leftBlueTotal >= 2000)
+            && (rightOrangeTotal >= 1500)
+            && (midGreen.greenHint < 1200)
+            && (center.redSuper >= 1500)
+        )
+
+        if isSettlement || isCannotBeat || isBidding {
+            return (isBidding, false, false, isCannotBeat, [])
+        }
+
+        // Parallel self-turn feature evaluation across all 3 button layouts + gray/yellow play + clock fallback
+        var hitFeatures: [String] = []
+
+        if right.grayPlay >= 2200 {
+            hitFeatures.append("灰色出牌键")
+        }
+        if right.brightYellowOrange >= 1500 || (rightOrangeTotal >= 1500) {
+            hitFeatures.append(right.brightYellowOrange >= 1500 ? "亮黄橙出牌键" : "暗橙出牌键")
+        }
+        if midGreen.greenHint >= 2600 {
+            hitFeatures.append("亮绿提示键")
+        } else if midGreen.blueHint >= 2600 {
+            hitFeatures.append("蓝色提示键")
+        }
+
+        // Shifted 2-button centered layout (free lead without "不出")
+        let hasCenteredHint = (centeredHintZone.greenHint >= 2200) || (centeredHintZone.blueHint >= 2200)
+        let hasCenteredPlay = (centeredPlayZone.grayPlay >= 2200)
+            || (centeredPlayZone.brightYellowOrange >= 1500)
+            || (centeredPlayZone.orangeAll >= 1500)
+        if hasCenteredHint && hasCenteredPlay {
+            hitFeatures.append("居中双键自由先手")
+        } else if leftBlueTotal < 800 && centeredPlayZone.grayPlay >= 2400 {
+            hitFeatures.append("居中灰出牌键")
+        } else if leftBlueTotal < 800 && centeredHintZone.blueHint >= 2600 {
+            hitFeatures.append("居中蓝提示键")
+        }
+
+        // Self-side countdown digits / alarm clock parallel fallback (strictly guarded on clean green table felt & no center self card dump)
+        let hasSelfClockIconOrDigits = !hasSelfTablePlay && (
+            (selfClockZone.greenFelt >= 3800 && (selfClockZone.crispWhite >= 150 && selfClockZone.crispWhite <= 950) && (selfClockZone.alarmGold >= 250 || leftBlueTotal >= 2000 || rightPlayTotal >= 1500 || midGreen.greenHint >= 2000 || hasCenteredHint || hasCenteredPlay))
+            || (centerClockZone.greenFelt >= 3800 && centerClockZone.alarmGold >= 350 && centerClockZone.crispWhite >= 80 && centerClockZone.crispWhite <= 950)
+        )
+        if hasSelfClockIconOrDigits {
+            hitFeatures.append("己方倒计时闹钟")
+        }
+
+        let isSelfTurn = !hitFeatures.isEmpty
+        let isLeftPassDisabled = (left.dimBlue >= 2000) && (left.dimBlue > left.brightBlue * 2)
+        let isCenteredFreeLead = (leftBlueTotal < 800) && (hasCenteredHint || hasCenteredPlay)
+        let isFreeLead = isSelfTurn && (!hasOpponentTablePlay || isLeftPassDisabled || isCenteredFreeLead)
+
+        return (false, isSelfTurn, isFreeLead, false, hitFeatures)
+    }
+
+    private func hasRightRedEnvelopeOverlay(image: BGRImageBuffer, groupBox: IntRect) -> Bool {
+        let subX = max(0, groupBox.x)
+        let subY = max(0, groupBox.y + 60)
+        let subW = min(image.width - subX, min(groupBox.width, 140))
+        let subH = min(image.height - subY, 110)
+        guard subW > 10 && subH > 10 else { return false }
+        let sub = image.crop(x: subX, y: subY, width: subW, height: subH)
+        var redBagPx = 0
+        var whiteHaloPx = 0
+        let count = sub.width * sub.height
+        for i in 0..<count {
+            let p = i * 3
+            let b = Int(sub.bytes[p])
+            let g = Int(sub.bytes[p + 1])
+            let r = Int(sub.bytes[p + 2])
+            if r >= 200 && g <= 95 && b <= 95 && (r - g) >= 120 {
+                redBagPx += 1
+            } else if r >= 242 && g >= 242 && b >= 242 {
+                whiteHaloPx += 1
+            }
+        }
+        return redBagPx >= 250 && whiteHaloPx >= 1500
+    }
+
+    private func recoverRightRedEnvelopeGlyphs(
+        _ glyphs: [RawGlyphDetection],
+        in image: BGRImageBuffer,
+        groupBox: IntRect
+    ) -> [RawGlyphDetection] {
+        glyphs.map { item in
+            guard item.rank == nil, (item.box.y - groupBox.y) <= 25 else {
+                return item
+            }
+            let crop = image.crop(x: item.box.x, y: item.box.y, width: item.box.width, height: item.box.height)
+            guard let canvas = TemplateBank.extractFeatureCanvas(crop: crop),
+                  let upper = bank.matchUpperRows(canvas: canvas, topRows: 30) else {
+                return item
+            }
+            // Only recover when the unoccluded top 75% agrees with full-box bestCode at high confidence & margin.
+            guard let prevBest = item.bestCode,
+                  upper.bestCode == prevBest,
+                  upper.bestCode != "BJ",
+                  upper.bestCode != "SJ",
+                  upper.score >= 0.86,
+                  upper.margin >= 0.13,
+                  let recoveredRank = CardRank(rawValue: upper.bestCode) else {
+                return item
+            }
+            return RawGlyphDetection(
+                box: item.box,
+                rank: recoveredRank,
+                bestCode: upper.bestCode,
+                score: upper.score,
+                margin: upper.margin
+            )
+        }
+    }
+
+    private func probeStackedLettersBelowNarrowJoker(roi: BGRImageBuffer, stemBox box: IntRect) -> CardRank? {
+        guard box.x >= 0, box.y >= 0, box.width > 0, box.height > 0,
+              box.x + box.width <= roi.width, box.y + box.height <= roi.height else {
+            return nil
+        }
+
+        let left = max(0, box.x - 24)
+        let right = min(roi.width, box.x + box.width + 14)
+        let bottom = min(roi.height, box.y + Int((6.25 * Double(box.height)).rounded()))
+        let tileW = right - left
+        let tileH = bottom - box.y
+        guard tileW > 0, tileH > 0, box.y + tileH <= roi.height else {
+            return nil
+        }
+
+        var redMask = [UInt8](repeating: 0, count: tileW * tileH)
+        var inkMask = [UInt8](repeating: 0, count: tileW * tileH)
+        for ty in 0..<tileH {
+            for tx in 0..<tileW {
+                let srcIdx = ((box.y + ty) * roi.width + (left + tx)) * 3
+                let b = Int(roi.bytes[srcIdx])
+                let g = Int(roi.bytes[srcIdx + 1])
+                let r = Int(roi.bytes[srcIdx + 2])
+                let maxC = max(b, max(g, r))
+                let minC = min(b, min(g, r))
+                let isDark = (maxC <= 115) && (maxC - minC <= 55)
+                let isRed = (r >= 60) && (r - g >= 28) && (r - b >= 22) && (g <= 135)
+                let dstIdx = ty * tileW + tx
+                if isRed { redMask[dstIdx] = 1 }
+                if isDark || isRed { inkMask[dstIdx] = 1 }
+            }
+        }
+
+        let cc = BGRImageBuffer.connectedComponents(mask: inkMask, width: tileW, height: tileH)
+        let centerX = Double(box.x - left) + Double(box.width) / 2.0 - 6.0
+        let inkH = Double(box.height)
+        let inkCenterY = 0.50 * inkH
+        var hits: [Double] = []
+
+        for index in 1...4 {
+            let expY = inkCenterY + 1.18 * Double(index) * inkH
+            var bestDist = Double.infinity
+            var bestStat: ConnectedComponentStat?
+
+            for stat in cc.stats {
+                if abs(stat.centroidX - centerX) <= 0.45 * inkH
+                    && abs(stat.centroidY - expY) <= 0.29 * inkH
+                    && Double(stat.width) >= 0.55 * inkH
+                    && Double(stat.width) <= 1.35 * inkH
+                    && Double(stat.height) >= 0.67 * inkH
+                    && Double(stat.height) <= 1.30 * inkH
+                    && Double(stat.area) >= 0.14 * Double(stat.width * stat.height)
+                    && stat.y + stat.height <= tileH {
+                    let dist = abs(stat.centroidY - expY)
+                    if dist < bestDist {
+                        bestDist = dist
+                        bestStat = stat
+                    }
+                }
+            }
+
+            guard let matched = bestStat else {
+                continue
+            }
+            var redPixels = 0
+            for py in matched.y..<(matched.y + matched.height) {
+                for px in matched.x..<(matched.x + matched.width) {
+                    let idx = py * tileW + px
+                    if Int(cc.labels[idx]) == matched.label && redMask[idx] != 0 {
+                        redPixels += 1
+                    }
+                }
+            }
+            hits.append(Double(redPixels) / Double(matched.area))
+        }
+
+        guard hits.count >= 3 else {
+            return nil
+        }
+        if (hits.min() ?? 0.0) >= 0.75 {
+            return .bigJoker
+        }
+        if (hits.max() ?? 1.0) <= 0.18 {
+            return .smallJoker
+        }
+        return nil
+    }
+}
+
+#if canImport(UIKit)
+extension KnownLayoutCardRecognizer: CardRecognizing {
+    func recognize(image: UIImage, sourceLabel: String) async throws -> ScreenshotRecognitionReport {
+        guard let buffer = BGRImageBuffer.from(uiImage: image) else {
+            throw NSError(
+                domain: "KnownLayoutCardRecognizer",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "无法将截图解码为像素缓冲"]
+            )
+        }
+        return try buildReport(from: buffer, sourceLabel: sourceLabel)
+    }
+}
+#endif

@@ -1,0 +1,314 @@
+//
+// AppRuntimeCoordinator.swift
+// DoudizhuCounter (Alpha v0.6.0 - Low-memory background coordinator for silent AppIntent execution)
+//
+#if canImport(SwiftUI) && canImport(UIKit)
+import Foundation
+import UIKit
+
+@MainActor
+final class AppRuntimeCoordinator {
+    static let shared = AppRuntimeCoordinator()
+
+    private weak var boundTracker: GameTrackerState?
+    private weak var boundPipeline: AutoFramePipeline?
+    private weak var boundPiP: PiPManager?
+    private weak var boundInputManager: ScreenshotInputManager?
+    private weak var boundAutoCaptureTimer: AutoCaptureTimerManager?
+    private var headlessTracker: GameTrackerState?
+    private var headlessPipeline: AutoFramePipeline?
+    private(set) var pendingAutoRestorePiPOnForeground: Bool = false
+    private lazy var fallbackRecognizer: KnownLayoutCardRecognizer? = try? KnownLayoutCardRecognizer(bundle: .main)
+
+    private init() {}
+
+    func bind(
+        tracker: GameTrackerState,
+        pipeline: AutoFramePipeline,
+        pip: PiPManager,
+        inputManager: ScreenshotInputManager,
+        autoCaptureTimer: AutoCaptureTimerManager? = nil
+    ) {
+        // Merge any newer headless updates recorded while App UI was dormant before binding.
+        if headlessTracker != nil, let snap = SessionPersistence.load(), tracker.restore(from: snap) {
+            pipeline.restorePipelineRuntimeState(from: snap.pipelineState, tracker: tracker)
+            headlessTracker = nil
+            headlessPipeline = nil
+        }
+        boundTracker = tracker
+        boundPipeline = pipeline
+        boundPiP = pip
+        boundInputManager = inputManager
+        if let autoCaptureTimer {
+            boundAutoCaptureTimer = autoCaptureTimer
+        }
+        pipeline.pipErrorProvider = { [weak pip] in pip?.lastError }
+        pipeline.pipStatusTextProvider = { [weak pip, weak pipeline] in
+            guard let pip, let pipeline else { return nil }
+            guard !pip.isUserArmed && !pip.isActive else { return nil }
+            if pip.isHiddenByUser || pipeline.advisorOutputMode.prefersHiddenPiP {
+                return "已彻底关闭(后台纯听模式运行中)"
+            }
+            return nil
+        }
+        pipeline.clearLegacyPersistedPauseFlags()
+    }
+
+    /// Starts or resumes the auto-capture countdown WITHOUT ever calling reset() or clearing active ledger/round state.
+    func startAutoCaptureTimer(durationSeconds: Int = AutoCaptureTimerManager.defaultDurationSeconds) {
+        if let tracker = boundTracker, let pipeline = boundPipeline {
+            try? SessionPersistence.save(pipeline.makeCombinedSnapshot(tracker: tracker))
+        } else if let ht = headlessTracker, let hp = headlessPipeline {
+            try? SessionPersistence.save(hp.makeCombinedSnapshot(tracker: ht))
+        } else if let snap = SessionPersistence.load() {
+            let restoredTracker = GameTrackerState()
+            let restoredPipeline = AutoFramePipeline()
+            if restoredTracker.restore(from: snap) {
+                restoredPipeline.restorePipelineRuntimeState(from: snap.pipelineState, tracker: restoredTracker)
+            }
+            headlessTracker = restoredTracker
+            headlessPipeline = restoredPipeline
+        }
+        boundAutoCaptureTimer?.startSession(durationSeconds: durationSeconds)
+    }
+
+    var isPiPCurrentlyVisible: Bool {
+        guard let pip = boundPiP else { return false }
+        return pip.isUserArmed || pip.isActive
+    }
+
+    /// Silently hides PiP in background without resetting deck state, pausing counting, or stopping background voice.
+    func hidePiPSilentlyPreservingSession() {
+        let wasVisible = isPiPCurrentlyVisible
+        pendingAutoRestorePiPOnForeground = false
+        if let tracker = boundTracker, let pipeline = boundPipeline {
+            pipeline.setPaused(false)
+            try? SessionPersistence.save(pipeline.makeCombinedSnapshot(tracker: tracker))
+            boundPiP?.hidePiPSilentlyPreservingSession()
+            if !wasVisible {
+                pipeline.recordPiPHiddenBackgroundNotice(tracker: tracker)
+            }
+        } else if let ht = headlessTracker, let hp = headlessPipeline {
+            hp.setPaused(false)
+            try? SessionPersistence.save(hp.makeCombinedSnapshot(tracker: ht))
+            boundPiP?.hidePiPSilentlyPreservingSession()
+            if !wasVisible {
+                hp.recordPiPHiddenBackgroundNotice(tracker: ht)
+            }
+        } else {
+            boundPiP?.hidePiPSilentlyPreservingSession()
+        }
+    }
+
+    /// Arms PiP restore from latest persisted/live ledger counts when opened via "启动画中画" Shortcut.
+    func showOrRestorePiP() {
+        boundPipeline?.setPaused(false)
+        syncBoundStateFromDiskIfNewer()
+        if let pip = boundPiP,
+           let tracker = boundTracker,
+           let pipeline = boundPipeline,
+           UIApplication.shared.applicationState == .active {
+            restorePiPNow(pip: pip, tracker: tracker, pipeline: pipeline)
+            pendingAutoRestorePiPOnForeground = false
+        } else {
+            pendingAutoRestorePiPOnForeground = true
+        }
+    }
+
+    func consumePendingRestorePiPIfNeeded() {
+        syncBoundStateFromDiskIfNewer()
+        guard pendingAutoRestorePiPOnForeground,
+              let pip = boundPiP,
+              let tracker = boundTracker,
+              let pipeline = boundPipeline else {
+            return
+        }
+        pendingAutoRestorePiPOnForeground = false
+        restorePiPNow(pip: pip, tracker: tracker, pipeline: pipeline)
+    }
+
+    private func syncBoundStateFromDiskIfNewer() {
+        guard let tracker = boundTracker,
+              let pipeline = boundPipeline,
+              let diskSnap = SessionPersistence.load() else {
+            return
+        }
+        let diskIsNewer = diskSnap.savedAt > tracker.roundStartedAt && (
+            diskSnap.roundSequence != tracker.roundSequence
+            || diskSnap.roundId != tracker.roundId
+            || diskSnap.confirmedEventIds.count != tracker.confirmedEventCount
+            || (diskSnap.playedCards.values.reduce(0, +) != tracker.playedCardsTotal)
+        )
+        if diskIsNewer, tracker.restore(from: diskSnap) {
+            pipeline.restorePipelineRuntimeState(from: diskSnap.pipelineState, tracker: tracker)
+        }
+    }
+
+    private func restorePiPNow(pip: PiPManager, tracker: GameTrackerState, pipeline: AutoFramePipeline) {
+        boundInputManager?.startBackgroundScreenshotMonitor()
+        let liveHand = pipeline.liveSelfHand.values.reduce(0, +) > 0 ? pipeline.liveSelfHand : tracker.knownHand
+        pip.restorePiP(
+            counts: tracker.unknownOutsideHand,
+            roundSequence: tracker.roundSequence,
+            viewMode: .unknownOutsideHand,
+            landlordSeat: pipeline.landlordSeat,
+            hasSelfHand: tracker.hasSelfHand,
+            liveSelfHand: liveHand,
+            remainingKitty: pipeline.landlordGuaranteedKitty,
+            timerBanner: boundAutoCaptureTimer?.currentBanner ?? .idle,
+            recommendation: pipeline.currentRecommendation,
+            isDouZeroEnabled: pipeline.isDouZeroEnabled,
+            playStyle: pipeline.douZeroPlayStyle,
+            isHardFuse: pipeline.isHardLedgerFuseForAI,
+            alertBanner: pipeline.reconciliationSummary.pipAlertText
+        )
+    }
+
+    /// v0.9.6 识图入口串行防撞锁：后台解码期间到达的截图只保留最新一帧，账本 / 历史队列严格单帧串行写入。
+    private let ingestGate = SerialLatestFrameGate<(data: Data, label: String)>()
+
+    var ingestDroppedStaleCount: Int { ingestGate.droppedStaleCount }
+
+    func enqueueAppIntentScreenshot(_ data: Data, sourceLabel: String) async {
+        await ingestGate.submit((data: data, label: sourceLabel)) { frame in
+            let rawData = frame.data
+            let decoded = await Task.detached(priority: .userInitiated) { () -> (buffer: BGRImageBuffer?, decodeMs: Double) in
+                autoreleasepool { () -> (buffer: BGRImageBuffer?, decodeMs: Double) in
+                    let t0 = CFAbsoluteTimeGetCurrent()
+                    let buf = BGRImageBuffer.load(data: rawData)
+                    return (buffer: buf, decodeMs: (CFAbsoluteTimeGetCurrent() - t0) * 1000.0)
+                }
+            }.value
+            _ = self.processAppIntentScreenshotData(frame.data, sourceLabel: frame.label, preDecoded: decoded)
+        }
+    }
+
+    @discardableResult
+    func processAppIntentScreenshotData(
+        _ data: Data,
+        sourceLabel: String,
+        preDecoded: (buffer: BGRImageBuffer?, decodeMs: Double)? = nil
+    ) -> AutoFrameOutcome? {
+        let receivedAt = Date()
+        boundAutoCaptureTimer?.recordScreenshotHeartbeat(now: receivedAt)
+        let activeTracker: GameTrackerState
+        let activePipeline: AutoFramePipeline
+        let activePiP = boundPiP
+        let activeRecognizer = boundInputManager?.sharedRecognizer ?? fallbackRecognizer
+        let isColdStart: Bool
+
+        if let t = boundTracker, let p = boundPipeline {
+            activeTracker = t
+            activePipeline = p
+            isColdStart = false
+        } else if let ht = headlessTracker, let hp = headlessPipeline {
+            activeTracker = ht
+            activePipeline = hp
+            isColdStart = true
+        } else {
+            let coldTracker = GameTrackerState()
+            let coldPipeline = AutoFramePipeline()
+            if let snap = SessionPersistence.load(), coldTracker.restore(from: snap) {
+                coldPipeline.restorePipelineRuntimeState(from: snap.pipelineState, tracker: coldTracker)
+            } else {
+                coldTracker.reset()
+            }
+            headlessTracker = coldTracker
+            headlessPipeline = coldPipeline
+            activeTracker = coldTracker
+            activePipeline = coldPipeline
+            isColdStart = true
+        }
+
+        guard let recognizer = activeRecognizer else {
+            activePipeline.recordExternalFailure(
+                receivedAt: receivedAt,
+                sourceLabel: sourceLabel,
+                sourceKind: .appIntent,
+                imageSize: "未知",
+                reason: "未能加载 known_layout_v1 视觉模板资源",
+                tracker: activeTracker
+            )
+            return nil
+        }
+
+        // Decode inside an explicit autoreleasepool and release raw pixel buffer immediately to prevent iOS Jetsam termination.
+        let decodedResult: (buffer: BGRImageBuffer?, decodeMs: Double)
+        if let pre = preDecoded {
+            decodedResult = pre
+        } else {
+            decodedResult = autoreleasepool { () -> (buffer: BGRImageBuffer?, decodeMs: Double) in
+                let t0 = CFAbsoluteTimeGetCurrent()
+                let buf = BGRImageBuffer.load(data: data)
+                let ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+                return (buffer: buf, decodeMs: ms)
+            }
+        }
+
+        guard let buffer = decodedResult.buffer else {
+            activePipeline.recordExternalFailure(
+                receivedAt: receivedAt,
+                sourceLabel: sourceLabel,
+                sourceKind: .appIntent,
+                imageSize: "未知",
+                reason: "AppIntent 传入图片无法解码（非有效 PNG/JPEG 数据）",
+                decodeMs: decodedResult.decodeMs,
+                tracker: activeTracker
+            )
+            return nil
+        }
+
+        let sizeStr = "\(buffer.width)×\(buffer.height)"
+        do {
+            let outcome = try autoreleasepool {
+                try activePipeline.processRawBuffer(
+                    buffer,
+                    sourceLabel: sourceLabel,
+                    recognizer: recognizer,
+                    tracker: activeTracker,
+                    sourceKind: .appIntent,
+                    actorHint: nil,
+                    receivedAt: receivedAt,
+                    decodeMs: decodedResult.decodeMs
+                ) {
+                    try? SessionPersistence.save(activePipeline.makeCombinedSnapshot(tracker: activeTracker))
+                    guard let pip = activePiP else {
+                        return (false, 0.0)
+                    }
+                    return pip.bindSession(
+                        roundId: activeTracker.roundId,
+                        roundSequence: activeTracker.roundSequence,
+                        counts: activeTracker.activeDisplayCounts,
+                        viewMode: activeTracker.viewMode,
+                        landlordSeat: activePipeline.landlordSeat,
+                        hasSelfHand: activeTracker.hasSelfHand,
+                        liveSelfHand: activePipeline.liveSelfHand,
+                        remainingKitty: activePipeline.landlordGuaranteedKitty,
+                        recommendation: activePipeline.currentRecommendation,
+                        isDouZeroEnabled: activePipeline.isDouZeroEnabled,
+                        playStyle: activePipeline.douZeroPlayStyle,
+                        isHardFuse: activePipeline.isHardLedgerFuseForAI,
+                        alertBanner: activePipeline.reconciliationSummary.pipAlertText
+                    )
+                }
+            }
+            try? SessionPersistence.save(activePipeline.makeCombinedSnapshot(tracker: activeTracker))
+            if !isColdStart {
+                boundInputManager?.recordAppIntentOutcome(outcome)
+            }
+            return outcome
+        } catch {
+            activePipeline.recordExternalFailure(
+                receivedAt: receivedAt,
+                sourceLabel: sourceLabel,
+                sourceKind: .appIntent,
+                imageSize: sizeStr,
+                reason: error.localizedDescription,
+                decodeMs: decodedResult.decodeMs,
+                tracker: activeTracker
+            )
+            return nil
+        }
+    }
+}
+#endif

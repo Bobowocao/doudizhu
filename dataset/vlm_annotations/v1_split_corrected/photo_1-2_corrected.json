@@ -1,0 +1,917 @@
+{
+  "version": "vlm-annotation-v1-split-corrected.0",
+  "screenshot_id": "photo_1-2",
+  "filename": "photo_1-2.jpg",
+  "sha256": "4e76a371cd42845d595ba2b2790f55d8a498186f91cb61e710659b47b8497e23",
+  "width": 1179,
+  "height": 544,
+  "definition": {
+    "glyph_bbox": "只包含完整点数字母或数字，不含花色，独立定位，不按旧组合框比例切分。",
+    "suit_bbox": "只包含完整花色图形，不含点数字母，大小王为 null。",
+    "visible_bbox": "实际可见牌面区域：非末张为到下一张牌左边缘的条带，末张为实测完整牌面；每个 visible 均注明 measurement_type/is_overlapped/right_edge_visible。"
+  },
+  "instances": [
+    {
+      "screenshot_id": "photo_1-2",
+      "annotation_id": "game-B-room875150-photo_1-2-hand-01",
+      "review_index": 1,
+      "zone": "hand",
+      "rank": "大王",
+      "suit": "none",
+      "old_glyph_bbox": [
+        470,
+        320,
+        26,
+        140
+      ],
+      "old_suit_bbox": null,
+      "old_visible_bbox": [
+        458,
+        318,
+        41,
+        170
+      ],
+      "old_split_result": "JOKER_FULL",
+      "new_glyph_bbox": [
+        405,
+        326,
+        26,
+        129
+      ],
+      "new_suit_bbox": null,
+      "evidence": "连通域聚类独立定位：组内 5 个部件，glyph 部件 JOKER 5 字母，不依赖旧组合框比例切分。",
+      "new_visible_bbox": [
+        393,
+        318,
+        52,
+        170
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 405 - 偏移 12px；右边界 = 下一张牌左边缘 445（下一张 glyph_x 457 - 12）；宽度 = 右边界 - 左边缘 = 52px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo_1-2",
+      "annotation_id": "game-B-room875150-photo_1-2-hand-02",
+      "review_index": 2,
+      "zone": "hand",
+      "rank": "小王",
+      "suit": "none",
+      "old_glyph_bbox": [
+        511,
+        320,
+        26,
+        140
+      ],
+      "old_suit_bbox": null,
+      "old_visible_bbox": [
+        499,
+        318,
+        45,
+        170
+      ],
+      "old_split_result": "JOKER_FULL",
+      "new_glyph_bbox": [
+        457,
+        326,
+        27,
+        129
+      ],
+      "new_suit_bbox": null,
+      "evidence": "连通域聚类独立定位：组内 5 个部件，glyph 部件 JOKER 5 字母，不依赖旧组合框比例切分。",
+      "new_visible_bbox": [
+        445,
+        318,
+        50,
+        170
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 457 - 偏移 12px；右边界 = 下一张牌左边缘 495（下一张 glyph_x 507 - 12）；宽度 = 右边界 - 左边缘 = 50px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo_1-2",
+      "annotation_id": "game-B-room875150-photo_1-2-hand-03",
+      "review_index": 3,
+      "zone": "hand",
+      "rank": "Q",
+      "suit": "heart",
+      "old_glyph_bbox": [
+        556,
+        330,
+        28,
+        24
+      ],
+      "old_suit_bbox": [
+        559,
+        356,
+        22,
+        14
+      ],
+      "old_visible_bbox": [
+        544,
+        318,
+        41,
+        170
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        507,
+        328,
+        31,
+        43
+      ],
+      "new_suit_bbox": [
+        510,
+        376,
+        27,
+        27
+      ],
+      "evidence": "连通域聚类独立定位：组内 2 个部件，glyph 部件 {'x': np.int32(509), 'y': np.int32(330), 'w': np.int32(27), 'h': np.int32(39), 'area': 520, 'cx': np.float64(522.5)}，不依赖旧组合框比例切分。",
+      "new_visible_bbox": [
+        495,
+        318,
+        51,
+        170
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 507 - 偏移 12px；右边界 = 下一张牌左边缘 546（下一张 glyph_x 558 - 12）；宽度 = 右边界 - 左边缘 = 51px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo_1-2",
+      "annotation_id": "game-B-room875150-photo_1-2-hand-04",
+      "review_index": 4,
+      "zone": "hand",
+      "rank": "10",
+      "suit": "club",
+      "old_glyph_bbox": [
+        597,
+        330,
+        33,
+        24
+      ],
+      "old_suit_bbox": [
+        602,
+        356,
+        23,
+        14
+      ],
+      "old_visible_bbox": [
+        585,
+        318,
+        41,
+        170
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        558,
+        329,
+        36,
+        43
+      ],
+      "new_suit_bbox": [
+        562,
+        375,
+        28,
+        30
+      ],
+      "evidence": "连通域聚类独立定位：组内 2 个部件，glyph 部件 {'x': np.int32(560), 'y': np.int32(331), 'w': np.int32(32), 'h': np.int32(39), 'area': 746, 'cx': np.float64(576.0)}，不依赖旧组合框比例切分。",
+      "new_visible_bbox": [
+        546,
+        318,
+        56,
+        170
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 558 - 偏移 12px；右边界 = 下一张牌左边缘 602（下一张 glyph_x 614 - 12）；宽度 = 右边界 - 左边缘 = 56px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo_1-2",
+      "annotation_id": "game-B-room875150-photo_1-2-hand-05",
+      "review_index": 5,
+      "zone": "hand",
+      "rank": "8",
+      "suit": "club",
+      "old_glyph_bbox": [
+        638,
+        330,
+        28,
+        24
+      ],
+      "old_suit_bbox": [
+        641,
+        356,
+        22,
+        14
+      ],
+      "old_visible_bbox": [
+        626,
+        318,
+        42,
+        170
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        614,
+        327,
+        30,
+        45
+      ],
+      "new_suit_bbox": [
+        615,
+        375,
+        28,
+        30
+      ],
+      "evidence": "连通域聚类独立定位：组内 2 个部件，glyph 部件 {'x': np.int32(616), 'y': np.int32(329), 'w': np.int32(26), 'h': np.int32(41), 'area': 549, 'cx': np.float64(629.0)}，不依赖旧组合框比例切分。",
+      "new_visible_bbox": [
+        602,
+        318,
+        54,
+        170
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 614 - 偏移 12px；右边界 = 下一张牌左边缘 656（下一张 glyph_x 668 - 12）；宽度 = 右边界 - 左边缘 = 54px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo_1-2",
+      "annotation_id": "game-B-room875150-photo_1-2-hand-06",
+      "review_index": 6,
+      "zone": "hand",
+      "rank": "7",
+      "suit": "diamond",
+      "old_glyph_bbox": [
+        680,
+        330,
+        27,
+        24
+      ],
+      "old_suit_bbox": [
+        683,
+        356,
+        21,
+        14
+      ],
+      "old_visible_bbox": [
+        668,
+        318,
+        80,
+        170
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        668,
+        328,
+        27,
+        44
+      ],
+      "new_suit_bbox": [
+        669,
+        375,
+        26,
+        29
+      ],
+      "evidence": "连通域聚类独立定位：组内 2 个部件，glyph 部件 {'x': np.int32(670), 'y': np.int32(330), 'w': np.int32(23), 'h': np.int32(40), 'area': 312, 'cx': np.float64(681.5)}，不依赖旧组合框比例切分。",
+      "new_visible_bbox": [
+        656,
+        318,
+        125,
+        170
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": false,
+        "right_edge_visible": true,
+        "measurement_note": "末张完整牌：右边缘实测，y412-432 白色行最右列均为 781，左边缘 656（glyph_x 668 - 12），宽度 125px，与宽高比 0.714×170=121px 相差 4px（圆角/测量容差内），为实测值非估算。"
+      }
+    },
+    {
+      "screenshot_id": "photo_1-2",
+      "annotation_id": "game-B-room875150-photo_1-2-table-01",
+      "review_index": 7,
+      "zone": "table",
+      "rank": "5",
+      "suit": "spade",
+      "old_glyph_bbox": null,
+      "old_suit_bbox": null,
+      "old_visible_bbox": null,
+      "old_split_result": "REVIEW",
+      "new_glyph_bbox": null,
+      "new_suit_bbox": null,
+      "evidence": "桌面连通域部件：glyph 部件 (448, 136, 16, 30)、suit 部件 (448, 169, 17, 17)，候选 glyph [446, 134, 20, 34]、suit [446, 167, 21, 21]，仅作升级建议，状态仍保留 REVIEW。",
+      "upgrade_proposal": {
+        "suggested": true,
+        "candidate_glyph_bbox": [
+          446,
+          134,
+          20,
+          34
+        ],
+        "candidate_suit_bbox": [
+          446,
+          167,
+          21,
+          21
+        ],
+        "evidence": "桌面连通域部件：glyph 部件 (448, 136, 16, 30)、suit 部件 (448, 169, 17, 17)，候选 glyph [446, 134, 20, 34]、suit [446, 167, 21, 21]，仅作升级建议，状态仍保留 REVIEW。"
+      },
+      "new_visible_bbox": null,
+      "visible_measurement": {
+        "measurement_type": "uncertain",
+        "is_overlapped": null,
+        "right_edge_visible": false,
+        "measurement_note": "REVIEW 样本，visible 不猜测，置空。"
+      }
+    },
+    {
+      "screenshot_id": "photo_1-2",
+      "annotation_id": "game-B-room875150-photo_1-2-table-02",
+      "review_index": 8,
+      "zone": "table",
+      "rank": "8",
+      "suit": "heart",
+      "old_glyph_bbox": [
+        466,
+        136,
+        22,
+        18
+      ],
+      "old_suit_bbox": [
+        469,
+        156,
+        16,
+        9
+      ],
+      "old_visible_bbox": [
+        458,
+        132,
+        36,
+        102
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        473,
+        134,
+        22,
+        33
+      ],
+      "new_suit_bbox": [
+        474,
+        167,
+        20,
+        20
+      ],
+      "evidence": "桌面连通域部件独立定位：glyph 部件 (475, 136, 18, 29)、suit 部件 (476, 169, 16, 16)，不按旧组合框比例切分。",
+      "new_visible_bbox": [
+        465,
+        132,
+        27,
+        102
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 473 - 偏移 8px；右边界 = 下一张牌左边缘 492（下一张 glyph_x 500 - 8）；宽度 = 右边界 - 左边缘 = 27px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo_1-2",
+      "annotation_id": "game-B-room875150-photo_1-2-table-03",
+      "review_index": 9,
+      "zone": "table",
+      "rank": "6",
+      "suit": "heart",
+      "old_glyph_bbox": [
+        502,
+        136,
+        22,
+        18
+      ],
+      "old_suit_bbox": [
+        505,
+        156,
+        16,
+        9
+      ],
+      "old_visible_bbox": [
+        494,
+        132,
+        37,
+        102
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        500,
+        134,
+        22,
+        33
+      ],
+      "new_suit_bbox": [
+        501,
+        167,
+        20,
+        20
+      ],
+      "evidence": "桌面连通域部件独立定位：glyph 部件 (502, 136, 18, 29)、suit 部件 (503, 169, 16, 16)，不按旧组合框比例切分。",
+      "new_visible_bbox": [
+        492,
+        132,
+        25,
+        102
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 500 - 偏移 8px；右边界 = 下一张牌左边缘 517（下一张 glyph_x 525 - 8）；宽度 = 右边界 - 左边缘 = 25px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo_1-2",
+      "annotation_id": "game-B-room875150-photo_1-2-table-04",
+      "review_index": 10,
+      "zone": "table",
+      "rank": "10",
+      "suit": "diamond",
+      "old_glyph_bbox": [
+        539,
+        136,
+        34,
+        18
+      ],
+      "old_suit_bbox": [
+        544,
+        156,
+        24,
+        9
+      ],
+      "old_visible_bbox": [
+        531,
+        132,
+        36,
+        102
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        525,
+        135,
+        26,
+        32
+      ],
+      "new_suit_bbox": [
+        529,
+        166,
+        19,
+        22
+      ],
+      "evidence": "桌面连通域部件独立定位：glyph 部件 (527, 137, 22, 28)、suit 部件 (531, 168, 15, 18)，不按旧组合框比例切分。",
+      "new_visible_bbox": [
+        517,
+        132,
+        28,
+        102
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 525 - 偏移 8px；右边界 = 下一张牌左边缘 545（下一张 glyph_x 553 - 8）；宽度 = 右边界 - 左边缘 = 28px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo_1-2",
+      "annotation_id": "game-B-room875150-photo_1-2-table-05",
+      "review_index": 11,
+      "zone": "table",
+      "rank": "Q",
+      "suit": "club",
+      "old_glyph_bbox": [
+        575,
+        136,
+        22,
+        18
+      ],
+      "old_suit_bbox": [
+        578,
+        156,
+        16,
+        9
+      ],
+      "old_visible_bbox": [
+        567,
+        132,
+        37,
+        102
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        553,
+        134,
+        24,
+        33
+      ],
+      "new_suit_bbox": [
+        555,
+        166,
+        21,
+        22
+      ],
+      "evidence": "桌面连通域部件独立定位：glyph 部件 (555, 136, 20, 29)、suit 部件 (557, 168, 17, 18)，不按旧组合框比例切分。",
+      "new_visible_bbox": [
+        545,
+        132,
+        28,
+        102
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 553 - 偏移 8px；右边界 = 下一张牌左边缘 573（下一张 glyph_x 581 - 8）；宽度 = 右边界 - 左边缘 = 28px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo_1-2",
+      "annotation_id": "game-B-room875150-photo_1-2-table-06",
+      "review_index": 12,
+      "zone": "table",
+      "rank": "K",
+      "suit": "heart",
+      "old_glyph_bbox": [
+        612,
+        136,
+        22,
+        18
+      ],
+      "old_suit_bbox": [
+        615,
+        156,
+        16,
+        9
+      ],
+      "old_visible_bbox": [
+        604,
+        132,
+        36,
+        102
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        581,
+        135,
+        24,
+        32
+      ],
+      "new_suit_bbox": [
+        583,
+        167,
+        20,
+        20
+      ],
+      "evidence": "桌面连通域部件独立定位：glyph 部件 (583, 137, 20, 28)、suit 部件 (585, 169, 16, 16)，不按旧组合框比例切分。",
+      "new_visible_bbox": [
+        573,
+        132,
+        27,
+        102
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 581 - 偏移 8px；右边界 = 下一张牌左边缘 600（下一张 glyph_x 608 - 8）；宽度 = 右边界 - 左边缘 = 27px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo_1-2",
+      "annotation_id": "game-B-room875150-photo_1-2-table-07",
+      "review_index": 13,
+      "zone": "table",
+      "rank": "K",
+      "suit": "club",
+      "old_glyph_bbox": [
+        648,
+        136,
+        22,
+        18
+      ],
+      "old_suit_bbox": [
+        651,
+        156,
+        16,
+        9
+      ],
+      "old_visible_bbox": [
+        640,
+        132,
+        37,
+        102
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        608,
+        134,
+        24,
+        33
+      ],
+      "new_suit_bbox": [
+        609,
+        166,
+        21,
+        22
+      ],
+      "evidence": "桌面连通域部件独立定位：glyph 部件 (610, 136, 20, 29)、suit 部件 (611, 168, 17, 18)，不按旧组合框比例切分。",
+      "new_visible_bbox": [
+        600,
+        132,
+        27,
+        102
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 608 - 偏移 8px；右边界 = 下一张牌左边缘 627（下一张 glyph_x 635 - 8）；宽度 = 右边界 - 左边缘 = 27px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo_1-2",
+      "annotation_id": "game-B-room875150-photo_1-2-table-08",
+      "review_index": 14,
+      "zone": "table",
+      "rank": "9",
+      "suit": "diamond",
+      "old_glyph_bbox": [
+        685,
+        136,
+        22,
+        18
+      ],
+      "old_suit_bbox": [
+        688,
+        156,
+        16,
+        9
+      ],
+      "old_visible_bbox": [
+        677,
+        132,
+        37,
+        102
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        635,
+        134,
+        21,
+        32
+      ],
+      "new_suit_bbox": [
+        637,
+        167,
+        20,
+        21
+      ],
+      "evidence": "桌面连通域部件独立定位：glyph 部件 (637, 136, 17, 28)、suit 部件 (639, 169, 16, 17)，不按旧组合框比例切分。",
+      "new_visible_bbox": [
+        627,
+        132,
+        28,
+        102
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 635 - 偏移 8px；右边界 = 下一张牌左边缘 655（下一张 glyph_x 663 - 8）；宽度 = 右边界 - 左边缘 = 28px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo_1-2",
+      "annotation_id": "game-B-room875150-photo_1-2-table-09",
+      "review_index": 15,
+      "zone": "table",
+      "rank": "8",
+      "suit": "diamond",
+      "old_glyph_bbox": null,
+      "old_suit_bbox": null,
+      "old_visible_bbox": null,
+      "old_split_result": "REVIEW",
+      "new_glyph_bbox": null,
+      "new_suit_bbox": null,
+      "evidence": "桌面连通域部件：glyph 部件 (665, 136, 18, 29)、suit 部件 (666, 168, 16, 18)，候选 glyph [663, 134, 22, 33]、suit [664, 166, 20, 22]，仅作升级建议，状态仍保留 REVIEW。",
+      "upgrade_proposal": {
+        "suggested": true,
+        "candidate_glyph_bbox": [
+          663,
+          134,
+          22,
+          33
+        ],
+        "candidate_suit_bbox": [
+          664,
+          166,
+          20,
+          22
+        ],
+        "evidence": "桌面连通域部件：glyph 部件 (665, 136, 18, 29)、suit 部件 (666, 168, 16, 18)，候选 glyph [663, 134, 22, 33]、suit [664, 166, 20, 22]，仅作升级建议，状态仍保留 REVIEW。"
+      },
+      "new_visible_bbox": null,
+      "visible_measurement": {
+        "measurement_type": "uncertain",
+        "is_overlapped": null,
+        "right_edge_visible": false,
+        "measurement_note": "REVIEW 样本，visible 不猜测，置空。"
+      }
+    },
+    {
+      "screenshot_id": "photo_1-2",
+      "annotation_id": "game-B-room875150-photo_1-2-top-01",
+      "review_index": 16,
+      "zone": "top",
+      "rank": "A",
+      "suit": "spade",
+      "old_glyph_bbox": [
+        540,
+        17,
+        31,
+        26
+      ],
+      "old_suit_bbox": [
+        543,
+        45,
+        25,
+        18
+      ],
+      "old_visible_bbox": [
+        532,
+        11,
+        45,
+        105
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        546,
+        15,
+        22,
+        30
+      ],
+      "new_suit_bbox": [
+        548,
+        45,
+        19,
+        21
+      ],
+      "evidence": "顶部连通域部件独立定位：glyph 部件 (548, 17, 18, 26)、suit 部件 (550, 47, 15, 17)。",
+      "new_visible_bbox": [
+        538,
+        11,
+        32,
+        105
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 546 - 偏移 8px；右边界 = 下一张牌左边缘 570（下一张 glyph_x 578 - 8）；宽度 = 右边界 - 左边缘 = 32px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo_1-2",
+      "annotation_id": "game-B-room875150-photo_1-2-top-02",
+      "review_index": 17,
+      "zone": "top",
+      "rank": "A",
+      "suit": "spade",
+      "old_glyph_bbox": [
+        601,
+        17,
+        31,
+        26
+      ],
+      "old_suit_bbox": [
+        604,
+        45,
+        25,
+        18
+      ],
+      "old_visible_bbox": [
+        593,
+        11,
+        45,
+        105
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        578,
+        15,
+        22,
+        30
+      ],
+      "new_suit_bbox": [
+        580,
+        45,
+        18,
+        20
+      ],
+      "evidence": "顶部连通域部件独立定位：glyph 部件 (580, 17, 18, 26)、suit 部件 (582, 47, 14, 16)。",
+      "new_visible_bbox": [
+        570,
+        11,
+        31,
+        105
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 578 - 偏移 8px；右边界 = 下一张牌左边缘 601（下一张 glyph_x 609 - 8）；宽度 = 右边界 - 左边缘 = 31px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo_1-2",
+      "annotation_id": "game-B-room875150-photo_1-2-top-03",
+      "review_index": 18,
+      "zone": "top",
+      "rank": "A",
+      "suit": "diamond",
+      "old_glyph_bbox": null,
+      "old_suit_bbox": null,
+      "old_visible_bbox": null,
+      "old_split_result": "REVIEW",
+      "new_glyph_bbox": null,
+      "new_suit_bbox": null,
+      "evidence": "顶部连通域部件：glyph 部件 (611, 17, 17, 26)、suit 部件 (613, 47, 16, 17)，候选 glyph [609, 15, 21, 30]、suit [611, 45, 20, 21]，仅作升级建议，状态仍保留 REVIEW。",
+      "upgrade_proposal": {
+        "suggested": true,
+        "candidate_glyph_bbox": [
+          609,
+          15,
+          21,
+          30
+        ],
+        "candidate_suit_bbox": [
+          611,
+          45,
+          20,
+          21
+        ],
+        "evidence": "顶部连通域部件：glyph 部件 (611, 17, 17, 26)、suit 部件 (613, 47, 16, 17)，候选 glyph [609, 15, 21, 30]、suit [611, 45, 20, 21]，仅作升级建议，状态仍保留 REVIEW。"
+      },
+      "new_visible_bbox": null,
+      "visible_measurement": {
+        "measurement_type": "uncertain",
+        "is_overlapped": null,
+        "right_edge_visible": false,
+        "measurement_note": "REVIEW 样本，visible 不猜测，置空。"
+      }
+    },
+    {
+      "screenshot_id": "photo_1-2",
+      "annotation_id": "game-B-room875150-photo_1-2-top-04",
+      "review_index": 19,
+      "zone": "top",
+      "rank": "9",
+      "suit": "club",
+      "old_glyph_bbox": null,
+      "old_suit_bbox": null,
+      "old_visible_bbox": null,
+      "old_split_result": "REVIEW",
+      "new_glyph_bbox": null,
+      "new_suit_bbox": null,
+      "evidence": "顶部右端 UI 深色块污染（x685-714、y15-45 连续深色区），无法可靠分离 9 字形与 UI，不提出升级建议，保留 REVIEW。",
+      "upgrade_proposal": {
+        "suggested": false,
+        "candidate_glyph_bbox": null,
+        "candidate_suit_bbox": null,
+        "evidence": "顶部右端 UI 深色块污染（x685-714、y15-45 连续深色区），无法可靠分离 9 字形与 UI，不提出升级建议，保留 REVIEW。"
+      },
+      "new_visible_bbox": null,
+      "visible_measurement": {
+        "measurement_type": "uncertain",
+        "is_overlapped": null,
+        "right_edge_visible": false,
+        "measurement_note": "REVIEW 样本，visible 不猜测，置空。"
+      }
+    }
+  ]
+}

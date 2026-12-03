@@ -1,0 +1,87 @@
+# Ready-to-run CI workflow for Python baseline + PyTorch DouZero parity + macOS SwiftPM tests + unsigned iPhone 15 Alpha .ipa build.
+name: DouDizhu Counter Alpha CI (macOS Swift & iPhone 15 .ipa)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+  pull_request:
+
+jobs:
+  macos-swift-and-ios-alpha-ipa:
+    name: macOS Swift Consistency Tests & iPhone 15 Alpha .ipa
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer || xcode-select -p
+
+      - name: Setup Python 3.11 for PyTorch Parity
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Verify DouZero PyTorch Parity (6 Real Checkpoints)
+        run: |
+          python -m venv /tmp/parity_venv
+          /tmp/parity_venv/bin/pip install --quiet --upgrade pip
+          /tmp/parity_venv/bin/pip install --quiet "torch==2.2.2" "numpy<2"
+          /tmp/parity_venv/bin/python tests/verify_douzero_parity.py --cache-dir /tmp/douzero_ckpts --require-torch
+          /tmp/parity_venv/bin/python tests/audit_v096_wp_three_scenes.py --cache-dir /tmp/douzero_ckpts --require-torch
+          /tmp/parity_venv/bin/python tests/audit_v096_bidding_mc.py --cache-dir /tmp/douzero_ckpts --require-torch
+          /tmp/parity_venv/bin/python tests/audit_v100_resnet_parity.py --cache-dir /tmp/douzero_resnet_ckpts --require-torch
+
+      - name: Run SwiftPM Core, Rules, Tracker & 10-Image Vision Consistency Tests (Release Benchmark)
+        working-directory: ios/DoudizhuCounter
+        run: swift test -c release -v
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        working-directory: ios/DoudizhuCounter
+        run: xcodegen generate
+
+      - name: Build DoudizhuCounter for iOS Simulator (unsigned)
+        working-directory: ios/DoudizhuCounter
+        run: |
+          xcodebuild \
+            -project DoudizhuCounter.xcodeproj \
+            -scheme DoudizhuCounter \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package Unsigned Release .ipa for Sideloadly / AltStore Signing
+        working-directory: ios/DoudizhuCounter
+        run: |
+          xcodebuild \
+            -project DoudizhuCounter.xcodeproj \
+            -scheme DoudizhuCounter \
+            -configuration Release \
+            -sdk iphoneos \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CONFIGURATION_BUILD_DIR="$PWD/build_device" \
+            build
+          test -f "$PWD/build_device/DoudizhuCounter.app/known_layout_v1.bin"
+          test -f "$PWD/build_device/DoudizhuCounter.app/known_layout_v1_meta.json"
+          test -f "$PWD/build_device/DoudizhuCounter.app/douzero_resnet_manifest.json"
+          for mc in DouZeroResNet_landlord.mlmodelc DouZeroResNet_landlord_up.mlmodelc DouZeroResNet_landlord_down.mlmodelc; do
+            test -d "$PWD/build_device/DoudizhuCounter.app/$mc"
+          done
+          /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" "$PWD/build_device/DoudizhuCounter.app/Info.plist" | grep -q "audio"
+          mkdir -p "$PWD/build_ipa/Payload"
+          cp -R "$PWD/build_device/DoudizhuCounter.app" "$PWD/build_ipa/Payload/"
+          (cd "$PWD/build_ipa" && zip -r ../DoudizhuCounter-Alpha-unsigned.ipa Payload)
+
+      - name: Upload DoudizhuCounter-Alpha-unsigned.ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: DoudizhuCounter-Alpha-unsigned-ipa
+          path: ios/DoudizhuCounter/DoudizhuCounter-Alpha-unsigned.ipa
+          retention-days: 30

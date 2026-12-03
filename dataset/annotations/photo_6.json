@@ -1,0 +1,221 @@
+{
+  "annotation_version": "annotation-v0.1.0",
+  "screenshot_id": "photo_6",
+  "filename": "photo_6.jpg",
+  "width": 1179,
+  "height": 544,
+  "sha256": "781411225cda8a956e6353317b85cd87d88a97c4237a62bff3ee73812ef91377",
+  "game_id": "game-B-room875150",
+  "holding_id": "holding-B-17",
+  "group_id": "hand-photo_6",
+  "regions": {
+    "hand": [
+      94,
+      321,
+      1050,
+      223
+    ],
+    "table": [
+      436,
+      131,
+      342,
+      130
+    ],
+    "top": [
+      472,
+      11,
+      259,
+      109
+    ]
+  },
+  "glyphs": [
+    {
+      "rank": "大王",
+      "visibility": "full",
+      "joker_type": "big",
+      "color": "red",
+      "occlusion_reason": "",
+      "center_x": null,
+      "center_y": null,
+      "center_precision": "pending",
+      "usable_for_training": false
+    },
+    {
+      "rank": "小王",
+      "visibility": "full",
+      "joker_type": "small",
+      "color": "black",
+      "occlusion_reason": "",
+      "center_x": null,
+      "center_y": null,
+      "center_precision": "pending",
+      "usable_for_training": false
+    },
+    {
+      "rank": "A",
+      "visibility": "full",
+      "joker_type": null,
+      "color": null,
+      "occlusion_reason": "",
+      "center_x": null,
+      "center_y": null,
+      "center_precision": "pending",
+      "usable_for_training": false
+    },
+    {
+      "rank": "K",
+      "visibility": "full",
+      "joker_type": null,
+      "color": null,
+      "occlusion_reason": "",
+      "center_x": null,
+      "center_y": null,
+      "center_precision": "pending",
+      "usable_for_training": false
+    },
+    {
+      "rank": "Q",
+      "visibility": "full",
+      "joker_type": null,
+      "color": null,
+      "occlusion_reason": "",
+      "center_x": null,
+      "center_y": null,
+      "center_precision": "pending",
+      "usable_for_training": false
+    },
+    {
+      "rank": "Q",
+      "visibility": "full",
+      "joker_type": null,
+      "color": null,
+      "occlusion_reason": "",
+      "center_x": null,
+      "center_y": null,
+      "center_precision": "pending",
+      "usable_for_training": false
+    },
+    {
+      "rank": "J",
+      "visibility": "full",
+      "joker_type": null,
+      "color": null,
+      "occlusion_reason": "",
+      "center_x": null,
+      "center_y": null,
+      "center_precision": "pending",
+      "usable_for_training": false
+    },
+    {
+      "rank": "J",
+      "visibility": "full",
+      "joker_type": null,
+      "color": null,
+      "occlusion_reason": "",
+      "center_x": null,
+      "center_y": null,
+      "center_precision": "pending",
+      "usable_for_training": false
+    },
+    {
+      "rank": "J",
+      "visibility": "full",
+      "joker_type": null,
+      "color": null,
+      "occlusion_reason": "",
+      "center_x": null,
+      "center_y": null,
+      "center_precision": "pending",
+      "usable_for_training": false
+    },
+    {
+      "rank": "10",
+      "visibility": "full",
+      "joker_type": null,
+      "color": null,
+      "occlusion_reason": "",
+      "center_x": null,
+      "center_y": null,
+      "center_precision": "pending",
+      "usable_for_training": false
+    },
+    {
+      "rank": "10",
+      "visibility": "full",
+      "joker_type": null,
+      "color": null,
+      "occlusion_reason": "",
+      "center_x": null,
+      "center_y": null,
+      "center_precision": "pending",
+      "usable_for_training": false
+    },
+    {
+      "rank": "9",
+      "visibility": "full",
+      "joker_type": null,
+      "color": null,
+      "occlusion_reason": "",
+      "center_x": null,
+      "center_y": null,
+      "center_precision": "pending",
+      "usable_for_training": false
+    },
+    {
+      "rank": "8",
+      "visibility": "full",
+      "joker_type": null,
+      "color": null,
+      "occlusion_reason": "",
+      "center_x": null,
+      "center_y": null,
+      "center_precision": "pending",
+      "usable_for_training": false
+    },
+    {
+      "rank": "8",
+      "visibility": "full",
+      "joker_type": null,
+      "color": null,
+      "occlusion_reason": "",
+      "center_x": null,
+      "center_y": null,
+      "center_precision": "pending",
+      "usable_for_training": false
+    },
+    {
+      "rank": "7",
+      "visibility": "full",
+      "joker_type": null,
+      "color": null,
+      "occlusion_reason": "",
+      "center_x": null,
+      "center_y": null,
+      "center_precision": "pending",
+      "usable_for_training": false
+    },
+    {
+      "rank": "7",
+      "visibility": "full",
+      "joker_type": null,
+      "color": null,
+      "occlusion_reason": "",
+      "center_x": null,
+      "center_y": null,
+      "center_precision": "pending",
+      "usable_for_training": false
+    },
+    {
+      "rank": "6",
+      "visibility": "full",
+      "joker_type": null,
+      "color": null,
+      "occlusion_reason": "",
+      "center_x": null,
+      "center_y": null,
+      "center_precision": "pending",
+      "usable_for_training": false
+    }
+  ],
+  "notes": "第一步分区标注：分区框来自region-v0.1.0，牌点框中心待模板步骤人工画框，usable_for_training=False"
+}

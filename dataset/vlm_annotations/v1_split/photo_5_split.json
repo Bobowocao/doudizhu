@@ -1,0 +1,329 @@
+{
+  "version": "vlm-annotation-v1-split.0",
+  "screenshot_id": "photo_5",
+  "filename": "photo_5.jpg",
+  "sha256": "441f6700b78149a8da38c953a6fba6eeb61aece37e38b19a862777a7b875b364",
+  "width": 1179,
+  "height": 544,
+  "definition": {
+    "glyph_bbox": "只框住点数字母本身（如 A/K/Q/J/10，或大小王完整竖排 JOKER），不含下方花色。",
+    "suit_bbox": "只框住下方花色符号（如红桃/黑桃/梅花/方块），大小王无花色时为 null。",
+    "visible_bbox": "实际可见的牌面区域：手牌/桌面牌为左边缘到下一张牌左边缘的可见条带（末张为整张牌宽），顶部牌为整张牌面；不等于 glyph_bbox。"
+  },
+  "instances": [
+    {
+      "screenshot_id": "photo_5",
+      "annotation_id": "game-B-room875150-photo_5-hand-01",
+      "review_index": 1,
+      "zone": "hand",
+      "rank": "大王",
+      "suit": "none",
+      "original_bbox": [
+        416,
+        322,
+        25,
+        19
+      ],
+      "previous_combined_bbox": [
+        410,
+        318,
+        26,
+        135
+      ],
+      "previous_review_result": "BOX_NEEDS_FIX",
+      "glyph_bbox": [
+        410,
+        318,
+        26,
+        135
+      ],
+      "suit_bbox": null,
+      "visible_bbox": [
+        398,
+        315,
+        50,
+        173
+      ],
+      "split_result": "JOKER_FULL",
+      "modification_reason": "大小王无花色：glyph_bbox 沿用前次修正的完整竖排字形框（J顶到R底，非仅顶部J-O-K）；suit_bbox 置空；visible_bbox 为手牌牌面区。",
+      "reviewer": "Muse本地视觉复核（拆分版）",
+      "review_date": "2026-11-04"
+    },
+    {
+      "screenshot_id": "photo_5",
+      "annotation_id": "game-B-room875150-photo_5-hand-02",
+      "review_index": 2,
+      "zone": "hand",
+      "rank": "小王",
+      "suit": "none",
+      "original_bbox": [
+        466,
+        322,
+        25,
+        19
+      ],
+      "previous_combined_bbox": [
+        460,
+        318,
+        26,
+        135
+      ],
+      "previous_review_result": "BOX_NEEDS_FIX",
+      "glyph_bbox": [
+        460,
+        318,
+        26,
+        135
+      ],
+      "suit_bbox": null,
+      "visible_bbox": [
+        448,
+        315,
+        54,
+        173
+      ],
+      "split_result": "JOKER_FULL",
+      "modification_reason": "大小王无花色：glyph_bbox 沿用前次修正的完整竖排字形框（J顶到R底，非仅顶部J-O-K）；suit_bbox 置空；visible_bbox 为手牌牌面区。",
+      "reviewer": "Muse本地视觉复核（拆分版）",
+      "review_date": "2026-11-04"
+    },
+    {
+      "screenshot_id": "photo_5",
+      "annotation_id": "game-B-room875150-photo_5-hand-03",
+      "review_index": 3,
+      "zone": "hand",
+      "rank": "Q",
+      "suit": "heart",
+      "original_bbox": [
+        514,
+        321,
+        29,
+        20
+      ],
+      "previous_combined_bbox": [
+        514,
+        330,
+        29,
+        40
+      ],
+      "previous_review_result": "BOX_NEEDS_FIX",
+      "glyph_bbox": [
+        514,
+        330,
+        29,
+        24
+      ],
+      "suit_bbox": [
+        517,
+        356,
+        23,
+        14
+      ],
+      "visible_bbox": [
+        502,
+        315,
+        48,
+        173
+      ],
+      "split_result": "SPLIT_OK",
+      "modification_reason": "按新定义拆分前次修正的字母+花色组合框：glyph_bbox 只含字母（高 24px），suit_bbox 只含下方花色（高 14px），两者 y 区间不重叠；visible_bbox 为实际可见牌面区，不等于 glyph_bbox。",
+      "reviewer": "Muse本地视觉复核（拆分版）",
+      "review_date": "2026-11-04"
+    },
+    {
+      "screenshot_id": "photo_5",
+      "annotation_id": "game-B-room875150-photo_5-hand-04",
+      "review_index": 4,
+      "zone": "hand",
+      "rank": "J",
+      "suit": "club",
+      "original_bbox": [
+        562,
+        322,
+        24,
+        19
+      ],
+      "previous_combined_bbox": [
+        562,
+        330,
+        24,
+        40
+      ],
+      "previous_review_result": "BOX_NEEDS_FIX",
+      "glyph_bbox": [
+        562,
+        330,
+        24,
+        24
+      ],
+      "suit_bbox": [
+        565,
+        356,
+        18,
+        14
+      ],
+      "visible_bbox": [
+        550,
+        315,
+        50,
+        173
+      ],
+      "split_result": "SPLIT_OK",
+      "modification_reason": "按新定义拆分前次修正的字母+花色组合框：glyph_bbox 只含字母（高 24px），suit_bbox 只含下方花色（高 14px），两者 y 区间不重叠；visible_bbox 为实际可见牌面区，不等于 glyph_bbox。",
+      "reviewer": "Muse本地视觉复核（拆分版）",
+      "review_date": "2026-11-04"
+    },
+    {
+      "screenshot_id": "photo_5",
+      "annotation_id": "game-B-room875150-photo_5-hand-05",
+      "review_index": 5,
+      "zone": "hand",
+      "rank": "J",
+      "suit": "diamond",
+      "original_bbox": [
+        612,
+        322,
+        24,
+        19
+      ],
+      "previous_combined_bbox": [
+        612,
+        330,
+        24,
+        40
+      ],
+      "previous_review_result": "BOX_NEEDS_FIX",
+      "glyph_bbox": [
+        612,
+        330,
+        24,
+        24
+      ],
+      "suit_bbox": [
+        615,
+        356,
+        18,
+        14
+      ],
+      "visible_bbox": [
+        600,
+        315,
+        46,
+        173
+      ],
+      "split_result": "SPLIT_OK",
+      "modification_reason": "按新定义拆分前次修正的字母+花色组合框：glyph_bbox 只含字母（高 24px），suit_bbox 只含下方花色（高 14px），两者 y 区间不重叠；visible_bbox 为实际可见牌面区，不等于 glyph_bbox。",
+      "reviewer": "Muse本地视觉复核（拆分版）",
+      "review_date": "2026-11-04"
+    },
+    {
+      "screenshot_id": "photo_5",
+      "annotation_id": "game-B-room875150-photo_5-hand-06",
+      "review_index": 6,
+      "zone": "hand",
+      "rank": "10",
+      "suit": "club",
+      "original_bbox": [
+        658,
+        322,
+        39,
+        19
+      ],
+      "previous_combined_bbox": [
+        658,
+        330,
+        39,
+        40
+      ],
+      "previous_review_result": "BOX_NEEDS_FIX",
+      "glyph_bbox": [
+        658,
+        330,
+        39,
+        24
+      ],
+      "suit_bbox": [
+        663,
+        356,
+        29,
+        14
+      ],
+      "visible_bbox": [
+        646,
+        315,
+        49,
+        173
+      ],
+      "split_result": "SPLIT_OK",
+      "modification_reason": "按新定义拆分前次修正的字母+花色组合框：glyph_bbox 只含字母（高 24px），suit_bbox 只含下方花色（高 14px），两者 y 区间不重叠；visible_bbox 为实际可见牌面区，不等于 glyph_bbox。",
+      "reviewer": "Muse本地视觉复核（拆分版）",
+      "review_date": "2026-11-04"
+    },
+    {
+      "screenshot_id": "photo_5",
+      "annotation_id": "game-B-room875150-photo_5-hand-07",
+      "review_index": 7,
+      "zone": "hand",
+      "rank": "8",
+      "suit": "club",
+      "original_bbox": [
+        707,
+        322,
+        26,
+        19
+      ],
+      "previous_combined_bbox": [
+        707,
+        330,
+        26,
+        40
+      ],
+      "previous_review_result": "BOX_NEEDS_FIX",
+      "glyph_bbox": [
+        707,
+        330,
+        26,
+        24
+      ],
+      "suit_bbox": [
+        710,
+        356,
+        20,
+        14
+      ],
+      "visible_bbox": [
+        695,
+        315,
+        49,
+        173
+      ],
+      "split_result": "SPLIT_OK",
+      "modification_reason": "按新定义拆分前次修正的字母+花色组合框：glyph_bbox 只含字母（高 24px），suit_bbox 只含下方花色（高 14px），两者 y 区间不重叠；visible_bbox 为实际可见牌面区，不等于 glyph_bbox。",
+      "reviewer": "Muse本地视觉复核（拆分版）",
+      "review_date": "2026-11-04"
+    },
+    {
+      "screenshot_id": "photo_5",
+      "annotation_id": "game-B-room875150-photo_5-hand-08",
+      "review_index": 8,
+      "zone": "hand",
+      "rank": "7",
+      "suit": "diamond",
+      "original_bbox": [
+        756,
+        322,
+        27,
+        19
+      ],
+      "previous_combined_bbox": null,
+      "previous_review_result": "REVIEW",
+      "glyph_bbox": null,
+      "suit_bbox": null,
+      "visible_bbox": null,
+      "split_result": "REVIEW",
+      "modification_reason": "前次复核已标记REVIEW（无法可靠定位/区分字母与花色或字形不完整），本次不猜测拆分，glyph/suit/visible 均置空，待用户或更清晰画面确认。",
+      "reviewer": "Muse本地视觉复核（拆分版）",
+      "review_date": "2026-11-04"
+    }
+  ]
+}

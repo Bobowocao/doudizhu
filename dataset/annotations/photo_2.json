@@ -1,0 +1,100 @@
+{
+  "annotation_version": "annotation-v0.1.0",
+  "screenshot_id": "photo_2",
+  "filename": "photo_2.jpg",
+  "width": 1179,
+  "height": 544,
+  "sha256": "1d5f46edb9892cf945bfd7dc0ff85532769583d3e848b83a2380368da05fb8f6",
+  "game_id": "game-B-room875150",
+  "holding_id": "holding-B-6",
+  "group_id": "hand-photo_2",
+  "regions": {
+    "hand": [
+      94,
+      321,
+      1050,
+      223
+    ],
+    "table": [
+      436,
+      131,
+      342,
+      130
+    ],
+    "top": [
+      472,
+      11,
+      259,
+      109
+    ]
+  },
+  "glyphs": [
+    {
+      "rank": "大王",
+      "visibility": "partial",
+      "joker_type": "big",
+      "color": "red",
+      "occlusion_reason": "好运来动画盖住竖排字母下半截",
+      "center_x": null,
+      "center_y": null,
+      "center_precision": "pending",
+      "usable_for_training": false
+    },
+    {
+      "rank": "小王",
+      "visibility": "full",
+      "joker_type": "small",
+      "color": "black",
+      "occlusion_reason": "",
+      "center_x": null,
+      "center_y": null,
+      "center_precision": "pending",
+      "usable_for_training": false
+    },
+    {
+      "rank": "Q",
+      "visibility": "full",
+      "joker_type": null,
+      "color": null,
+      "occlusion_reason": "",
+      "center_x": null,
+      "center_y": null,
+      "center_precision": "pending",
+      "usable_for_training": false
+    },
+    {
+      "rank": "10",
+      "visibility": "full",
+      "joker_type": null,
+      "color": null,
+      "occlusion_reason": "",
+      "center_x": null,
+      "center_y": null,
+      "center_precision": "pending",
+      "usable_for_training": false
+    },
+    {
+      "rank": "8",
+      "visibility": "full",
+      "joker_type": null,
+      "color": null,
+      "occlusion_reason": "",
+      "center_x": null,
+      "center_y": null,
+      "center_precision": "pending",
+      "usable_for_training": false
+    },
+    {
+      "rank": "7",
+      "visibility": "full",
+      "joker_type": null,
+      "color": null,
+      "occlusion_reason": "",
+      "center_x": null,
+      "center_y": null,
+      "center_precision": "pending",
+      "usable_for_training": false
+    }
+  ],
+  "notes": "第一步分区标注：分区框来自region-v0.1.0，牌点框中心待模板步骤人工画框，usable_for_training=False"
+}

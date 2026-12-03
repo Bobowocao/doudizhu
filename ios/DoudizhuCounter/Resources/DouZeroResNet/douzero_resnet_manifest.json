@@ -1,0 +1,300 @@
+{
+  "format": "coreml-neuralnetwork-fp16",
+  "source_repo": "Vincentzyx/DouZero_For_HLDDZ_FullAuto",
+  "source_commit": "6d20491da216c989d23cf2883498758fb78e9f8d",
+  "license": "Apache-2.0",
+  "coremltools_version": "9.0",
+  "target": "iOS14+",
+  "input_spec": {
+    "z": [
+      "B(1..4096)",
+      40,
+      54
+    ],
+    "x": [
+      "B(1..4096)",
+      15
+    ],
+    "x_default": [
+      1,
+      0.5,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      -4,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  "calibration": {
+    "deals": 1000,
+    "seed": 20261206,
+    "metrics": {
+      "opening_full": {
+        "brier": 0.14146,
+        "ece": 0.01752,
+        "pearson_r": 0.6275,
+        "n": 1000
+      },
+      "opening_holdout_200": {
+        "brier": 0.14274,
+        "ece": 0.03651,
+        "pearson_r": 0.628,
+        "n": 200
+      },
+      "landlord_play": {
+        "brier": 0.11628,
+        "ece": 0.00691,
+        "pearson_r": 0.7207,
+        "n": 8292
+      },
+      "farmer_play": {
+        "brier": 0.13798,
+        "ece": 0.00578,
+        "pearson_r": 0.5545,
+        "n": 14062
+      }
+    },
+    "landlord_opening_knots": [
+      [
+        -0.138349,
+        0.01
+      ],
+      [
+        -0.124849,
+        0.042373
+      ],
+      [
+        -0.112266,
+        0.084746
+      ],
+      [
+        -0.100926,
+        0.152542
+      ],
+      [
+        -0.080949,
+        0.154542
+      ],
+      [
+        -0.049724,
+        0.271186
+      ],
+      [
+        -0.026005,
+        0.389831
+      ],
+      [
+        -0.009936,
+        0.474576
+      ],
+      [
+        0.011141,
+        0.491525
+      ],
+      [
+        0.033843,
+        0.542373
+      ],
+      [
+        0.059056,
+        0.745763
+      ],
+      [
+        0.10036,
+        0.844828
+      ],
+      [
+        0.158,
+        0.982759
+      ]
+    ],
+    "landlord_play_knots": [
+      [
+        -0.153716,
+        0.01
+      ],
+      [
+        -0.136595,
+        0.025316
+      ],
+      [
+        -0.12383,
+        0.027848
+      ],
+      [
+        -0.114932,
+        0.050633
+      ],
+      [
+        -0.106433,
+        0.063291
+      ],
+      [
+        -0.09412,
+        0.141772
+      ],
+      [
+        -0.080597,
+        0.207595
+      ],
+      [
+        -0.06593,
+        0.21519
+      ],
+      [
+        -0.048861,
+        0.296203
+      ],
+      [
+        -0.030006,
+        0.36962
+      ],
+      [
+        -0.010118,
+        0.448101
+      ],
+      [
+        0.010704,
+        0.498734
+      ],
+      [
+        0.033728,
+        0.605063
+      ],
+      [
+        0.05784,
+        0.718987
+      ],
+      [
+        0.082591,
+        0.759494
+      ],
+      [
+        0.104832,
+        0.827848
+      ],
+      [
+        0.126263,
+        0.961977
+      ],
+      [
+        0.157342,
+        0.989848
+      ],
+      [
+        0.181784,
+        0.99
+      ]
+    ],
+    "farmer_play_knots": [
+      [
+        -0.142412,
+        0.077612
+      ],
+      [
+        -0.081933,
+        0.234328
+      ],
+      [
+        -0.043374,
+        0.392537
+      ],
+      [
+        -0.01722,
+        0.452239
+      ],
+      [
+        -0.000957,
+        0.541791
+      ],
+      [
+        0.011395,
+        0.555224
+      ],
+      [
+        0.025801,
+        0.602985
+      ],
+      [
+        0.038706,
+        0.653731
+      ],
+      [
+        0.050191,
+        0.685075
+      ],
+      [
+        0.061689,
+        0.768657
+      ],
+      [
+        0.072373,
+        0.80597
+      ],
+      [
+        0.083431,
+        0.820896
+      ],
+      [
+        0.093702,
+        0.846269
+      ],
+      [
+        0.103656,
+        0.899851
+      ],
+      [
+        0.112542,
+        0.920777
+      ],
+      [
+        0.130714,
+        0.96151
+      ],
+      [
+        0.173122,
+        0.967862
+      ]
+    ]
+  },
+  "models": [
+    {
+      "role": "landlord",
+      "model_file": "DouZeroResNet_landlord.mlmodel",
+      "compiled_name": "DouZeroResNet_landlord.mlmodelc",
+      "source_ckpt": "resnet_landlord.ckpt",
+      "source_ckpt_size": 14199345,
+      "source_ckpt_sha256": "b025086cbe0df8b14c4eade9bae5e135b48d9da8568e049c173da08f8c047050",
+      "mlmodel_size_bytes": 7071010,
+      "mlmodel_sha256": "4d4f5a10ec72831a530c9a13c2b5bc7bd0c92851afe04378b7a6062c5b9ca21e"
+    },
+    {
+      "role": "landlord_up",
+      "model_file": "DouZeroResNet_landlord_up.mlmodel",
+      "compiled_name": "DouZeroResNet_landlord_up.mlmodelc",
+      "source_ckpt": "resnet_landlord_up.ckpt",
+      "source_ckpt_size": 14199345,
+      "source_ckpt_sha256": "2d577f0915d5f9988675e1318789d9f6321c990a84f0aca4a74176bcc79cf87b",
+      "mlmodel_size_bytes": 7071013,
+      "mlmodel_sha256": "8995f9e21f7a93473347589e99cee0d3c97b3d7b9a2cc13fbbae404158354242"
+    },
+    {
+      "role": "landlord_down",
+      "model_file": "DouZeroResNet_landlord_down.mlmodel",
+      "compiled_name": "DouZeroResNet_landlord_down.mlmodelc",
+      "source_ckpt": "resnet_landlord_down.ckpt",
+      "source_ckpt_size": 14199345,
+      "source_ckpt_sha256": "9de5bbff31849d26508da8972d430782cbff942db258bb20ca8286af82571c40",
+      "mlmodel_size_bytes": 7071015,
+      "mlmodel_sha256": "b3d8f3b051e161b1784a68183029a9abf0cf61118c993b725f8614e25f71676e"
+    }
+  ]
+}

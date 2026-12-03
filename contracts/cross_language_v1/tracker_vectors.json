@@ -1,0 +1,51 @@
+{
+  "schema": "cross-language-tracker-vectors-v1",
+  "scenarios": [
+    {
+      "id": "self_landlord_kitty_no_double_count_and_guards",
+      "round_id": "contract-round-01",
+      "self_hand": ["BJ", "2", "2", "A", "A", "K", "Q", "J", "10", "9", "8", "7", "6", "5", "4", "3", "3"],
+      "kitty": {"cards": ["SJ", "K", "4"], "landlord": "self", "merge_into_self_hand": true},
+      "steps": [
+        {"op": "set_public_kitty_again", "cards": ["SJ", "K", "4"], "landlord": "self", "merge_into_self_hand": true},
+        {"op": "play", "event_id": "e-low", "player": "left", "cards": ["5"], "confidence": 0.45, "expected_ok": false, "expected_reason_tag": "low_confidence"},
+        {"op": "play", "event_id": "e-conflict-self", "player": "left", "cards": ["BJ"], "confidence": 0.99, "expected_ok": false, "expected_reason_tag": "conflict_self_hand"},
+        {"op": "play", "event_id": "e-left-5", "player": "left", "cards": ["5"], "confidence": 0.92, "expected_ok": true},
+        {"op": "play", "event_id": "e-self-sj", "player": "self", "cards": ["SJ"], "confidence": 0.96, "expected_ok": true},
+        {"op": "play", "event_id": "e-self-sj", "player": "self", "cards": ["SJ"], "confidence": 0.96, "expected_ok": true},
+        {"op": "pass", "event_id": "e-right-pass", "player": "right", "expected_ok": true}
+      ],
+      "expected_views": {
+        "totals": {"deck": 54, "known_hand": 19, "played_cards": 2, "unplayed_total": 52, "unknown_outside_hand": 33},
+        "public_kitty": ["SJ", "K", "4"],
+        "played_subset": {"SJ": 1, "5": 1},
+        "unknown_subset": {"SJ": 0, "BJ": 0, "5": 2, "K": 2},
+        "pip_order": ["BJ", "SJ", "2", "A", "K", "Q", "J", "10", "9", "8", "7", "6", "5", "4", "3"],
+        "pip_unknown_total": 33,
+        "min_anomalies": 2
+      }
+    },
+    {
+      "id": "opponent_landlord_3player_pass_reset_and_rules",
+      "round_id": "contract-round-02",
+      "self_hand": ["3", "4", "5", "6", "7", "8", "8", "9", "9", "10", "10", "Q", "Q", "Q", "5", "SJ", "BJ"],
+      "kitty": {"cards": ["8", "9", "2"], "landlord": "right", "merge_into_self_hand": false},
+      "steps": [
+        {"op": "play", "event_id": "s1", "player": "right", "cards": ["J", "J", "J", "5", "5"], "confidence": 0.95, "expected_ok": true},
+        {"op": "play", "event_id": "s2-bad", "player": "self", "cards": ["Q", "Q", "Q", "5"], "confidence": 0.95, "expected_ok": false, "expected_reason_tag": "cannot_beat"},
+        {"op": "pass", "event_id": "s2", "player": "self", "expected_ok": true},
+        {"op": "pass", "event_id": "s3", "player": "left", "expected_ok": true},
+        {"op": "play", "event_id": "s4", "player": "right", "cards": ["A", "A"], "confidence": 0.95, "expected_ok": true}
+      ],
+      "expected_views": {
+        "totals": {"deck": 54, "known_hand": 17, "played_cards": 7, "unplayed_total": 47, "unknown_outside_hand": 30},
+        "public_kitty": ["8", "9", "2"],
+        "played_subset": {"J": 3, "5": 2, "A": 2},
+        "unknown_subset": {"J": 1, "5": 0, "A": 2, "BJ": 0, "SJ": 0},
+        "pip_order": ["BJ", "SJ", "2", "A", "K", "Q", "J", "10", "9", "8", "7", "6", "5", "4", "3"],
+        "pip_unknown_total": 30,
+        "min_anomalies": 1
+      }
+    }
+  ]
+}

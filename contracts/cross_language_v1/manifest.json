@@ -1,0 +1,61 @@
+{
+  "contract_version": "cross-language-contract-v1",
+  "verification_status": {
+    "python": {
+      "status": "verified_passed",
+      "command": "pytest tests/test_cross_language_contract.py -v"
+    },
+    "swift": {
+      "status": "pending_macos_xcode_xctest",
+      "command": "swift test (inside ios/DoudizhuCounter/)",
+      "blocker": "当前开发机为 Windows 10，无 macOS/Xcode/Swift 工具链，尚未实际编译执行 Swift 测试"
+    }
+  },
+  "files": {
+    "contract_rules": {
+      "path": "contracts/cross_language_v1/rules_vectors.json",
+      "sha256": "b3454e952a38984dbb688c36f9f1cb853a07520e325680a78b333c50eba4e57f",
+      "size": 3717
+    },
+    "contract_tracker": {
+      "path": "contracts/cross_language_v1/tracker_vectors.json",
+      "sha256": "f0f8583926f6b2406cab5f7562907947089df9c904ebdf167587a269705fed00",
+      "size": 3217
+    },
+    "python_rules": {
+      "path": "rules/doudizhu_rules.py",
+      "sha256": "eec91e3d1d87f4d04dcfb99227e75ec058cb1b5e5468c26e47844227823b87f6",
+      "size": 10152
+    },
+    "python_tracker": {
+      "path": "state/game_tracker.py",
+      "sha256": "33859f17961964c52bf42e8d15516f662a47ed7c1d8678a9e17d7b12c75c6ed3",
+      "size": 23667
+    },
+    "python_contract_tests": {
+      "path": "tests/test_cross_language_contract.py",
+      "sha256": "5e59c7685ed94184c6ec15c9178fa887b5a7f7163b7d894b89dc57f3419af9c2",
+      "size": 4564
+    },
+    "swift_rank": {
+      "path": "ios/DoudizhuCounter/Models/CardRank.swift",
+      "sha256": "36ef0ffc0d239422e8bff4b164936a6466d854b1da586c796c2a3aa16266edbe",
+      "size": 2006
+    },
+    "swift_rules": {
+      "path": "ios/DoudizhuCounter/Models/DoudizhuRules.swift",
+      "sha256": "ffb9231e10f91cc697b70028856011213288362119e4230abd2c7fda7d673d1b",
+      "size": 7691
+    },
+    "swift_tracker": {
+      "path": "ios/DoudizhuCounter/Models/GameTrackerState.swift",
+      "sha256": "00dc9ddbdb22f1ce3abb7c0b427c45ed001ad9e607083c6300303b559ff207c9",
+      "size": 10016
+    },
+    "swift_contract_tests": {
+      "path": "ios/DoudizhuCounter/Tests/CrossLanguageContractTests.swift",
+      "sha256": "aa40cb13278d49f98e4d653b6edfe209ab769e42ff5b3cd0a931dbb888435426",
+      "size": 7979
+    }
+  }
+}

@@ -1,0 +1,415 @@
+//
+// ScreenshotInputManager.swift
+// DoudizhuCounter (Alpha v0.4.0 - Strict FIFO serial queue with zero silent drops & full failure diagnostics)
+//
+#if canImport(SwiftUI) && canImport(PhotosUI)
+import PhotosUI
+import SwiftUI
+import UIKit
+
+@MainActor
+final class ScreenshotInputManager: ObservableObject {
+    static let inboxFolderName = "ScreenshotInbox"
+
+    private struct QueuedImageTask {
+        let image: UIImage
+        let sourceLabel: String
+        let sourceKind: CaptureSourceKind
+        let receivedAt: Date
+        let decodeMs: Double
+        let openReviewSheetOnAmbiguous: Bool
+    }
+
+    @Published private(set) var lastImportedImage: UIImage?
+    @Published private(set) var previousReport: ScreenshotRecognitionReport?
+    @Published private(set) var lastReport: ScreenshotRecognitionReport?
+    @Published private(set) var lastComparison: FrameComparisonResult = FrameComparisonEngine.compare(previous: nil, current: nil)
+    @Published private(set) var lastOutcome: AutoFrameOutcome?
+    @Published private(set) var statusMessage: String = "第 1 局标准 54 张就绪 · 串行队列零丢帧"
+    @Published private(set) var pendingQueueCount: Int = 0
+    @Published var presentReviewSheet: Bool = false
+
+    let screenshotMonitor = BackgroundScreenshotMonitor()
+
+    private let recognizer: KnownLayoutCardRecognizer?
+    var sharedRecognizer: KnownLayoutCardRecognizer? { recognizer }
+    private var imageQueue: [QueuedImageTask] = []
+    private var isDrainingQueue: Bool = false
+    private var isDrainingInbox: Bool = false
+    private nonisolated(unsafe) var inboxObserver: NSObjectProtocol?
+    private weak var boundTracker: GameTrackerState?
+    private weak var boundPipeline: AutoFramePipeline?
+    private weak var boundPiP: PiPManager?
+
+    init() {
+        self.recognizer = try? KnownLayoutCardRecognizer(bundle: .main)
+    }
+
+    deinit {
+        if let observer = inboxObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    static var inboxDirectoryURL: URL? {
+        guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        let inbox = docs.appendingPathComponent(inboxFolderName, isDirectory: true)
+        try? FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        return inbox
+    }
+
+    func bindDependencies(
+        tracker: GameTrackerState,
+        pipeline: AutoFramePipeline,
+        pip: PiPManager
+    ) {
+        boundTracker = tracker
+        boundPipeline = pipeline
+        boundPiP = pip
+        pipeline.pipErrorProvider = { [weak pip] in pip?.lastError }
+
+        screenshotMonitor.onNewScreenshot = { [weak self] image, label in
+            guard let self else { return }
+            self.enqueueImage(
+                image,
+                sourceLabel: label,
+                sourceKind: .backgroundPhotoObserver,
+                receivedAt: Date(),
+                decodeMs: 0,
+                openReviewSheetOnAmbiguous: false
+            )
+        }
+
+        if inboxObserver == nil {
+            let center = NotificationCenter.default
+            inboxObserver = center.addObserver(
+                forName: .doudizhuInboxUpdated,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.handleBackgroundHeartbeat()
+                }
+            }
+        }
+    }
+
+    func toggleBackgroundScreenshotMonitor() {
+        if screenshotMonitor.isMonitoring {
+            stopBackgroundScreenshotMonitor()
+        } else {
+            startBackgroundScreenshotMonitor()
+        }
+    }
+
+    func startBackgroundScreenshotMonitor() {
+        guard !screenshotMonitor.isMonitoring else { return }
+        screenshotMonitor.startMonitoring()
+        statusMessage = "已开启后台系统截屏监听（授权全部照片后生效）"
+    }
+
+    func stopBackgroundScreenshotMonitor() {
+        guard screenshotMonitor.isMonitoring else { return }
+        screenshotMonitor.stopMonitoring()
+        statusMessage = "已停止后台系统截屏自动监听"
+    }
+
+    func handleBackgroundHeartbeat() {
+        guard let tracker = boundTracker,
+              let pipeline = boundPipeline,
+              let pip = boundPiP else { return }
+        screenshotMonitor.pollLatestScreenshotIfNeeded()
+        consumePendingInbox(tracker: tracker, pipeline: pipeline, pip: pip)
+    }
+
+    func loadMultiple(
+        items: [PhotosPickerItem],
+        tracker: GameTrackerState,
+        pipeline: AutoFramePipeline,
+        pip: PiPManager
+    ) async {
+        guard !items.isEmpty else { return }
+        bindDependencies(tracker: tracker, pipeline: pipeline, pip: pip)
+        let kind: CaptureSourceKind = items.count > 1 ? .offlineMultiFrameReplay : .manualScreenshotFallback
+        for (idx, item) in items.enumerated() {
+            let receivedAt = Date()
+            let t0 = CFAbsoluteTimeGetCurrent()
+            let label = items.count > 1 ? "离线复盘#\(idx + 1)" : "相册截图"
+            do {
+                if let data = try await item.loadTransferable(type: Data.self),
+                   let image = UIImage(data: data) {
+                    let decodeMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+                    enqueueImage(
+                        image,
+                        sourceLabel: label,
+                        sourceKind: kind,
+                        receivedAt: receivedAt,
+                        decodeMs: decodeMs,
+                        openReviewSheetOnAmbiguous: items.count == 1
+                    )
+                } else {
+                    let decodeMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+                    pipeline.recordExternalFailure(
+                        receivedAt: receivedAt,
+                        sourceLabel: label,
+                        sourceKind: kind,
+                        imageSize: "未知",
+                        reason: "UIImage 解码失败（非有效图片数据）",
+                        decodeMs: decodeMs,
+                        tracker: tracker
+                    )
+                    statusMessage = "[\(label)] 图片解码失败（已记入诊断）"
+                }
+            } catch {
+                let decodeMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+                pipeline.recordExternalFailure(
+                    receivedAt: receivedAt,
+                    sourceLabel: label,
+                    sourceKind: kind,
+                    imageSize: "未知",
+                    reason: "相册读取错误: \(error.localizedDescription)",
+                    decodeMs: decodeMs,
+                    tracker: tracker
+                )
+                statusMessage = "[\(label)] 读取失败: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func handleIncomingURL(
+        _ url: URL,
+        tracker: GameTrackerState,
+        pipeline: AutoFramePipeline,
+        pip: PiPManager
+    ) {
+        bindDependencies(tracker: tracker, pipeline: pipeline, pip: pip)
+        let receivedAt = Date()
+        let t0 = CFAbsoluteTimeGetCurrent()
+        if url.isFileURL {
+            if let data = try? Data(contentsOf: url), let image = UIImage(data: data) {
+                let decodeMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+                enqueueImage(
+                    image,
+                    sourceLabel: url.lastPathComponent,
+                    sourceKind: .manualScreenshotFallback,
+                    receivedAt: receivedAt,
+                    decodeMs: decodeMs,
+                    openReviewSheetOnAmbiguous: true
+                )
+            } else {
+                pipeline.recordExternalFailure(
+                    receivedAt: receivedAt,
+                    sourceLabel: url.lastPathComponent,
+                    sourceKind: .manualScreenshotFallback,
+                    imageSize: "未知",
+                    reason: "传入文件无法解码为图片",
+                    tracker: tracker
+                )
+            }
+            return
+        }
+        if url.scheme == "doudizhucounter" {
+            consumePendingInbox(tracker: tracker, pipeline: pipeline, pip: pip)
+        }
+    }
+
+    func consumePendingInbox(
+        tracker: GameTrackerState,
+        pipeline: AutoFramePipeline,
+        pip: PiPManager
+    ) {
+        bindDependencies(tracker: tracker, pipeline: pipeline, pip: pip)
+        guard !isDrainingInbox,
+              let inbox = Self.inboxDirectoryURL,
+              let files = try? FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil) else {
+            return
+        }
+        let sorted = files.sorted { $0.lastPathComponent < $1.lastPathComponent }
+
+        for file in sorted where file.lastPathComponent.hasPrefix("cmd_") {
+            let name = file.lastPathComponent
+            try? FileManager.default.removeItem(at: file)
+            if name == "cmd_toggle_pause.txt" {
+                let nextPaused = !pipeline.isPaused
+                pipeline.setPaused(nextPaused)
+                pip.setProcessingPaused(nextPaused, counts: tracker.activeDisplayCounts, roundSequence: tracker.roundSequence, viewMode: tracker.viewMode, hasSelfHand: tracker.hasSelfHand)
+                statusMessage = nextPaused ? "快捷指令：已暂停处理（牌库保持不变）" : "快捷指令：已恢复处理"
+            } else if name == "cmd_reset_deck.txt" {
+                tracker.startNewRound(archiveReason: "快捷指令重置")
+                pipeline.resetPipelineHistory()
+                SessionPersistence.clear()
+                _ = pip.bindSession(
+                    roundId: tracker.roundId,
+                    roundSequence: tracker.roundSequence,
+                    counts: tracker.activeDisplayCounts,
+                    viewMode: tracker.viewMode,
+                    landlordSeat: pipeline.landlordSeat,
+                    hasSelfHand: false,
+                    remainingKitty: [],
+                    alertBanner: nil
+                )
+                statusMessage = "快捷指令：已重置为第 \(tracker.roundSequence) 局标准 54 张"
+            }
+        }
+
+        let imageFiles = sorted.filter { !$0.lastPathComponent.hasPrefix("cmd_") }
+        guard !imageFiles.isEmpty else { return }
+
+        isDrainingInbox = true
+        defer { isDrainingInbox = false }
+        for file in imageFiles {
+            let receivedAt = Date()
+            let t0 = CFAbsoluteTimeGetCurrent()
+            let label = "快捷指令:\(file.lastPathComponent)"
+            guard let data = try? Data(contentsOf: file),
+                  let image = UIImage(data: data) else {
+                try? FileManager.default.removeItem(at: file)
+                pipeline.recordExternalFailure(
+                    receivedAt: receivedAt,
+                    sourceLabel: label,
+                    sourceKind: .shortcutsBackTap,
+                    imageSize: "未知",
+                    reason: "快捷指令收件箱文件解码失败",
+                    tracker: tracker
+                )
+                continue
+            }
+            let decodeMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+            try? FileManager.default.removeItem(at: file)
+            enqueueImage(
+                image,
+                sourceLabel: label,
+                sourceKind: .shortcutsBackTap,
+                receivedAt: receivedAt,
+                decodeMs: decodeMs,
+                openReviewSheetOnAmbiguous: false
+            )
+        }
+    }
+
+    func enqueueImage(
+        _ image: UIImage,
+        sourceLabel: String,
+        sourceKind: CaptureSourceKind,
+        receivedAt: Date = Date(),
+        decodeMs: Double = 0,
+        openReviewSheetOnAmbiguous: Bool = false
+    ) {
+        imageQueue.append(
+            QueuedImageTask(
+                image: image,
+                sourceLabel: sourceLabel,
+                sourceKind: sourceKind,
+                receivedAt: receivedAt,
+                decodeMs: decodeMs,
+                openReviewSheetOnAmbiguous: openReviewSheetOnAmbiguous
+            )
+        )
+        pendingQueueCount = imageQueue.count
+        drainQueueIfNeeded()
+    }
+
+    private func drainQueueIfNeeded() {
+        guard !isDrainingQueue else { return }
+        isDrainingQueue = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.isDrainingQueue = false
+                self.pendingQueueCount = self.imageQueue.count
+            }
+            while !self.imageQueue.isEmpty {
+                let task = self.imageQueue.removeFirst()
+                self.pendingQueueCount = self.imageQueue.count
+                await self.processQueuedTask(task)
+            }
+        }
+    }
+
+    private func processQueuedTask(_ task: QueuedImageTask) async {
+        guard let tracker = boundTracker,
+              let pipeline = boundPipeline,
+              let pip = boundPiP else { return }
+
+        lastImportedImage = task.image
+        let pxW = Int((task.image.size.width * task.image.scale).rounded())
+        let pxH = Int((task.image.size.height * task.image.scale).rounded())
+        let sizeStr = "\(pxW)×\(pxH)"
+
+        guard let recognizer else {
+            pipeline.recordExternalFailure(
+                receivedAt: task.receivedAt,
+                sourceLabel: task.sourceLabel,
+                sourceKind: task.sourceKind,
+                imageSize: sizeStr,
+                reason: "未能加载 known_layout_v1 模板资源",
+                decodeMs: task.decodeMs,
+                tracker: tracker
+            )
+            statusMessage = "未能加载 known_layout_v1 模板资源"
+            return
+        }
+
+        do {
+            let report = try await recognizer.recognize(image: task.image, sourceLabel: task.sourceLabel)
+            previousReport = lastReport
+            lastReport = report
+            lastComparison = FrameComparisonEngine.compare(previous: previousReport, current: report)
+
+            let outcome = pipeline.processReport(
+                report,
+                tracker: tracker,
+                sourceKind: task.sourceKind,
+                actorHint: nil,
+                receivedAt: task.receivedAt,
+                decodeMs: task.decodeMs
+            ) {
+                try? SessionPersistence.save(pipeline.makeCombinedSnapshot(tracker: tracker))
+                return pip.bindSession(
+                    roundId: tracker.roundId,
+                    roundSequence: tracker.roundSequence,
+                    counts: tracker.activeDisplayCounts,
+                    viewMode: tracker.viewMode,
+                    landlordSeat: pipeline.landlordSeat,
+                    hasSelfHand: tracker.hasSelfHand,
+                    liveSelfHand: pipeline.liveSelfHand,
+                    remainingKitty: pipeline.landlordGuaranteedKitty,
+                    recommendation: pipeline.currentRecommendation,
+                    isDouZeroEnabled: pipeline.isDouZeroEnabled,
+                    playStyle: pipeline.douZeroPlayStyle,
+                    isHardFuse: pipeline.isHardLedgerFuseForAI,
+                    alertBanner: pipeline.reconciliationSummary.pipAlertText
+                )
+            }
+            lastOutcome = outcome
+            let ms = String(format: "%.1f", outcome.diagnostic.totalMs)
+            statusMessage = "[\(task.sourceKind.rawValue)] 第\(tracker.roundSequence)局 · \(outcome.decision.rawValue)：\(outcome.summary)（总 \(ms) ms）"
+            if task.openReviewSheetOnAmbiguous && (outcome.decision == .manualReviewRequired || outcome.decision == .anomalyRejected) {
+                presentReviewSheet = true
+            }
+        } catch {
+            pipeline.recordExternalFailure(
+                receivedAt: task.receivedAt,
+                sourceLabel: task.sourceLabel,
+                sourceKind: task.sourceKind,
+                imageSize: sizeStr,
+                reason: error.localizedDescription,
+                decodeMs: task.decodeMs,
+                tracker: tracker
+            )
+            statusMessage = "[\(task.sourceLabel)] 拦截：\(error.localizedDescription)"
+        }
+    }
+
+    func recordAppIntentOutcome(_ outcome: AutoFrameOutcome) {
+        previousReport = lastReport
+        lastReport = outcome.report
+        lastComparison = outcome.comparison
+        lastOutcome = outcome
+        let ms = String(format: "%.1f", outcome.diagnostic.totalMs)
+        statusMessage = "[快捷指令] 第\(outcome.diagnostic.roundSequence)局 · \(outcome.decision.rawValue)：\(outcome.summary)（总 \(ms) ms）"
+    }
+}
+#endif

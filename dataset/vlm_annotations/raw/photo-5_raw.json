@@ -1,0 +1,414 @@
+{
+  "version": "vlm-annotation-v0.1.0",
+  "model_name": "muse_visual_grounding_and_reading",
+  "image_id": "photo-5",
+  "filename": "photo-5.jpg",
+  "width": 1179,
+  "height": 544,
+  "sha256": "b3e4b2ebdddb12249e77b44f6f3950e21cd28f0286774b2e4c3d35a8c49917ed",
+  "game_id": "game-A-practice",
+  "instances": [
+    {
+      "game_id": "game-A-practice",
+      "image_id": "photo-5",
+      "hand_id": "hand-photo-5",
+      "entity_id": "game-A-practice-photo-5-hand-01",
+      "rank": "大王",
+      "suit": "none",
+      "visibility": "full",
+      "glyph_bbox": [
+        120,
+        312,
+        31,
+        93
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "hand",
+      "notes": "视觉模型候选标注，非人工真值；竖排条框完整，需人工抽查"
+    },
+    {
+      "game_id": "game-A-practice",
+      "image_id": "photo-5",
+      "hand_id": "hand-photo-5",
+      "entity_id": "game-A-practice-photo-5-hand-02",
+      "rank": "小王",
+      "suit": "none",
+      "visibility": "full",
+      "glyph_bbox": [
+        178,
+        312,
+        31,
+        93
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "hand",
+      "notes": "视觉模型候选标注，非人工真值；竖排条框完整，需人工抽查"
+    },
+    {
+      "game_id": "game-A-practice",
+      "image_id": "photo-5",
+      "hand_id": "hand-photo-5",
+      "entity_id": "game-A-practice-photo-5-hand-03",
+      "rank": "A",
+      "suit": "heart",
+      "visibility": "full",
+      "glyph_bbox": [
+        236,
+        312,
+        31,
+        23
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "hand",
+      "notes": "视觉模型候选标注，非人工真值；框为视觉定位字母核心框，人工抽查时需扩为完整牌点框"
+    },
+    {
+      "game_id": "game-A-practice",
+      "image_id": "photo-5",
+      "hand_id": "hand-photo-5",
+      "entity_id": "game-A-practice-photo-5-hand-04",
+      "rank": "A",
+      "suit": "club",
+      "visibility": "full",
+      "glyph_bbox": [
+        294,
+        312,
+        31,
+        23
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "hand",
+      "notes": "视觉模型候选标注，非人工真值；框为视觉定位字母核心框，人工抽查时需扩为完整牌点框"
+    },
+    {
+      "game_id": "game-A-practice",
+      "image_id": "photo-5",
+      "hand_id": "hand-photo-5",
+      "entity_id": "game-A-practice-photo-5-hand-05",
+      "rank": "A",
+      "suit": "diamond",
+      "visibility": "full",
+      "glyph_bbox": [
+        351,
+        312,
+        31,
+        23
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "hand",
+      "notes": "视觉模型候选标注，非人工真值；框为视觉定位字母核心框，人工抽查时需扩为完整牌点框"
+    },
+    {
+      "game_id": "game-A-practice",
+      "image_id": "photo-5",
+      "hand_id": "hand-photo-5",
+      "entity_id": "game-A-practice-photo-5-hand-06",
+      "rank": "J",
+      "suit": "spade",
+      "visibility": "full",
+      "glyph_bbox": [
+        409,
+        312,
+        31,
+        23
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "hand",
+      "notes": "视觉模型候选标注，非人工真值；框为视觉定位字母核心框，人工抽查时需扩为完整牌点框"
+    },
+    {
+      "game_id": "game-A-practice",
+      "image_id": "photo-5",
+      "hand_id": "hand-photo-5",
+      "entity_id": "game-A-practice-photo-5-hand-07",
+      "rank": "J",
+      "suit": "heart",
+      "visibility": "full",
+      "glyph_bbox": [
+        467,
+        312,
+        31,
+        23
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "hand",
+      "notes": "视觉模型候选标注，非人工真值；框为视觉定位字母核心框，人工抽查时需扩为完整牌点框"
+    },
+    {
+      "game_id": "game-A-practice",
+      "image_id": "photo-5",
+      "hand_id": "hand-photo-5",
+      "entity_id": "game-A-practice-photo-5-hand-08",
+      "rank": "J",
+      "suit": "club",
+      "visibility": "full",
+      "glyph_bbox": [
+        525,
+        312,
+        31,
+        23
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "hand",
+      "notes": "视觉模型候选标注，非人工真值；框为视觉定位字母核心框，人工抽查时需扩为完整牌点框"
+    },
+    {
+      "game_id": "game-A-practice",
+      "image_id": "photo-5",
+      "hand_id": "hand-photo-5",
+      "entity_id": "game-A-practice-photo-5-hand-09",
+      "rank": "J",
+      "suit": "diamond",
+      "visibility": "full",
+      "glyph_bbox": [
+        582,
+        312,
+        31,
+        23
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "hand",
+      "notes": "视觉模型候选标注，非人工真值；框为视觉定位字母核心框，人工抽查时需扩为完整牌点框"
+    },
+    {
+      "game_id": "game-A-practice",
+      "image_id": "photo-5",
+      "hand_id": "hand-photo-5",
+      "entity_id": "game-A-practice-photo-5-hand-10",
+      "rank": "4",
+      "suit": "spade",
+      "visibility": "full",
+      "glyph_bbox": [
+        640,
+        312,
+        31,
+        23
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "hand",
+      "notes": "视觉模型候选标注，非人工真值；框为视觉定位字母核心框，人工抽查时需扩为完整牌点框"
+    },
+    {
+      "game_id": "game-A-practice",
+      "image_id": "photo-5",
+      "hand_id": "hand-photo-5",
+      "entity_id": "game-A-practice-photo-5-hand-11",
+      "rank": "4",
+      "suit": "heart",
+      "visibility": "full",
+      "glyph_bbox": [
+        698,
+        312,
+        31,
+        23
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "hand",
+      "notes": "视觉模型候选标注，非人工真值；框为视觉定位字母核心框，人工抽查时需扩为完整牌点框"
+    },
+    {
+      "game_id": "game-A-practice",
+      "image_id": "photo-5",
+      "hand_id": "hand-photo-5",
+      "entity_id": "game-A-practice-photo-5-hand-12",
+      "rank": "4",
+      "suit": "club",
+      "visibility": "full",
+      "glyph_bbox": [
+        756,
+        312,
+        31,
+        23
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "hand",
+      "notes": "视觉模型候选标注，非人工真值；框为视觉定位字母核心框，人工抽查时需扩为完整牌点框"
+    },
+    {
+      "game_id": "game-A-practice",
+      "image_id": "photo-5",
+      "hand_id": "hand-photo-5",
+      "entity_id": "game-A-practice-photo-5-hand-13",
+      "rank": "4",
+      "suit": "diamond",
+      "visibility": "full",
+      "glyph_bbox": [
+        814,
+        312,
+        31,
+        23
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "hand",
+      "notes": "视觉模型候选标注，非人工真值；框为视觉定位字母核心框，人工抽查时需扩为完整牌点框"
+    },
+    {
+      "game_id": "game-A-practice",
+      "image_id": "photo-5",
+      "hand_id": "hand-photo-5",
+      "entity_id": "game-A-practice-photo-5-hand-14",
+      "rank": "3",
+      "suit": "spade",
+      "visibility": "full",
+      "glyph_bbox": [
+        871,
+        312,
+        31,
+        23
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "hand",
+      "notes": "视觉模型候选标注，非人工真值；框为视觉定位字母核心框，人工抽查时需扩为完整牌点框"
+    },
+    {
+      "game_id": "game-A-practice",
+      "image_id": "photo-5",
+      "hand_id": "hand-photo-5",
+      "entity_id": "game-A-practice-photo-5-hand-15",
+      "rank": "3",
+      "suit": "heart",
+      "visibility": "full",
+      "glyph_bbox": [
+        929,
+        312,
+        31,
+        23
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "hand",
+      "notes": "视觉模型候选标注，非人工真值；框为视觉定位字母核心框，人工抽查时需扩为完整牌点框"
+    },
+    {
+      "game_id": "game-A-practice",
+      "image_id": "photo-5",
+      "hand_id": "hand-photo-5",
+      "entity_id": "game-A-practice-photo-5-hand-16",
+      "rank": "3",
+      "suit": "club",
+      "visibility": "full",
+      "glyph_bbox": [
+        987,
+        312,
+        31,
+        23
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "hand",
+      "notes": "视觉模型候选标注，非人工真值；框为视觉定位字母核心框，人工抽查时需扩为完整牌点框"
+    },
+    {
+      "game_id": "game-A-practice",
+      "image_id": "photo-5",
+      "hand_id": "hand-photo-5",
+      "entity_id": "game-A-practice-photo-5-hand-17",
+      "rank": "3",
+      "suit": "diamond",
+      "visibility": "full",
+      "glyph_bbox": [
+        1045,
+        312,
+        31,
+        23
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "hand",
+      "notes": "视觉模型候选标注，非人工真值；框为视觉定位字母核心框，人工抽查时需扩为完整牌点框"
+    }
+  ],
+  "negatives": [
+    {
+      "category": "card_back",
+      "bbox": [
+        439,
+        93,
+        87,
+        117
+      ],
+      "note": "顶部背面牌1，点数未知",
+      "precision": "measured"
+    },
+    {
+      "category": "card_back",
+      "bbox": [
+        546,
+        93,
+        87,
+        117
+      ],
+      "note": "顶部背面牌2，点数未知",
+      "precision": "measured"
+    },
+    {
+      "category": "card_back",
+      "bbox": [
+        653,
+        93,
+        87,
+        117
+      ],
+      "note": "顶部背面牌3，点数未知",
+      "precision": "measured"
+    },
+    {
+      "category": "avatar",
+      "bbox": [
+        65,
+        465,
+        60,
+        65
+      ],
+      "note": "左下头像框",
+      "precision": "approximate_visual"
+    },
+    {
+      "category": "wood",
+      "bbox": [
+        1100,
+        100,
+        79,
+        100
+      ],
+      "note": "右侧木纹框",
+      "precision": "approximate_visual"
+    },
+    {
+      "category": "button",
+      "bbox": [
+        200,
+        200,
+        140,
+        60
+      ],
+      "note": "不叫按钮",
+      "precision": "approximate_visual"
+    },
+    {
+      "category": "card_edge",
+      "bbox": [
+        140,
+        320,
+        5,
+        180
+      ],
+      "note": "首张牌左边缘竖线",
+      "precision": "approximate_visual"
+    }
+  ]
+}

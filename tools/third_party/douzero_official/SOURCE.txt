@@ -1,0 +1,1 @@
+Vendored verbatim from https://github.com/kwai/DouZero at commit 718a5c920bf3361e34178a38f3b80458e176b351 (Apache-2.0). Used only by offline parity audit scripts; not shipped in the iOS app.

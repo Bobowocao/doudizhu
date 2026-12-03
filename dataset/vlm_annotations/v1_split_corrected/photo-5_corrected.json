@@ -1,0 +1,865 @@
+{
+  "version": "vlm-annotation-v1-split-corrected.0",
+  "screenshot_id": "photo-5",
+  "filename": "photo-5.jpg",
+  "sha256": "b3e4b2ebdddb12249e77b44f6f3950e21cd28f0286774b2e4c3d35a8c49917ed",
+  "width": 1179,
+  "height": 544,
+  "definition": {
+    "glyph_bbox": "只包含完整点数字母或数字，不含花色，独立定位，不按旧组合框比例切分。",
+    "suit_bbox": "只包含完整花色图形，不含点数字母，大小王为 null。",
+    "visible_bbox": "实际可见牌面区域：非末张为到下一张牌左边缘的条带，末张为实测完整牌面；每个 visible 均注明 measurement_type/is_overlapped/right_edge_visible。"
+  },
+  "instances": [
+    {
+      "screenshot_id": "photo-5",
+      "annotation_id": "game-A-practice-photo-5-hand-01",
+      "review_index": 1,
+      "zone": "hand",
+      "rank": "大王",
+      "suit": "none",
+      "old_glyph_bbox": [
+        115,
+        325,
+        28,
+        143
+      ],
+      "old_suit_bbox": null,
+      "old_visible_bbox": [
+        103,
+        322,
+        54,
+        166
+      ],
+      "old_split_result": "JOKER_FULL",
+      "new_glyph_bbox": [
+        114,
+        328,
+        26,
+        128
+      ],
+      "new_suit_bbox": null,
+      "evidence": "连通域聚类独立定位：组内 5 个部件，glyph 部件 JOKER 5 字母，不依赖旧组合框比例切分。",
+      "new_visible_bbox": [
+        102,
+        322,
+        53,
+        166
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 114 - 偏移 12px；右边界 = 下一张牌左边缘 155（下一张 glyph_x 167 - 12）；宽度 = 右边界 - 左边缘 = 53px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo-5",
+      "annotation_id": "game-A-practice-photo-5-hand-02",
+      "review_index": 2,
+      "zone": "hand",
+      "rank": "小王",
+      "suit": "none",
+      "old_glyph_bbox": [
+        169,
+        330,
+        28,
+        146
+      ],
+      "old_suit_bbox": null,
+      "old_visible_bbox": [
+        157,
+        322,
+        67,
+        166
+      ],
+      "old_split_result": "JOKER_FULL",
+      "new_glyph_bbox": [
+        167,
+        328,
+        26,
+        128
+      ],
+      "new_suit_bbox": null,
+      "evidence": "连通域聚类独立定位：组内 5 个部件，glyph 部件 JOKER 5 字母，不依赖旧组合框比例切分。",
+      "new_visible_bbox": [
+        155,
+        322,
+        50,
+        166
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 167 - 偏移 12px；右边界 = 下一张牌左边缘 205（下一张 glyph_x 217 - 12）；宽度 = 右边界 - 左边缘 = 50px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo-5",
+      "annotation_id": "game-A-practice-photo-5-hand-03",
+      "review_index": 3,
+      "zone": "hand",
+      "rank": "A",
+      "suit": "heart",
+      "old_glyph_bbox": [
+        236,
+        332,
+        31,
+        24
+      ],
+      "old_suit_bbox": [
+        239,
+        358,
+        25,
+        13
+      ],
+      "old_visible_bbox": [
+        224,
+        322,
+        58,
+        166
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        217,
+        330,
+        31,
+        43
+      ],
+      "new_suit_bbox": [
+        219,
+        378,
+        27,
+        27
+      ],
+      "evidence": "连通域聚类独立定位：组内 2 个部件，glyph 部件 {'x': np.int32(219), 'y': np.int32(332), 'w': np.int32(27), 'h': np.int32(39), 'area': 361, 'cx': np.float64(232.5)}，不依赖旧组合框比例切分。",
+      "new_visible_bbox": [
+        205,
+        322,
+        52,
+        166
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 217 - 偏移 12px；右边界 = 下一张牌左边缘 257（下一张 glyph_x 269 - 12）；宽度 = 右边界 - 左边缘 = 52px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo-5",
+      "annotation_id": "game-A-practice-photo-5-hand-04",
+      "review_index": 4,
+      "zone": "hand",
+      "rank": "A",
+      "suit": "club",
+      "old_glyph_bbox": [
+        294,
+        332,
+        31,
+        24
+      ],
+      "old_suit_bbox": [
+        297,
+        358,
+        25,
+        13
+      ],
+      "old_visible_bbox": [
+        282,
+        322,
+        57,
+        166
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        269,
+        329,
+        32,
+        45
+      ],
+      "new_suit_bbox": [
+        271,
+        376,
+        29,
+        30
+      ],
+      "evidence": "连通域聚类独立定位：组内 2 个部件，glyph 部件 {'x': np.int32(271), 'y': np.int32(331), 'w': np.int32(28), 'h': np.int32(41), 'area': 461, 'cx': np.float64(285.0)}，不依赖旧组合框比例切分。",
+      "new_visible_bbox": [
+        257,
+        322,
+        54,
+        166
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 269 - 偏移 12px；右边界 = 下一张牌左边缘 311（下一张 glyph_x 323 - 12）；宽度 = 右边界 - 左边缘 = 54px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo-5",
+      "annotation_id": "game-A-practice-photo-5-hand-05",
+      "review_index": 5,
+      "zone": "hand",
+      "rank": "A",
+      "suit": "diamond",
+      "old_glyph_bbox": [
+        351,
+        332,
+        31,
+        24
+      ],
+      "old_suit_bbox": [
+        354,
+        358,
+        25,
+        13
+      ],
+      "old_visible_bbox": [
+        339,
+        322,
+        58,
+        166
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        323,
+        330,
+        31,
+        43
+      ],
+      "new_suit_bbox": [
+        325,
+        376,
+        27,
+        30
+      ],
+      "evidence": "连通域聚类独立定位：组内 2 个部件，glyph 部件 {'x': np.int32(325), 'y': np.int32(332), 'w': np.int32(27), 'h': np.int32(39), 'area': 357, 'cx': np.float64(338.5)}，不依赖旧组合框比例切分。",
+      "new_visible_bbox": [
+        311,
+        322,
+        53,
+        166
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 323 - 偏移 12px；右边界 = 下一张牌左边缘 364（下一张 glyph_x 376 - 12）；宽度 = 右边界 - 左边缘 = 53px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo-5",
+      "annotation_id": "game-A-practice-photo-5-hand-06",
+      "review_index": 6,
+      "zone": "hand",
+      "rank": "J",
+      "suit": "spade",
+      "old_glyph_bbox": [
+        409,
+        332,
+        31,
+        24
+      ],
+      "old_suit_bbox": [
+        412,
+        358,
+        25,
+        13
+      ],
+      "old_visible_bbox": [
+        397,
+        322,
+        58,
+        166
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        376,
+        329,
+        30,
+        45
+      ],
+      "new_suit_bbox": [
+        377,
+        377,
+        29,
+        29
+      ],
+      "evidence": "连通域聚类独立定位：组内 2 个部件，glyph 部件 {'x': np.int32(378), 'y': np.int32(331), 'w': np.int32(26), 'h': np.int32(41), 'area': 417, 'cx': np.float64(391.0)}，不依赖旧组合框比例切分。",
+      "new_visible_bbox": [
+        364,
+        322,
+        53,
+        166
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 376 - 偏移 12px；右边界 = 下一张牌左边缘 417（下一张 glyph_x 429 - 12）；宽度 = 右边界 - 左边缘 = 53px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo-5",
+      "annotation_id": "game-A-practice-photo-5-hand-07",
+      "review_index": 7,
+      "zone": "hand",
+      "rank": "J",
+      "suit": "heart",
+      "old_glyph_bbox": [
+        467,
+        332,
+        31,
+        24
+      ],
+      "old_suit_bbox": [
+        470,
+        358,
+        25,
+        13
+      ],
+      "old_visible_bbox": [
+        455,
+        322,
+        58,
+        166
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        429,
+        330,
+        29,
+        44
+      ],
+      "new_suit_bbox": [
+        431,
+        378,
+        27,
+        27
+      ],
+      "evidence": "连通域聚类独立定位：组内 2 个部件，glyph 部件 {'x': np.int32(431), 'y': np.int32(332), 'w': np.int32(25), 'h': np.int32(40), 'area': 337, 'cx': np.float64(443.5)}，不依赖旧组合框比例切分。",
+      "new_visible_bbox": [
+        417,
+        322,
+        53,
+        166
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 429 - 偏移 12px；右边界 = 下一张牌左边缘 470（下一张 glyph_x 482 - 12）；宽度 = 右边界 - 左边缘 = 53px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo-5",
+      "annotation_id": "game-A-practice-photo-5-hand-08",
+      "review_index": 8,
+      "zone": "hand",
+      "rank": "J",
+      "suit": "club",
+      "old_glyph_bbox": [
+        525,
+        332,
+        31,
+        24
+      ],
+      "old_suit_bbox": [
+        528,
+        358,
+        25,
+        13
+      ],
+      "old_visible_bbox": [
+        513,
+        322,
+        57,
+        166
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        482,
+        329,
+        30,
+        45
+      ],
+      "new_suit_bbox": [
+        483,
+        376,
+        28,
+        30
+      ],
+      "evidence": "连通域聚类独立定位：组内 2 个部件，glyph 部件 {'x': np.int32(484), 'y': np.int32(331), 'w': np.int32(26), 'h': np.int32(41), 'area': 418, 'cx': np.float64(497.0)}，不依赖旧组合框比例切分。",
+      "new_visible_bbox": [
+        470,
+        322,
+        53,
+        166
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 482 - 偏移 12px；右边界 = 下一张牌左边缘 523（下一张 glyph_x 535 - 12）；宽度 = 右边界 - 左边缘 = 53px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo-5",
+      "annotation_id": "game-A-practice-photo-5-hand-09",
+      "review_index": 9,
+      "zone": "hand",
+      "rank": "J",
+      "suit": "diamond",
+      "old_glyph_bbox": [
+        582,
+        332,
+        31,
+        24
+      ],
+      "old_suit_bbox": [
+        585,
+        358,
+        25,
+        13
+      ],
+      "old_visible_bbox": [
+        570,
+        322,
+        58,
+        166
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        535,
+        330,
+        29,
+        44
+      ],
+      "new_suit_bbox": [
+        536,
+        376,
+        27,
+        30
+      ],
+      "evidence": "连通域聚类独立定位：组内 2 个部件，glyph 部件 {'x': np.int32(537), 'y': np.int32(332), 'w': np.int32(25), 'h': np.int32(40), 'area': 338, 'cx': np.float64(549.5)}，不依赖旧组合框比例切分。",
+      "new_visible_bbox": [
+        523,
+        322,
+        52,
+        166
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 535 - 偏移 12px；右边界 = 下一张牌左边缘 575（下一张 glyph_x 587 - 12）；宽度 = 右边界 - 左边缘 = 52px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo-5",
+      "annotation_id": "game-A-practice-photo-5-hand-10",
+      "review_index": 10,
+      "zone": "hand",
+      "rank": "4",
+      "suit": "spade",
+      "old_glyph_bbox": [
+        640,
+        332,
+        31,
+        24
+      ],
+      "old_suit_bbox": [
+        643,
+        358,
+        25,
+        13
+      ],
+      "old_visible_bbox": [
+        628,
+        322,
+        58,
+        166
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        587,
+        330,
+        30,
+        43
+      ],
+      "new_suit_bbox": [
+        589,
+        377,
+        28,
+        29
+      ],
+      "evidence": "连通域聚类独立定位：组内 2 个部件，glyph 部件 {'x': np.int32(589), 'y': np.int32(332), 'w': np.int32(26), 'h': np.int32(39), 'area': 428, 'cx': np.float64(602.0)}，不依赖旧组合框比例切分。",
+      "new_visible_bbox": [
+        575,
+        322,
+        53,
+        166
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 587 - 偏移 12px；右边界 = 下一张牌左边缘 628（下一张 glyph_x 640 - 12）；宽度 = 右边界 - 左边缘 = 53px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo-5",
+      "annotation_id": "game-A-practice-photo-5-hand-11",
+      "review_index": 11,
+      "zone": "hand",
+      "rank": "4",
+      "suit": "heart",
+      "old_glyph_bbox": [
+        698,
+        332,
+        31,
+        24
+      ],
+      "old_suit_bbox": [
+        701,
+        358,
+        25,
+        13
+      ],
+      "old_visible_bbox": [
+        686,
+        322,
+        58,
+        166
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        640,
+        330,
+        29,
+        43
+      ],
+      "new_suit_bbox": [
+        642,
+        378,
+        27,
+        27
+      ],
+      "evidence": "连通域聚类独立定位：组内 2 个部件，glyph 部件 {'x': np.int32(642), 'y': np.int32(332), 'w': np.int32(25), 'h': np.int32(39), 'area': 388, 'cx': np.float64(654.5)}，不依赖旧组合框比例切分。",
+      "new_visible_bbox": [
+        628,
+        322,
+        52,
+        166
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 640 - 偏移 12px；右边界 = 下一张牌左边缘 680（下一张 glyph_x 692 - 12）；宽度 = 右边界 - 左边缘 = 52px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo-5",
+      "annotation_id": "game-A-practice-photo-5-hand-12",
+      "review_index": 12,
+      "zone": "hand",
+      "rank": "4",
+      "suit": "club",
+      "old_glyph_bbox": [
+        756,
+        332,
+        31,
+        24
+      ],
+      "old_suit_bbox": [
+        759,
+        358,
+        25,
+        13
+      ],
+      "old_visible_bbox": [
+        744,
+        322,
+        58,
+        166
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        692,
+        330,
+        30,
+        43
+      ],
+      "new_suit_bbox": [
+        694,
+        376,
+        28,
+        30
+      ],
+      "evidence": "连通域聚类独立定位：组内 2 个部件，glyph 部件 {'x': np.int32(694), 'y': np.int32(332), 'w': np.int32(26), 'h': np.int32(39), 'area': 448, 'cx': np.float64(707.0)}，不依赖旧组合框比例切分。",
+      "new_visible_bbox": [
+        680,
+        322,
+        53,
+        166
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 692 - 偏移 12px；右边界 = 下一张牌左边缘 733（下一张 glyph_x 745 - 12）；宽度 = 右边界 - 左边缘 = 53px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo-5",
+      "annotation_id": "game-A-practice-photo-5-hand-13",
+      "review_index": 13,
+      "zone": "hand",
+      "rank": "4",
+      "suit": "diamond",
+      "old_glyph_bbox": [
+        814,
+        332,
+        31,
+        24
+      ],
+      "old_suit_bbox": [
+        817,
+        358,
+        25,
+        13
+      ],
+      "old_visible_bbox": [
+        802,
+        322,
+        57,
+        166
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        745,
+        330,
+        30,
+        43
+      ],
+      "new_suit_bbox": [
+        748,
+        376,
+        27,
+        30
+      ],
+      "evidence": "连通域聚类独立定位：组内 2 个部件，glyph 部件 {'x': np.int32(747), 'y': np.int32(332), 'w': np.int32(26), 'h': np.int32(39), 'area': 363, 'cx': np.float64(760.0)}，不依赖旧组合框比例切分。",
+      "new_visible_bbox": [
+        733,
+        322,
+        54,
+        166
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 745 - 偏移 12px；右边界 = 下一张牌左边缘 787（下一张 glyph_x 799 - 12）；宽度 = 右边界 - 左边缘 = 54px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo-5",
+      "annotation_id": "game-A-practice-photo-5-hand-14",
+      "review_index": 14,
+      "zone": "hand",
+      "rank": "3",
+      "suit": "spade",
+      "old_glyph_bbox": [
+        871,
+        332,
+        31,
+        24
+      ],
+      "old_suit_bbox": [
+        874,
+        358,
+        25,
+        13
+      ],
+      "old_visible_bbox": [
+        859,
+        322,
+        58,
+        166
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        799,
+        329,
+        28,
+        45
+      ],
+      "new_suit_bbox": [
+        800,
+        377,
+        28,
+        29
+      ],
+      "evidence": "连通域聚类独立定位：组内 2 个部件，glyph 部件 {'x': np.int32(801), 'y': np.int32(331), 'w': np.int32(24), 'h': np.int32(41), 'area': 506, 'cx': np.float64(813.0)}，不依赖旧组合框比例切分。",
+      "new_visible_bbox": [
+        787,
+        322,
+        54,
+        166
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 799 - 偏移 12px；右边界 = 下一张牌左边缘 841（下一张 glyph_x 853 - 12）；宽度 = 右边界 - 左边缘 = 54px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo-5",
+      "annotation_id": "game-A-practice-photo-5-hand-15",
+      "review_index": 15,
+      "zone": "hand",
+      "rank": "3",
+      "suit": "heart",
+      "old_glyph_bbox": [
+        929,
+        332,
+        31,
+        24
+      ],
+      "old_suit_bbox": [
+        932,
+        358,
+        25,
+        13
+      ],
+      "old_visible_bbox": [
+        917,
+        322,
+        58,
+        166
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        853,
+        329,
+        26,
+        44
+      ],
+      "new_suit_bbox": [
+        853,
+        378,
+        28,
+        26
+      ],
+      "evidence": "连通域聚类独立定位：组内 2 个部件，glyph 部件 {'x': np.int32(855), 'y': np.int32(331), 'w': np.int32(22), 'h': np.int32(40), 'area': 409, 'cx': np.float64(866.0)}，不依赖旧组合框比例切分。",
+      "new_visible_bbox": [
+        841,
+        322,
+        52,
+        166
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 853 - 偏移 12px；右边界 = 下一张牌左边缘 893（下一张 glyph_x 905 - 12）；宽度 = 右边界 - 左边缘 = 52px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo-5",
+      "annotation_id": "game-A-practice-photo-5-hand-16",
+      "review_index": 16,
+      "zone": "hand",
+      "rank": "3",
+      "suit": "club",
+      "old_glyph_bbox": [
+        987,
+        332,
+        31,
+        24
+      ],
+      "old_suit_bbox": [
+        990,
+        358,
+        25,
+        13
+      ],
+      "old_visible_bbox": [
+        975,
+        322,
+        58,
+        166
+      ],
+      "old_split_result": "SPLIT_OK",
+      "new_glyph_bbox": [
+        905,
+        329,
+        28,
+        45
+      ],
+      "new_suit_bbox": [
+        906,
+        376,
+        28,
+        30
+      ],
+      "evidence": "连通域聚类独立定位：组内 2 个部件，glyph 部件 {'x': np.int32(907), 'y': np.int32(331), 'w': np.int32(24), 'h': np.int32(41), 'area': 499, 'cx': np.float64(919.0)}，不依赖旧组合框比例切分。",
+      "new_visible_bbox": [
+        893,
+        322,
+        53,
+        166
+      ],
+      "visible_measurement": {
+        "measurement_type": "observed",
+        "is_overlapped": true,
+        "right_edge_visible": false,
+        "measurement_note": "左边缘 = glyph_x 905 - 偏移 12px；右边界 = 下一张牌左边缘 946（下一张 glyph_x 958 - 12）；宽度 = 右边界 - 左边缘 = 53px，为实际可见条带，非整张牌宽。"
+      }
+    },
+    {
+      "screenshot_id": "photo-5",
+      "annotation_id": "game-A-practice-photo-5-hand-17",
+      "review_index": 17,
+      "zone": "hand",
+      "rank": "3",
+      "suit": "diamond",
+      "old_glyph_bbox": null,
+      "old_suit_bbox": null,
+      "old_visible_bbox": null,
+      "old_split_result": "REVIEW",
+      "new_glyph_bbox": null,
+      "new_suit_bbox": null,
+      "evidence": "连通域聚类组 x960-984，2 个部件，候选 glyph [958, 329, 27, 44]、suit [959, 376, 27, 30]，仅作升级建议，状态仍保留 REVIEW，待用户拍板。",
+      "upgrade_proposal": {
+        "suggested": true,
+        "candidate_glyph_bbox": [
+          958,
+          329,
+          27,
+          44
+        ],
+        "candidate_suit_bbox": [
+          959,
+          376,
+          27,
+          30
+        ],
+        "evidence": "连通域聚类组 x960-984，2 个部件，候选 glyph [958, 329, 27, 44]、suit [959, 376, 27, 30]，仅作升级建议，状态仍保留 REVIEW，待用户拍板。"
+      },
+      "new_visible_bbox": null,
+      "visible_measurement": {
+        "measurement_type": "uncertain",
+        "is_overlapped": null,
+        "right_edge_visible": false,
+        "measurement_note": "REVIEW 样本，visible 不猜测，置空。"
+      }
+    }
+  ]
+}

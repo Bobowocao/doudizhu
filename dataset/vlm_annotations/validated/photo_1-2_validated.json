@@ -1,0 +1,500 @@
+{
+  "version": "vlm-annotation-v0.1.0",
+  "model_name": "muse_visual_grounding_and_reading",
+  "image_id": "photo_1-2",
+  "filename": "photo_1-2.jpg",
+  "width": 1179,
+  "height": 544,
+  "sha256": "4e76a371cd42845d595ba2b2790f55d8a498186f91cb61e710659b47b8497e23",
+  "game_id": "game-B-room875150",
+  "instances": [
+    {
+      "game_id": "game-B-room875150",
+      "image_id": "photo_1-2",
+      "hand_id": "hand-photo_1-2",
+      "entity_id": "game-B-room875150-photo_1-2-hand-01",
+      "rank": "大王",
+      "suit": "none",
+      "visibility": "full",
+      "glyph_bbox": [
+        474,
+        321,
+        26,
+        20
+      ],
+      "model_confidence": null,
+      "review_status": "REVIEW",
+      "zone": "hand",
+      "notes": "视觉模型候选标注；框只含顶部字母，非完整竖排条，需人工复核扩框",
+      "validation_errors": [
+        "实例 game-B-room875150-photo_1-2-hand-01 大小王框高度 20 小于 50，可能只框了顶部字母，非完整竖排条，需 REVIEW"
+      ],
+      "validation_note": ""
+    },
+    {
+      "game_id": "game-B-room875150",
+      "image_id": "photo_1-2",
+      "hand_id": "hand-photo_1-2",
+      "entity_id": "game-B-room875150-photo_1-2-hand-02",
+      "rank": "小王",
+      "suit": "none",
+      "visibility": "full",
+      "glyph_bbox": [
+        515,
+        321,
+        25,
+        20
+      ],
+      "model_confidence": null,
+      "review_status": "REVIEW",
+      "zone": "hand",
+      "notes": "视觉模型候选标注；框只含顶部字母，非完整竖排条，需人工复核扩框",
+      "validation_errors": [
+        "实例 game-B-room875150-photo_1-2-hand-02 大小王框高度 20 小于 50，可能只框了顶部字母，非完整竖排条，需 REVIEW"
+      ],
+      "validation_note": ""
+    },
+    {
+      "game_id": "game-B-room875150",
+      "image_id": "photo_1-2",
+      "hand_id": "hand-photo_1-2",
+      "entity_id": "game-B-room875150-photo_1-2-hand-03",
+      "rank": "Q",
+      "suit": "heart",
+      "visibility": "full",
+      "glyph_bbox": [
+        556,
+        321,
+        28,
+        21
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "hand",
+      "notes": "视觉模型候选标注，非人工真值；框为字母核心框，人工抽查时需扩为完整牌点框",
+      "validation_errors": [],
+      "validation_note": ""
+    },
+    {
+      "game_id": "game-B-room875150",
+      "image_id": "photo_1-2",
+      "hand_id": "hand-photo_1-2",
+      "entity_id": "game-B-room875150-photo_1-2-hand-04",
+      "rank": "10",
+      "suit": "club",
+      "visibility": "full",
+      "glyph_bbox": [
+        597,
+        321,
+        33,
+        21
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "hand",
+      "notes": "视觉模型候选标注，非人工真值；框为字母核心框，人工抽查时需扩为完整牌点框",
+      "validation_errors": [],
+      "validation_note": ""
+    },
+    {
+      "game_id": "game-B-room875150",
+      "image_id": "photo_1-2",
+      "hand_id": "hand-photo_1-2",
+      "entity_id": "game-B-room875150-photo_1-2-hand-05",
+      "rank": "8",
+      "suit": "club",
+      "visibility": "full",
+      "glyph_bbox": [
+        638,
+        321,
+        28,
+        21
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "hand",
+      "notes": "视觉模型候选标注，非人工真值；框为字母核心框，人工抽查时需扩为完整牌点框",
+      "validation_errors": [],
+      "validation_note": ""
+    },
+    {
+      "game_id": "game-B-room875150",
+      "image_id": "photo_1-2",
+      "hand_id": "hand-photo_1-2",
+      "entity_id": "game-B-room875150-photo_1-2-hand-06",
+      "rank": "7",
+      "suit": "diamond",
+      "visibility": "full",
+      "glyph_bbox": [
+        680,
+        321,
+        27,
+        21
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "hand",
+      "notes": "视觉模型候选标注，非人工真值；框为字母核心框，人工抽查时需扩为完整牌点框",
+      "validation_errors": [],
+      "validation_note": ""
+    },
+    {
+      "game_id": "game-B-room875150",
+      "image_id": "photo_1-2",
+      "hand_id": "table-photo_1-2",
+      "entity_id": "game-B-room875150-photo_1-2-table-01",
+      "rank": "5",
+      "suit": "spade",
+      "visibility": "full",
+      "glyph_bbox": [
+        429,
+        127,
+        22,
+        22
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "table",
+      "notes": "视觉模型候选标注，非人工真值；桌面重叠牌，牌点全露但牌身重叠，框为字母核心框",
+      "validation_errors": [],
+      "validation_note": ""
+    },
+    {
+      "game_id": "game-B-room875150",
+      "image_id": "photo_1-2",
+      "hand_id": "table-photo_1-2",
+      "entity_id": "game-B-room875150-photo_1-2-table-02",
+      "rank": "8",
+      "suit": "heart",
+      "visibility": "full",
+      "glyph_bbox": [
+        466,
+        127,
+        22,
+        22
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "table",
+      "notes": "视觉模型候选标注，非人工真值；桌面重叠牌，牌点全露但牌身重叠，框为字母核心框",
+      "validation_errors": [],
+      "validation_note": ""
+    },
+    {
+      "game_id": "game-B-room875150",
+      "image_id": "photo_1-2",
+      "hand_id": "table-photo_1-2",
+      "entity_id": "game-B-room875150-photo_1-2-table-03",
+      "rank": "6",
+      "suit": "heart",
+      "visibility": "full",
+      "glyph_bbox": [
+        502,
+        127,
+        22,
+        22
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "table",
+      "notes": "视觉模型候选标注，非人工真值；桌面重叠牌，牌点全露但牌身重叠，框为字母核心框",
+      "validation_errors": [],
+      "validation_note": ""
+    },
+    {
+      "game_id": "game-B-room875150",
+      "image_id": "photo_1-2",
+      "hand_id": "table-photo_1-2",
+      "entity_id": "game-B-room875150-photo_1-2-table-04",
+      "rank": "10",
+      "suit": "diamond",
+      "visibility": "full",
+      "glyph_bbox": [
+        539,
+        127,
+        34,
+        22
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "table",
+      "notes": "视觉模型候选标注，非人工真值；桌面重叠牌，牌点全露但牌身重叠，框为字母核心框",
+      "validation_errors": [],
+      "validation_note": ""
+    },
+    {
+      "game_id": "game-B-room875150",
+      "image_id": "photo_1-2",
+      "hand_id": "table-photo_1-2",
+      "entity_id": "game-B-room875150-photo_1-2-table-05",
+      "rank": "Q",
+      "suit": "club",
+      "visibility": "full",
+      "glyph_bbox": [
+        575,
+        127,
+        22,
+        22
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "table",
+      "notes": "视觉模型候选标注，非人工真值；桌面重叠牌，牌点全露但牌身重叠，框为字母核心框",
+      "validation_errors": [],
+      "validation_note": ""
+    },
+    {
+      "game_id": "game-B-room875150",
+      "image_id": "photo_1-2",
+      "hand_id": "table-photo_1-2",
+      "entity_id": "game-B-room875150-photo_1-2-table-06",
+      "rank": "K",
+      "suit": "heart",
+      "visibility": "full",
+      "glyph_bbox": [
+        612,
+        127,
+        22,
+        22
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "table",
+      "notes": "视觉模型候选标注，非人工真值；桌面重叠牌，牌点全露但牌身重叠，框为字母核心框",
+      "validation_errors": [],
+      "validation_note": ""
+    },
+    {
+      "game_id": "game-B-room875150",
+      "image_id": "photo_1-2",
+      "hand_id": "table-photo_1-2",
+      "entity_id": "game-B-room875150-photo_1-2-table-07",
+      "rank": "K",
+      "suit": "club",
+      "visibility": "full",
+      "glyph_bbox": [
+        648,
+        127,
+        22,
+        22
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "table",
+      "notes": "视觉模型候选标注，非人工真值；桌面重叠牌，牌点全露但牌身重叠，框为字母核心框",
+      "validation_errors": [],
+      "validation_note": ""
+    },
+    {
+      "game_id": "game-B-room875150",
+      "image_id": "photo_1-2",
+      "hand_id": "table-photo_1-2",
+      "entity_id": "game-B-room875150-photo_1-2-table-08",
+      "rank": "9",
+      "suit": "diamond",
+      "visibility": "full",
+      "glyph_bbox": [
+        685,
+        127,
+        22,
+        22
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "table",
+      "notes": "视觉模型候选标注，非人工真值；桌面重叠牌，牌点全露但牌身重叠，框为字母核心框",
+      "validation_errors": [],
+      "validation_note": ""
+    },
+    {
+      "game_id": "game-B-room875150",
+      "image_id": "photo_1-2",
+      "hand_id": "table-photo_1-2",
+      "entity_id": "game-B-room875150-photo_1-2-table-09",
+      "rank": "8",
+      "suit": "diamond",
+      "visibility": "full",
+      "glyph_bbox": [
+        722,
+        127,
+        22,
+        22
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "table",
+      "notes": "视觉模型候选标注，非人工真值；桌面重叠牌，牌点全露但牌身重叠，框为字母核心框",
+      "validation_errors": [],
+      "validation_note": ""
+    },
+    {
+      "game_id": "game-B-room875150",
+      "image_id": "photo_1-2",
+      "hand_id": "top-photo_1-2",
+      "entity_id": "game-B-room875150-photo_1-2-top-01",
+      "rank": "A",
+      "suit": "spade",
+      "visibility": "full",
+      "glyph_bbox": [
+        540,
+        14,
+        31,
+        18
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "top",
+      "notes": "视觉模型候选标注，非人工真值；顶部小牌，框为字母核心框",
+      "validation_errors": [],
+      "validation_note": ""
+    },
+    {
+      "game_id": "game-B-room875150",
+      "image_id": "photo_1-2",
+      "hand_id": "top-photo_1-2",
+      "entity_id": "game-B-room875150-photo_1-2-top-02",
+      "rank": "A",
+      "suit": "spade",
+      "visibility": "full",
+      "glyph_bbox": [
+        601,
+        14,
+        31,
+        18
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "top",
+      "notes": "视觉模型候选标注，非人工真值；顶部小牌，框为字母核心框",
+      "validation_errors": [],
+      "validation_note": ""
+    },
+    {
+      "game_id": "game-B-room875150",
+      "image_id": "photo_1-2",
+      "hand_id": "top-photo_1-2",
+      "entity_id": "game-B-room875150-photo_1-2-top-03",
+      "rank": "A",
+      "suit": "diamond",
+      "visibility": "full",
+      "glyph_bbox": [
+        663,
+        14,
+        31,
+        18
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "top",
+      "notes": "视觉模型候选标注，非人工真值；顶部小牌，框为字母核心框",
+      "validation_errors": [],
+      "validation_note": ""
+    },
+    {
+      "game_id": "game-B-room875150",
+      "image_id": "photo_1-2",
+      "hand_id": "top-photo_1-2",
+      "entity_id": "game-B-room875150-photo_1-2-top-04",
+      "rank": "9",
+      "suit": "club",
+      "visibility": "full",
+      "glyph_bbox": [
+        723,
+        14,
+        32,
+        18
+      ],
+      "model_confidence": null,
+      "review_status": "candidate",
+      "zone": "top",
+      "notes": "视觉模型候选标注，非人工真值；顶部小牌，框为字母核心框",
+      "validation_errors": [],
+      "validation_note": ""
+    }
+  ],
+  "negatives": [
+    {
+      "category": "ui_other",
+      "bbox": [
+        91,
+        52,
+        29,
+        14
+      ],
+      "note": "顶部左侧小UI牌面板（2/A/9），非顶部玩家牌",
+      "precision": "approximate_visual"
+    },
+    {
+      "category": "ui_other",
+      "bbox": [
+        151,
+        52,
+        29,
+        14
+      ],
+      "note": "顶部左侧小UI牌面板（2/A/9），非顶部玩家牌",
+      "precision": "approximate_visual"
+    },
+    {
+      "category": "ui_other",
+      "bbox": [
+        212,
+        52,
+        29,
+        14
+      ],
+      "note": "顶部左侧小UI牌面板（2/A/9），非顶部玩家牌",
+      "precision": "approximate_visual"
+    },
+    {
+      "category": "avatar",
+      "bbox": [
+        70,
+        460,
+        60,
+        65
+      ],
+      "note": "左下头像框",
+      "precision": "approximate_visual"
+    },
+    {
+      "category": "wood",
+      "bbox": [
+        1053,
+        124,
+        126,
+        154
+      ],
+      "note": "右侧木纹区（旧管线实测误检框）",
+      "precision": "measured"
+    },
+    {
+      "category": "button",
+      "bbox": [
+        1070,
+        300,
+        80,
+        60
+      ],
+      "note": "查看桌面按钮",
+      "precision": "approximate_visual"
+    },
+    {
+      "category": "card_edge",
+      "bbox": [
+        505,
+        320,
+        5,
+        180
+      ],
+      "note": "手牌首张牌左边缘竖线",
+      "precision": "approximate_visual"
+    }
+  ],
+  "validation": {
+    "negative_errors": [],
+    "hash_errors": [],
+    "coordinate_failures": 2,
+    "total_instances": 19
+  }
+}

@@ -1,0 +1,310 @@
+from __future__ import annotations
+
+import argparse
+import hashlib
+import io
+import json
+import plistlib
+import sys
+import zipfile
+from pathlib import Path
+from typing import Any
+
+EXPECTED_BUNDLE_ID = "com.doudizhucounter.alpha"
+EXPECTED_URL_SCHEME = "doudizhucounter"
+EXPECTED_BIN_SIZE = 230400
+EXPECTED_BIN_SHA256 = "6a2d568da27ce858f90e5bc6b6ce3c16a786424d9f93ae0812872c5b07953754"
+VALID_MACHO_MAGICS = {
+    b"\xfe\xed\xfa\xce",  # MH_MAGIC
+    b"\xce\xfa\xed\xfe",  # MH_CIGAM
+    b"\xfe\xed\xfa\xcf",  # MH_MAGIC_64
+    b"\xcf\xfa\xed\xfe",  # MH_CIGAM_64 (arm64 little-endian on disk)
+    b"\xca\xfe\xba\xbe",  # FAT_MAGIC
+    b"\xbe\xba\xfe\xca",  # FAT_CIGAM
+}
+
+
+def _open_ipa_zip(path: Path) -> tuple[zipfile.ZipFile, str]:
+    """Open either an .ipa directly or a GitHub Actions .zip containing an .ipa."""
+    if not path.is_file():
+        raise FileNotFoundError(f"未找到安装包文件: {path}")
+
+    outer = zipfile.ZipFile(path, "r")
+    names = outer.namelist()
+    if any(name.startswith("Payload/") for name in names):
+        return outer, str(path)
+
+    ipa_candidates = [name for name in names if name.lower().endswith(".ipa")]
+    if not ipa_candidates:
+        outer.close()
+        raise ValueError(f"压缩包中既无 Payload/ 也无 .ipa 文件: {path}")
+
+    ipa_name = ipa_candidates[0]
+    ipa_bytes = outer.read(ipa_name)
+    outer.close()
+    return zipfile.ZipFile(io.BytesIO(ipa_bytes), "r"), f"{path}::{ipa_name}"
+
+
+def verify_ipa_package(path: str | Path) -> dict[str, Any]:
+    """Verify .ipa or GitHub Actions .zip integrity and free Apple ID compatibility."""
+    target = Path(path)
+    checks: list[dict[str, Any]] = []
+
+    def add_check(key: str, title: str, passed: bool, detail: str) -> None:
+        checks.append({"key": key, "title": title, "passed": passed, "detail": detail})
+
+    try:
+        zf, resolved_source = _open_ipa_zip(target)
+    except Exception as exc:
+        return {
+            "ok": False,
+            "source": str(target),
+            "checks": [
+                {
+                    "key": "archive_open",
+                    "title": "打开安装包归档",
+                    "passed": False,
+                    "detail": str(exc),
+                }
+            ],
+        }
+
+    with zf:
+        names = zf.namelist()
+        bad_member = zf.testzip()
+        add_check(
+            "zip_integrity",
+            "ZIP 归档 CRC 完整性",
+            bad_member is None,
+            "归档损坏成员: " + str(bad_member) if bad_member else f"共 {len(names)} 个条目，CRC 全部通过",
+        )
+
+        app_prefixes = sorted(
+            {
+                "/".join(n.split("/")[:2]) + "/"
+                for n in names
+                if n.startswith("Payload/") and ".app/" in n and len(n.split("/")) >= 2
+            }
+        )
+        preferred_prefix = "Payload/DoudizhuCounter.app/"
+        app_prefix = preferred_prefix if preferred_prefix in app_prefixes else (app_prefixes[0] if app_prefixes else "")
+        add_check(
+            "payload_app",
+            "Payload .app 目录存在",
+            app_prefix == preferred_prefix,
+            f"找到应用目录: {app_prefix}" if app_prefix else "缺少 Payload/DoudizhuCounter.app/",
+        )
+
+        plist_data: dict[str, Any] = {}
+        info_path = f"{app_prefix}Info.plist"
+        if app_prefix and info_path in names:
+            try:
+                plist_data = plistlib.loads(zf.read(info_path))
+                add_check("info_plist_parse", "解析 Info.plist", isinstance(plist_data, dict), "Info.plist 解析成功")
+            except Exception as exc:
+                add_check("info_plist_parse", "解析 Info.plist", False, f"解析失败: {exc}")
+        else:
+            add_check("info_plist_parse", "解析 Info.plist", False, f"缺少 {info_path}")
+
+        # Verify Mach-O executable
+        exe_name = str(plist_data.get("CFBundleExecutable") or "DoudizhuCounter")
+        exe_path = f"{app_prefix}{exe_name}"
+        if app_prefix and exe_path in names:
+            exe_bytes = zf.read(exe_path)
+            magic = exe_bytes[:4]
+            is_macho = len(exe_bytes) > 4096 and magic in VALID_MACHO_MAGICS
+            add_check(
+                "macho_binary",
+                "可执行 Mach-O 主程序",
+                is_macho,
+                f"{exe_path} 大小 {len(exe_bytes)} 字节, magic={magic.hex()}",
+            )
+        else:
+            add_check("macho_binary", "可执行 Mach-O 主程序", False, f"缺少可执行文件 {exe_path}")
+
+        # Verify Info.plist fields required by Alpha v0.1 & PiP
+        bundle_id = plist_data.get("CFBundleIdentifier")
+        short_ver = plist_data.get("CFBundleShortVersionString")
+        min_os = plist_data.get("MinimumOSVersion")
+        bg_modes = plist_data.get("UIBackgroundModes") or []
+        photo_desc = str(plist_data.get("NSPhotoLibraryUsageDescription") or "").strip()
+        url_types = plist_data.get("CFBundleURLTypes") or []
+        schemes = [
+            s
+            for entry in url_types
+            if isinstance(entry, dict)
+            for s in (entry.get("CFBundleURLSchemes") or [])
+        ]
+
+        add_check(
+            "bundle_id",
+            "Bundle Identifier 与版本",
+            bundle_id == EXPECTED_BUNDLE_ID and bool(short_ver),
+            f"CFBundleIdentifier={bundle_id}, ShortVersion={short_ver}, MinimumOSVersion={min_os}",
+        )
+        add_check(
+            "pip_background_audio",
+            "画中画后台音频权限 (UIBackgroundModes: audio)",
+            isinstance(bg_modes, list) and "audio" in bg_modes,
+            f"UIBackgroundModes={bg_modes}",
+        )
+        add_check(
+            "photo_library_desc",
+            "相册权限文案 (NSPhotoLibraryUsageDescription)",
+            len(photo_desc) > 0,
+            photo_desc if photo_desc else "缺失 NSPhotoLibraryUsageDescription",
+        )
+        add_check(
+            "url_scheme",
+            "自定义 URL Scheme (doudizhucounter)",
+            EXPECTED_URL_SCHEME in schemes,
+            f"CFBundleURLSchemes={schemes}",
+        )
+
+        # Verify known_layout_v1 vision resources
+        bin_path = f"{app_prefix}known_layout_v1.bin"
+        meta_path = f"{app_prefix}known_layout_v1_meta.json"
+        if bin_path in names:
+            bin_bytes = zf.read(bin_path)
+            bin_sha = hashlib.sha256(bin_bytes).hexdigest()
+            bin_ok = len(bin_bytes) == EXPECTED_BIN_SIZE and bin_sha == EXPECTED_BIN_SHA256
+            add_check(
+                "vision_bin",
+                "纯 Swift 视觉模板二进制 known_layout_v1.bin",
+                bin_ok,
+                f"size={len(bin_bytes)}, sha256={bin_sha}",
+            )
+        else:
+            add_check("vision_bin", "纯 Swift 视觉模板二进制 known_layout_v1.bin", False, f"缺少 {bin_path}")
+
+        if meta_path in names:
+            try:
+                meta = json.loads(zf.read(meta_path).decode("utf-8"))
+                meta_ok = int(meta.get("dim", 0)) == 1280 and int(meta.get("rows", 0)) > 0
+                add_check(
+                    "vision_meta",
+                    "视觉模板元数据 known_layout_v1_meta.json",
+                    meta_ok,
+                    f"rows={meta.get('rows')}, dim={meta.get('dim')}",
+                )
+            except Exception as exc:
+                add_check("vision_meta", "视觉模板元数据 known_layout_v1_meta.json", False, f"JSON 解析失败: {exc}")
+        else:
+            add_check("vision_meta", "视觉模板元数据 known_layout_v1_meta.json", False, f"缺少 {meta_path}")
+
+        # Verify DouZero ResNet (v5.7) compiled CoreML resources inside app bundle
+        expected_resnet_models = [
+            "DouZeroResNet_landlord",
+            "DouZeroResNet_landlord_up",
+            "DouZeroResNet_landlord_down",
+        ]
+        manifest_candidates = [
+            n for n in names
+            if n.startswith(app_prefix) and n.endswith("douzero_resnet_manifest.json")
+        ]
+        manifest_models: dict[str, dict] = {}
+        manifest_err: str | None = None
+        if manifest_candidates:
+            try:
+                manifest_obj = json.loads(zf.read(manifest_candidates[0]).decode("utf-8"))
+                models_list = manifest_obj.get("models") or []
+                if len(models_list) != 3:
+                    manifest_err = f"manifest models 数量异常: {len(models_list)}"
+                for item in models_list:
+                    manifest_models[str(item.get("role"))] = item
+            except Exception as exc:
+                manifest_err = f"manifest 解析失败: {exc}"
+        else:
+            manifest_err = "缺少 douzero_resnet_manifest.json"
+
+        missing_weights: list[str] = []
+        invalid_weights: list[str] = []
+        total_weight_bytes = 0
+        for model_name in expected_resnet_models:
+            mc_marker = f"{model_name}.mlmodelc/"
+            mc_files = [
+                n for n in names
+                if n.startswith(app_prefix) and mc_marker in n and not n.endswith("/")
+            ]
+            if not mc_files:
+                missing_weights.append(f"{model_name}.mlmodelc")
+                continue
+            dir_bytes = sum(zf.getinfo(n).file_size for n in mc_files)
+            total_weight_bytes += dir_bytes
+            has_coreml_payload = any(
+                n.endswith("model.espresso.net")
+                or n.endswith("model.espresso.weights")
+                or n.endswith("coremldata.bin")
+                for n in mc_files
+            )
+            if not has_coreml_payload or dir_bytes < 5_000_000:
+                invalid_weights.append(
+                    f"{model_name}.mlmodelc(files={len(mc_files)}, bytes={dir_bytes})"
+                )
+
+        weights_ok = (manifest_err is None) and (len(missing_weights) == 0) and (len(invalid_weights) == 0)
+        weights_detail = (
+            f"3 组 DouZeroResNet CoreML (.mlmodelc) 齐全 ({total_weight_bytes} 字节, manifest=3 模型)"
+            if weights_ok
+            else f"manifest={manifest_err}, missing={missing_weights}, invalid={invalid_weights}"
+        )
+        add_check(
+            "douzero_weights",
+            "DouZero ResNet (v5.7) 3 角色 CoreML fp16 权重资源",
+            weights_ok,
+            weights_detail,
+        )
+
+        # Verify free Apple ID signing compatibility
+        appex_entries = [n for n in names if ".appex/" in n or n.endswith(".appex")]
+        embedded_prov = [n for n in names if n.endswith("embedded.mobileprovision")]
+        entitlement_hits: list[str] = []
+        for n in names:
+            if n.endswith(".entitlements") or "archived-expanded-entitlements.xcent" in n:
+                raw = zf.read(n).decode("utf-8", errors="ignore")
+                if "com.apple.security.application-groups" in raw:
+                    entitlement_hits.append(n)
+
+        free_compat_ok = (len(appex_entries) == 0) and (len(entitlement_hits) == 0)
+        add_check(
+            "free_apple_id_compat",
+            "免费个人 Apple ID 签名兼容性（无 ShareExtension / App Group 权限）",
+            free_compat_ok,
+            (
+                f"appex={len(appex_entries)}, app_group_entitlements={len(entitlement_hits)}, "
+                f"embedded.mobileprovision={len(embedded_prov)}"
+            ),
+        )
+
+    all_ok = all(item["passed"] for item in checks)
+    return {
+        "ok": all_ok,
+        "source": resolved_source,
+        "archive_size_bytes": target.stat().st_size,
+        "checks": checks,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="核验 iOS Alpha .ipa 或 GitHub Actions .zip 安装包完整性")
+    parser.add_argument("package", help=".ipa 或包含 .ipa 的 .zip 文件路径")
+    parser.add_argument("--json", action="store_true", help="仅输出完整 JSON 报告")
+    args = parser.parse_args(argv)
+
+    result = verify_ipa_package(args.package)
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        status_label = "通过" if result["ok"] else "失败"
+        print(f"=== iOS IPA 完整性与免费签名兼容性核验: {status_label} ===")
+        print(f"来源: {result.get('source')}")
+        if "archive_size_bytes" in result:
+            print(f"文件大小: {result['archive_size_bytes']} 字节")
+        for item in result["checks"]:
+            mark = "[PASS]" if item["passed"] else "[FAIL]"
+            print(f"{mark} {item['title']}: {item['detail']}")
+    return 0 if result["ok"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

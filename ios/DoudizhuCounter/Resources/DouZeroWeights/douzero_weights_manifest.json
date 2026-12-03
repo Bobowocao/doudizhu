@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "source_repo": "https://github.com/kwai/DouZero",
+  "weights_mirror": "https://huggingface.co/palemoky/douzero-baselines",
+  "models": [
+    {
+      "filename": "douzero_wp_landlord.bin",
+      "family": "douzero_WP",
+      "short_family": "wp",
+      "role": "landlord",
+      "x_dim": 373,
+      "format": "DZWT0001-fp16",
+      "size_bytes": 2922820,
+      "sha256": "6b16cce449e0125a2a7108ceb121e26bed2f93eb2b9e1b9b7aec90de7db9f8c3",
+      "source_url": "https://huggingface.co/palemoky/douzero-baselines/resolve/main/checkpoints/douzero_WP/landlord.ckpt",
+      "source_ckpt_sha256": "132e26479fcb69f457ddbf1ad32a7bdc3aa73cde80a28cc91f29a62c6075955a"
+    },
+    {
+      "filename": "douzero_wp_landlord_up.bin",
+      "family": "douzero_WP",
+      "short_family": "wp",
+      "role": "landlord_up",
+      "x_dim": 484,
+      "format": "DZWT0001-fp16",
+      "size_bytes": 3036484,
+      "sha256": "0836dd57eb6fe9722a4788eb700ee9d0b7c8328ebb17bce44da33b7b9d2e76b4",
+      "source_url": "https://huggingface.co/palemoky/douzero-baselines/resolve/main/checkpoints/douzero_WP/landlord_up.ckpt",
+      "source_ckpt_sha256": "b849ea518e66f088d635d3a29956da880f7b5ca89fabc5f70fc356c106ca6a15"
+    },
+    {
+      "filename": "douzero_wp_landlord_down.bin",
+      "family": "douzero_WP",
+      "short_family": "wp",
+      "role": "landlord_down",
+      "x_dim": 484,
+      "format": "DZWT0001-fp16",
+      "size_bytes": 3036484,
+      "sha256": "ad2e8929d28c6110adea26320a7ee5bf3b962455ae05223898040f342a6b9b59",
+      "source_url": "https://huggingface.co/palemoky/douzero-baselines/resolve/main/checkpoints/douzero_WP/landlord_down.ckpt",
+      "source_ckpt_sha256": "964720faf583f4905662c94aaf73b1a97352b76ae3686fcc949beabbacdd95d1"
+    },
+    {
+      "filename": "douzero_adp_landlord.bin",
+      "family": "douzero_ADP",
+      "short_family": "adp",
+      "role": "landlord",
+      "x_dim": 373,
+      "format": "DZWT0001-fp32",
+      "size_bytes": 5830980,
+      "sha256": "0869d3c45309211b7566de19ab8ebc77c9437f3e68f013ae2e1a8981d101ff9d",
+      "source_url": "https://huggingface.co/palemoky/douzero-baselines/resolve/main/checkpoints/douzero_ADP/landlord.ckpt",
+      "source_ckpt_sha256": "6f2971813495e9c509cbd4a101213c49587472942fa0f018d04c139a6a647c2d"
+    },
+    {
+      "filename": "douzero_adp_landlord_up.bin",
+      "family": "douzero_ADP",
+      "short_family": "adp",
+      "role": "landlord_up",
+      "x_dim": 484,
+      "format": "DZWT0001-fp32",
+      "size_bytes": 6058308,
+      "sha256": "5e1482ba01f4c16a78fdd1ad0fdebb729f3a58c44c307f4fdd1252416a69f07e",
+      "source_url": "https://huggingface.co/palemoky/douzero-baselines/resolve/main/checkpoints/douzero_ADP/landlord_up.ckpt",
+      "source_ckpt_sha256": "7fb7c495ff095db2ddadd8f9f8fd53cad840211578dabc83bbcc8d75085f843e"
+    },
+    {
+      "filename": "douzero_adp_landlord_down.bin",
+      "family": "douzero_ADP",
+      "short_family": "adp",
+      "role": "landlord_down",
+      "x_dim": 484,
+      "format": "DZWT0001-fp32",
+      "size_bytes": 6058308,
+      "sha256": "04b252d2f51f1c70278a053e366d25051c70ed8a001ef9a542b06f2b0c733bd8",
+      "source_url": "https://huggingface.co/palemoky/douzero-baselines/resolve/main/checkpoints/douzero_ADP/landlord_down.ckpt",
+      "source_ckpt_sha256": "c173dbe30258f19b6392c30ab1e330b6b3090bbd9ccdc89a9b18123a6ab6e2d9"
+    }
+  ]
+}

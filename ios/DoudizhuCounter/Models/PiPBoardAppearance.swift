@@ -1,0 +1,1109 @@
+//
+// PiPBoardAppearance.swift
+// DoudizhuCounterCore (Alpha v0.9.1 - 8:1 left-compressed 15-col board + full-height 300x200 right DouZero big-font zone)
+//
+import Foundation
+#if canImport(CoreGraphics) && canImport(CoreVideo)
+import CoreGraphics
+import CoreVideo
+#endif
+#if canImport(CoreText)
+import CoreText
+#endif
+#if canImport(CoreMedia)
+import CoreMedia
+#endif
+
+enum PiPAspectPreset: String, CaseIterable, Identifiable, Sendable {
+    case slim7to1 = "8:1（单行纤薄 1600×200）"
+    case standard16to9 = "16:9（系统标准兼容 1280×720）"
+
+    static let defaultPreset: PiPAspectPreset = .slim7to1
+
+    var id: String { rawValue }
+
+    var canvasSize: CGSize {
+        switch self {
+        case .slim7to1: return CGSize(width: 1600, height: 200)
+        case .standard16to9: return CGSize(width: 1280, height: 720)
+        }
+    }
+}
+
+enum PiPCellThreatLevel: Equatable, Sendable {
+    case fourBomb
+    case rocket
+    case normal
+    case zero
+}
+
+struct PiPRGBAColor: Sendable, Equatable {
+    let r: Double
+    let g: Double
+    let b: Double
+    let a: Double
+}
+
+struct PiPCellVisualTheme: Sendable, Equatable {
+    let fillRGBA: PiPRGBAColor
+    let borderRGBA: PiPRGBAColor?
+    let borderWidth: Double
+    let titleFillRGBA: PiPRGBAColor
+    let countFillRGBA: PiPRGBAColor
+    let textStrokeRGBA: PiPRGBAColor?
+    let titleStrokeWidth: Double
+    let countStrokeWidth: Double
+    let textGlowRGBA: PiPRGBAColor?
+    let textGlowBlur: Double
+}
+
+enum PiPThreatStyleResolver {
+    static let backdropRGBA = PiPRGBAColor(r: 0.11, g: 0.115, b: 0.135, a: 1.0)
+    static let rightPanelBackdropRGBA = PiPRGBAColor(r: 0.082, g: 0.106, b: 0.145, a: 1.0)
+    static let rightPanelStandbyBackdropRGBA = PiPRGBAColor(r: 0.095, g: 0.100, b: 0.120, a: 1.0)
+    static let rightPanelHardFuseBackdropRGBA = PiPRGBAColor(r: 0.165, g: 0.092, b: 0.075, a: 1.0)
+    static let cellCharcoalFillRGBA = PiPRGBAColor(r: 0.145, g: 0.150, b: 0.175, a: 1.0)
+    static let zeroCellFillRGBA = PiPRGBAColor(r: 0.09, g: 0.094, b: 0.11, a: 1.0)
+    static let subtleCellBorderRGBA = PiPRGBAColor(r: 1.0, g: 1.0, b: 1.0, a: 0.08)
+
+    // Bright crimson-red (#FF3B30) outer stroke for 4-card bomb with pure white core.
+    static let fourBombTheme = PiPCellVisualTheme(
+        fillRGBA: cellCharcoalFillRGBA,
+        borderRGBA: subtleCellBorderRGBA,
+        borderWidth: 1.0,
+        titleFillRGBA: PiPRGBAColor(r: 1.0, g: 1.0, b: 1.0, a: 1.0),
+        countFillRGBA: PiPRGBAColor(r: 1.0, g: 1.0, b: 1.0, a: 1.0),
+        textStrokeRGBA: PiPRGBAColor(r: 1.0, g: 0.231, b: 0.188, a: 1.0),
+        titleStrokeWidth: 5.5,
+        countStrokeWidth: 6.0,
+        textGlowRGBA: PiPRGBAColor(r: 1.0, g: 0.231, b: 0.188, a: 0.50),
+        textGlowBlur: 3.5
+    )
+
+    // Bright electric purple (#C850FF) outer stroke for Rocket (both jokers remaining) with pure white core.
+    static let rocketTheme = PiPCellVisualTheme(
+        fillRGBA: cellCharcoalFillRGBA,
+        borderRGBA: subtleCellBorderRGBA,
+        borderWidth: 1.0,
+        titleFillRGBA: PiPRGBAColor(r: 1.0, g: 1.0, b: 1.0, a: 1.0),
+        countFillRGBA: PiPRGBAColor(r: 1.0, g: 1.0, b: 1.0, a: 1.0),
+        textStrokeRGBA: PiPRGBAColor(r: 0.784, g: 0.314, b: 1.0, a: 1.0),
+        titleStrokeWidth: 5.5,
+        countStrokeWidth: 6.0,
+        textGlowRGBA: PiPRGBAColor(r: 0.784, g: 0.314, b: 1.0, a: 0.50),
+        textGlowBlur: 3.5
+    )
+
+    static let normalTheme = PiPCellVisualTheme(
+        fillRGBA: cellCharcoalFillRGBA,
+        borderRGBA: subtleCellBorderRGBA,
+        borderWidth: 1.0,
+        titleFillRGBA: PiPRGBAColor(r: 0.86, g: 0.87, b: 0.90, a: 1.0),
+        countFillRGBA: PiPRGBAColor(r: 0.96, g: 0.97, b: 0.99, a: 1.0),
+        textStrokeRGBA: PiPRGBAColor(r: 0.03, g: 0.03, b: 0.04, a: 0.90),
+        titleStrokeWidth: 2.0,
+        countStrokeWidth: 2.2,
+        textGlowRGBA: nil,
+        textGlowBlur: 0
+    )
+
+    static let zeroTheme = PiPCellVisualTheme(
+        fillRGBA: zeroCellFillRGBA,
+        borderRGBA: nil,
+        borderWidth: 0,
+        titleFillRGBA: PiPRGBAColor(r: 0.42, g: 0.42, b: 0.46, a: 0.55),
+        countFillRGBA: PiPRGBAColor(r: 0.35, g: 0.35, b: 0.39, a: 0.48),
+        textStrokeRGBA: nil,
+        titleStrokeWidth: 0,
+        countStrokeWidth: 0,
+        textGlowRGBA: nil,
+        textGlowBlur: 0
+    )
+
+    static func shouldEnableThreatHighlight(hasSelfHand: Bool, counts: [CardRank: Int]) -> Bool {
+        guard hasSelfHand else { return false }
+        let total = counts.values.reduce(0, +)
+        return total <= 37
+    }
+
+    static func isRocketThreat(counts: [CardRank: Int]) -> Bool {
+        (counts[.bigJoker] ?? 0) == 1 && (counts[.smallJoker] ?? 0) == 1
+    }
+
+    static func threatLevel(
+        for rank: CardRank,
+        counts: [CardRank: Int],
+        hasSelfHand: Bool = true
+    ) -> PiPCellThreatLevel {
+        let count = counts[rank] ?? 0
+        guard count > 0 else { return .zero }
+        if shouldEnableThreatHighlight(hasSelfHand: hasSelfHand, counts: counts) {
+            if (rank == .bigJoker || rank == .smallJoker) && isRocketThreat(counts: counts) {
+                return .rocket
+            }
+            if rank != .bigJoker && rank != .smallJoker && count == 4 {
+                return .fourBomb
+            }
+        }
+        return .normal
+    }
+
+    static func theme(
+        for rank: CardRank,
+        counts: [CardRank: Int],
+        hasSelfHand: Bool = true
+    ) -> PiPCellVisualTheme {
+        switch threatLevel(for: rank, counts: counts, hasSelfHand: hasSelfHand) {
+        case .fourBomb: return fourBombTheme
+        case .rocket: return rocketTheme
+        case .normal: return normalTheme
+        case .zero: return zeroTheme
+        }
+    }
+}
+
+enum PiPBoardHeaderFormatter {
+    static func format(
+        roundSequence: Int,
+        landlordSeat: LandlordSeat,
+        totalRemaining: Int,
+        isPaused: Bool
+    ) -> String {
+        var parts = ["第\(roundSequence)局"]
+        if let badge = landlordSeat.shortPiPBadge {
+            parts.append(badge)
+        }
+        parts.append("余\(totalRemaining)")
+        if isPaused {
+            parts.append("暂停")
+        }
+        return parts.joined(separator: "·")
+    }
+}
+
+struct DouZeroRightPanelLayoutSpec: Equatable, Sendable {
+    let microTag: String
+    let microTagColor: PiPRGBAColor
+    let line1: String
+    let line1FontSize: CGFloat
+    let line2: String?
+    let line2FontSize: CGFloat
+    let mainColor: PiPRGBAColor
+    let isStandby: Bool
+    let isHardFuse: Bool
+}
+
+enum DouZeroRightPanelFormatter {
+    static func format(
+        recommendation: DouZeroRecommendation?,
+        style: DouZeroPlayStyle,
+        alertBanner: String?,
+        isHardFuse: Bool
+    ) -> DouZeroRightPanelLayoutSpec {
+        let amber = PiPRGBAColor(r: 1.0, g: 0.76, b: 0.18, a: 1.0)
+        let red = PiPRGBAColor(r: 1.0, g: 0.34, b: 0.30, a: 1.0)
+        let orange = PiPRGBAColor(r: 1.0, g: 0.58, b: 0.0, a: 1.0)
+        let cyanTag = PiPRGBAColor(r: 0.35, g: 0.82, b: 0.99, a: 1.0)
+        let cyanMain = PiPRGBAColor(r: 0.88, g: 0.98, b: 1.0, a: 1.0)
+        let goldMain = PiPRGBAColor(r: 1.0, g: 0.86, b: 0.24, a: 1.0)
+        let passMain = PiPRGBAColor(r: 0.82, g: 0.86, b: 0.92, a: 1.0)
+        let standbyGray = PiPRGBAColor(r: 0.48, g: 0.52, b: 0.60, a: 0.92)
+
+        // 1. Hard fuse: missing >= 3, over-deduction, or logic conflict
+        if isHardFuse || (recommendation == nil && isSevereAlertBanner(alertBanner)) {
+            let alert = alertBanner ?? "账本异常"
+            let isOver = alert.contains("多扣") || alert.contains("矛盾")
+            let topMain = alert.count <= 5 ? alert : "账本异常"
+            return DouZeroRightPanelLayoutSpec(
+                microTag: isOver ? "异常熔断" : "漏牌熔断",
+                microTagColor: isOver ? red : amber,
+                line1: topMain,
+                line1FontSize: topMain.count <= 3 ? 58 : 48,
+                line2: "先核账",
+                line2FontSize: 36,
+                mainColor: isOver ? red : amber,
+                isStandby: false,
+                isHardFuse: true
+            )
+        }
+
+        // 2. Standby (not self turn or waiting in lobby)
+        guard let rec = recommendation, rec.kind != .waitingTurn, !rec.primaryLabel.isEmpty else {
+            return DouZeroRightPanelLayoutSpec(
+                microTag: "斗零·\(style.pipStyleTag)",
+                microTagColor: standbyGray,
+                line1: "待命",
+                line1FontSize: 48,
+                line2: nil,
+                line2FontSize: 0,
+                mainColor: standbyGray,
+                isStandby: true,
+                isHardFuse: false
+            )
+        }
+
+        // 3. Top micro-tag: mild missing (orange 参·漏1/参·漏2) takes priority over normal style tag
+        let mildCount = rec.missingCardWarningCount
+        let microTag: String
+        let microColor: PiPRGBAColor
+        if rec.isGuaranteedWin {
+            microTag = "必胜 (100%)"
+            microColor = goldMain
+        } else if mildCount > 0 {
+            microTag = "参·漏\(mildCount)"
+            microColor = orange
+        } else if rec.kind == .bidding {
+            microTag = "叫牌·WP"
+            microColor = cyanTag
+        } else {
+            microTag = "荐出·\(rec.style.pipStyleTag)"
+            microColor = cyanTag
+        }
+
+        // 4. Special handling for bidding / pass / rocket / bombs
+        if rec.kind == .pass || rec.primaryLabel == "不出" {
+            return DouZeroRightPanelLayoutSpec(
+                microTag: microTag,
+                microTagColor: microColor,
+                line1: "不出",
+                line1FontSize: 68,
+                line2: nil,
+                line2FontSize: 0,
+                mainColor: passMain,
+                isStandby: false,
+                isHardFuse: false
+            )
+        }
+
+        if rec.kind == .bidding {
+            // v0.9.6 三档：不叫 / 可叫(不抢) / 必抢；第二行给出蒙特卡洛期望胜率。
+            let isPassBid = (rec.primaryLabel == DouZeroBiddingTier.pass.rawValue)
+            let mainClr = isPassBid ? passMain : goldMain
+            let pct = "\(rec.winPercentInt)%"
+            let line1: String
+            let line2: String?
+            switch rec.primaryLabel {
+            case DouZeroBiddingTier.callNoGrab.rawValue:
+                line1 = "可叫"
+                line2 = "不抢 \(pct)"
+            case DouZeroBiddingTier.mustGrab.rawValue:
+                line1 = "必抢"
+                line2 = pct
+            default:
+                line1 = rec.primaryLabel.count <= 4 ? rec.primaryLabel : String(rec.primaryLabel.prefix(4))
+                line2 = isPassBid ? pct : nil
+            }
+            return DouZeroRightPanelLayoutSpec(
+                microTag: microTag,
+                microTagColor: microColor,
+                line1: line1,
+                line1FontSize: line1.count <= 2 ? 68 : 56,
+                line2: line2,
+                line2FontSize: line2 == nil ? 0 : 36,
+                mainColor: mainClr,
+                isStandby: false,
+                isHardFuse: false
+            )
+        }
+
+        let play = DoudizhuRules.classify(rec.recommendedCards)
+        let isBombOrRocket = (play?.handType == .bomb || play?.handType == .rocket || rec.primaryLabel == "王炸" || rec.primaryLabel.hasPrefix("炸"))
+        let chosenColor = isBombOrRocket ? goldMain : cyanMain
+
+        let formatted = splitLinesForRightPanel(primaryLabel: rec.primaryLabel, cards: rec.recommendedCards, handPlay: play)
+        return DouZeroRightPanelLayoutSpec(
+            microTag: microTag,
+            microTagColor: microColor,
+            line1: formatted.line1,
+            line1FontSize: formatted.line1Font,
+            line2: formatted.line2,
+            line2FontSize: formatted.line2Font,
+            mainColor: chosenColor,
+            isStandby: false,
+            isHardFuse: false
+        )
+    }
+
+    private static func isSevereAlertBanner(_ banner: String?) -> Bool {
+        guard let banner, !banner.isEmpty else { return false }
+        if banner.contains("多扣") || banner.contains("矛盾") || banner.contains("异常") {
+            return true
+        }
+        if banner.hasPrefix("漏") {
+            let digits = banner.filter(\.isNumber)
+            if let val = Int(digits), val >= 3 {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func splitLinesForRightPanel(
+        primaryLabel: String,
+        cards: [CardRank],
+        handPlay: HandPlay?
+    ) -> (line1: String, line1Font: CGFloat, line2: String?, line2Font: CGFloat) {
+        // Normalize bomb display ("炸弹8" -> "炸8", "炸弹10" -> "炸10")
+        if primaryLabel == "王炸" {
+            return ("王炸", 70, nil, 0)
+        }
+        if primaryLabel.hasPrefix("炸弹") {
+            let rankPart = String(primaryLabel.dropFirst(2))
+            let short = "炸\(rankPart)"
+            return (short, short.count <= 2 ? 70 : 62, nil, 0)
+        }
+        if let ht = handPlay?.handType {
+            let mainTitle = handPlay!.mainRank.displayTitle
+            switch ht {
+            case .single:
+                let short = (handPlay!.mainRank == .bigJoker || handPlay!.mainRank == .smallJoker)
+                    ? "\(mainTitle)王"
+                    : mainTitle
+                return (short, short.count == 1 ? 74 : 66, nil, 0)
+            case .pair:
+                let short = "对\(mainTitle)"
+                return (short, short.count <= 2 ? 70 : 62, nil, 0)
+            case .triple:
+                let short = mainTitle.count == 1 ? "\(mainTitle)\(mainTitle)\(mainTitle)" : "三\(mainTitle)"
+                return (short, 62, nil, 0)
+            case .rocket:
+                return ("王炸", 70, nil, 0)
+            case .bomb:
+                let short = "炸\(mainTitle)"
+                return (short, short.count <= 2 ? 70 : 62, nil, 0)
+            case .straight:
+                let sorted = cards.sorted { $0.power < $1.power }
+                let startT = sorted.first?.displayTitle ?? mainTitle
+                let endT = sorted.last?.displayTitle ?? mainTitle
+                return ("\(startT)-\(endT)", 52, "\(max(5, cards.count))顺", 46)
+            case .doubleStraight:
+                let sorted = cards.sorted { $0.power < $1.power }
+                let startT = sorted.first?.displayTitle ?? mainTitle
+                let endT = sorted.last?.displayTitle ?? mainTitle
+                return ("\(startT)-\(endT)", 52, "\(max(3, cards.count / 2))连", 46)
+            case .tripleWithSingle:
+                let kicker = cards.first(where: { $0 != handPlay!.mainRank }) ?? handPlay!.mainRank
+                let top = mainTitle.count == 1 ? "\(mainTitle)\(mainTitle)\(mainTitle)" : "三\(mainTitle)"
+                return (top, 52, "带\(kicker.displayTitle)", 46)
+            case .tripleWithPair:
+                let kicker = cards.first(where: { $0 != handPlay!.mainRank }) ?? handPlay!.mainRank
+                let top = mainTitle.count == 1 ? "\(mainTitle)\(mainTitle)\(mainTitle)" : "三\(mainTitle)"
+                return (top, 50, "带对\(kicker.displayTitle)", 44)
+            case .airplane:
+                let endRank = CardRank.allCases.first(where: { $0.power == handPlay!.mainPower + handPlay!.sequenceLength - 1 }) ?? handPlay!.mainRank
+                return ("\(mainTitle)-\(endRank.displayTitle)", 50, "飞机", 46)
+            case .airplaneWithSingles:
+                let endRank = CardRank.allCases.first(where: { $0.power == handPlay!.mainPower + handPlay!.sequenceLength - 1 }) ?? handPlay!.mainRank
+                let wings = cards.filter { $0.power < handPlay!.mainPower || $0.power > endRank.power }.map(\.displayTitle).joined()
+                let bottom = wings.isEmpty || wings.count > 4 ? "飞单" : "带\(wings)"
+                return ("\(mainTitle)-\(endRank.displayTitle)飞", 48, bottom, 44)
+            case .airplaneWithPairs:
+                let endRank = CardRank.allCases.first(where: { $0.power == handPlay!.mainPower + handPlay!.sequenceLength - 1 }) ?? handPlay!.mainRank
+                return ("\(mainTitle)-\(endRank.displayTitle)飞", 48, "带对", 44)
+            case .fourWithTwoSingles, .fourWithTwoPairs:
+                let suffix = (ht == .fourWithTwoPairs) ? "带两对" : "带二"
+                return ("四\(mainTitle)", 52, suffix, 44)
+            }
+        }
+
+        // String-based fallback when cards array is empty in synthetic unit tests (e.g. primaryLabel = "3-9顺", "888带3").
+        if primaryLabel.count <= 3 {
+            let sz: CGFloat = primaryLabel.count == 1 ? 74 : (primaryLabel.count == 2 ? 70 : 62)
+            return (primaryLabel, sz, nil, 0)
+        }
+        if primaryLabel.hasSuffix("顺") {
+            let core = String(primaryLabel.dropLast())
+            return (core, 52, "顺子", 46)
+        }
+        if primaryLabel.hasSuffix("连") {
+            let core = String(primaryLabel.dropLast())
+            return (core, 52, "连对", 46)
+        }
+        if let range = primaryLabel.range(of: "带") {
+            let head = String(primaryLabel[..<range.lowerBound])
+            let tail = String(primaryLabel[range.lowerBound...])
+            return (head, 50, tail, 45)
+        }
+        let mid = primaryLabel.index(primaryLabel.startIndex, offsetBy: (primaryLabel.count + 1) / 2)
+        return (String(primaryLabel[..<mid]), 48, String(primaryLabel[mid...]), 44)
+    }
+}
+
+#if canImport(CoreGraphics) && canImport(CoreVideo)
+enum PiPCoreGraphicsBackdropRenderer {
+    static let singleRowCanvasSize = CGSize(width: 1600, height: 200)
+    static let headerLeftMaxX: CGFloat = 440
+    static let headerCenterSafeRange: ClosedRange<CGFloat> = 620...980
+    static let headerRightMinX: CGFloat = 1440
+
+    // v0.9.1 Split-mode constants (canvas stays 1600x200 strictly):
+    static let leftBoardWidthWithAI: CGFloat = 1296
+    static let dividerXWithAI: CGFloat = 1298
+    static let rightPanelStartX: CGFloat = 1300
+    static let rightPanelWidth: CGFloat = 300
+    static let headerHeightWithAI: CGFloat = 30
+
+    static func makePixelBuffer(size: CGSize) -> CVPixelBuffer? {
+        var pixelBuffer: CVPixelBuffer?
+        let attrs: [CFString: Any] = [
+            kCVPixelBufferCGImageCompatibilityKey: true,
+            kCVPixelBufferCGBitmapContextCompatibilityKey: true,
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
+            kCVPixelBufferMetalCompatibilityKey: true,
+        ]
+        let status = CVPixelBufferCreate(
+            kCFAllocatorDefault,
+            Int(size.width),
+            Int(size.height),
+            kCVPixelFormatType_32BGRA,
+            attrs as CFDictionary,
+            &pixelBuffer
+        )
+        guard status == kCVReturnSuccess else { return nil }
+        return pixelBuffer
+    }
+
+    static func makeCGColor(_ rgba: PiPRGBAColor) -> CGColor {
+        CGColor(srgbRed: rgba.r, green: rgba.g, blue: rgba.b, alpha: rgba.a)
+    }
+
+    static func fillCharcoalBackdrop(in context: CGContext, canvasSize: CGSize) {
+        let bounds = CGRect(origin: .zero, size: canvasSize)
+        context.setFillColor(makeCGColor(PiPThreatStyleResolver.backdropRGBA))
+        context.fill(bounds)
+    }
+
+    static func singleRowCellRect(
+        for rank: CardRank,
+        canvasSize: CGSize = singleRowCanvasSize,
+        areaWidth: CGFloat? = nil,
+        topOffset: CGFloat = 24,
+        boardHeight: CGFloat = 176
+    ) -> CGRect {
+        let effectiveWidth = areaWidth ?? canvasSize.width
+        let ranks = CardRank.allCases
+        let colWidth = effectiveWidth / CGFloat(ranks.count)
+        let idx = ranks.firstIndex(of: rank) ?? 0
+        let hInset: CGFloat = effectiveWidth < 1400 ? 2.5 : 3.5
+        return CGRect(
+            x: CGFloat(idx) * colWidth + hInset,
+            y: topOffset + 3,
+            width: colWidth - hInset * 2,
+            height: boardHeight - 8
+        )
+    }
+
+    static func cellBackgroundSamplePoint(for rank: CardRank, areaWidth: CGFloat? = nil) -> (x: Int, y: Int) {
+        let topOff: CGFloat = (areaWidth ?? 1600) < 1400 ? headerHeightWithAI : 24
+        let boardH: CGFloat = 200 - topOff
+        let rect = singleRowCellRect(for: rank, areaWidth: areaWidth, topOffset: topOff, boardHeight: boardH)
+        return (Int(rect.minX + 8), Int(rect.minY + 8))
+    }
+
+    static func drawTwoPassCenteredText(
+        in context: CGContext,
+        text: String,
+        fontSize: CGFloat,
+        inTopDownRect rect: CGRect,
+        fillColor: CGColor,
+        strokeColor: CGColor?,
+        strokeWidth: CGFloat,
+        glowColor: CGColor?,
+        glowBlur: CGFloat,
+        maxWidthFit: CGFloat? = nil
+    ) {
+        #if canImport(CoreText)
+        func makeLine(_ sz: CGFloat) -> (CTLine, CGFloat, CGFloat, CGFloat)? {
+            let font = CTFontCreateUIFontForLanguage(.emphasizedSystem, sz, nil)
+                ?? CTFontCreateWithName("HelveticaNeue-Bold" as CFString, sz, nil)
+            let attrs: [CFString: Any] = [
+                kCTFontAttributeName: font,
+                kCTForegroundColorFromContextAttributeName: kCFBooleanTrue as Any,
+            ]
+            guard let attrStr = CFAttributedStringCreate(kCFAllocatorDefault, text as CFString, attrs as CFDictionary) else {
+                return nil
+            }
+            let line = CTLineCreateWithAttributedString(attrStr)
+            var ascent: CGFloat = 0
+            var descent: CGFloat = 0
+            var leading: CGFloat = 0
+            let w = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+            return (line, w, ascent, descent)
+        }
+
+        var chosenSize = fontSize
+        guard var measured = makeLine(chosenSize) else { return }
+        if let maxWidthFit, measured.1 > maxWidthFit, measured.1 > 0 {
+            let ratio = maxWidthFit / measured.1
+            chosenSize = max(14, chosenSize * ratio)
+            if let shrunk = makeLine(chosenSize) {
+                measured = shrunk
+            }
+        }
+
+        let (line, lineWidth, ascent, descent) = measured
+        let originX = rect.midX - lineWidth * 0.5
+        let baselineY = rect.midY + (ascent - descent) * 0.5
+
+        context.saveGState()
+        context.translateBy(x: originX, y: baselineY)
+        context.scaleBy(x: 1.0, y: -1.0)
+        context.textMatrix = .identity
+
+        // Pass 1: crisp rounded outer stroke (+ optional subtle glow) beneath the glyph core.
+        if let strokeColor, strokeWidth > 0 {
+            context.setLineJoin(.round)
+            context.setLineCap(.round)
+            context.setLineWidth(strokeWidth)
+            context.setStrokeColor(strokeColor)
+            if let glowColor, glowBlur > 0 {
+                context.setShadow(offset: .zero, blur: glowBlur, color: glowColor)
+            } else {
+                context.setShadow(offset: .zero, blur: 0, color: nil)
+            }
+            context.setTextDrawingMode(.stroke)
+            context.textPosition = .zero
+            CTLineDraw(line, context)
+        }
+
+        // Pass 2: sharp pure solid fill on top so stroke never muddies or thins the glyph interior.
+        context.setShadow(offset: .zero, blur: 0, color: nil)
+        context.setFillColor(fillColor)
+        context.setTextDrawingMode(.fill)
+        context.textPosition = .zero
+        CTLineDraw(line, context)
+
+        context.restoreGState()
+        #endif
+    }
+
+    static func drawSingleRowCells(
+        in context: CGContext,
+        counts: [CardRank: Int],
+        hasSelfHand: Bool,
+        canvasSize: CGSize = singleRowCanvasSize,
+        areaWidth: CGFloat? = nil,
+        topOffset: CGFloat = 24,
+        boardHeight: CGFloat = 176,
+        titleFontSize: CGFloat = 38,
+        countFontSize: CGFloat = 44
+    ) {
+        let effectiveWidth = areaWidth ?? canvasSize.width
+        for rank in CardRank.allCases {
+            let cellRect = singleRowCellRect(
+                for: rank,
+                canvasSize: canvasSize,
+                areaWidth: effectiveWidth,
+                topOffset: topOffset,
+                boardHeight: boardHeight
+            )
+            let count = counts[rank] ?? 0
+            let theme = PiPThreatStyleResolver.theme(for: rank, counts: counts, hasSelfHand: hasSelfHand)
+            let corner: CGFloat = effectiveWidth < 1400 ? 8 : 10
+            let cellPath = CGPath(roundedRect: cellRect, cornerWidth: corner, cornerHeight: corner, transform: nil)
+
+            context.saveGState()
+            context.setFillColor(makeCGColor(theme.fillRGBA))
+            context.addPath(cellPath)
+            context.fillPath()
+
+            if let border = theme.borderRGBA, theme.borderWidth > 0 {
+                context.setStrokeColor(makeCGColor(border))
+                context.setLineWidth(CGFloat(theme.borderWidth))
+                context.addPath(cellPath)
+                context.strokePath()
+            }
+            context.restoreGState()
+
+            let titleRect = CGRect(
+                x: cellRect.minX,
+                y: cellRect.minY + 6,
+                width: cellRect.width,
+                height: cellRect.height * 0.44
+            )
+            let countRect = CGRect(
+                x: cellRect.minX,
+                y: cellRect.minY + cellRect.height * 0.44,
+                width: cellRect.width,
+                height: cellRect.height * 0.54
+            )
+            let strokeCG = theme.textStrokeRGBA.map(makeCGColor)
+            let glowCG = theme.textGlowRGBA.map(makeCGColor)
+
+            drawTwoPassCenteredText(
+                in: context,
+                text: rank.displayTitle,
+                fontSize: titleFontSize,
+                inTopDownRect: titleRect,
+                fillColor: makeCGColor(theme.titleFillRGBA),
+                strokeColor: strokeCG,
+                strokeWidth: CGFloat(theme.titleStrokeWidth),
+                glowColor: glowCG,
+                glowBlur: CGFloat(theme.textGlowBlur),
+                maxWidthFit: cellRect.width - 8
+            )
+
+            drawTwoPassCenteredText(
+                in: context,
+                text: "\(count)",
+                fontSize: countFontSize,
+                inTopDownRect: countRect,
+                fillColor: makeCGColor(theme.countFillRGBA),
+                strokeColor: strokeCG,
+                strokeWidth: CGFloat(theme.countStrokeWidth),
+                glowColor: glowCG,
+                glowBlur: CGFloat(theme.textGlowBlur),
+                maxWidthFit: cellRect.width - 8
+            )
+        }
+    }
+
+    @discardableResult
+    static func drawHeaderTimerPill(
+        in context: CGContext,
+        canvasSize: CGSize,
+        rightEdgeX: CGFloat? = nil,
+        pillY: CGFloat = 3,
+        pillHeight: CGFloat = 20,
+        fontSize: CGFloat = 14,
+        timerBanner: AutoCaptureTimerBanner
+    ) -> CGFloat {
+        guard timerBanner.phase != .idle, !timerBanner.text.isEmpty else {
+            return 0
+        }
+
+        let isExpiring = timerBanner.phase == .expiringSoon
+        let isStopped = timerBanner.phase == .stopped
+
+        let pillFill: PiPRGBAColor = {
+            if isStopped {
+                return PiPRGBAColor(r: 0.94, g: 0.22, b: 0.19, a: 0.98)
+            }
+            if isExpiring {
+                return PiPRGBAColor(r: 1.0, g: 0.84, b: 0.04, a: 0.98)
+            }
+            return PiPRGBAColor(r: 0.17, g: 0.20, b: 0.25, a: 0.96)
+        }()
+
+        let textColor: PiPRGBAColor = isExpiring
+            ? PiPRGBAColor(r: 0.10, g: 0.08, b: 0.02, a: 1.0)
+            : PiPRGBAColor(r: 1.0, g: 1.0, b: 1.0, a: 1.0)
+
+        let dotColor: PiPRGBAColor? = {
+            switch timerBanner.phase {
+            case .running:
+                return PiPRGBAColor(r: 0.19, g: 0.82, b: 0.35, a: 1.0)
+            case .stopped:
+                return PiPRGBAColor(r: 1.0, g: 0.92, b: 0.92, a: 1.0)
+            case .expiringSoon, .idle:
+                return nil
+            }
+        }()
+
+        let approxTextWidth = CGFloat(max(timerBanner.text.count, 3)) * (fontSize * 0.78)
+        let dotSpace: CGFloat = dotColor != nil ? 15 : 0
+        let pillW = min(148, max(76, approxTextWidth + dotSpace + 22))
+        let anchorRight = rightEdgeX ?? (canvasSize.width - 12)
+        let pillX = anchorRight - pillW
+        let pillRect = CGRect(x: pillX, y: pillY, width: pillW, height: pillHeight)
+        let pillPath = CGPath(roundedRect: pillRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
+
+        context.saveGState()
+        context.setFillColor(makeCGColor(pillFill))
+        context.addPath(pillPath)
+        context.fillPath()
+
+        if let dotColor {
+            let dotRect = CGRect(x: pillRect.minX + 7, y: pillRect.midY - 3.5, width: 7, height: 7)
+            context.setFillColor(makeCGColor(dotColor))
+            context.fillEllipse(in: dotRect)
+        }
+        context.restoreGState()
+
+        let textRect = CGRect(
+            x: pillRect.minX + (dotColor != nil ? 14 : 4),
+            y: pillRect.minY,
+            width: pillRect.width - (dotColor != nil ? 16 : 8),
+            height: pillRect.height
+        )
+        drawTwoPassCenteredText(
+            in: context,
+            text: timerBanner.text,
+            fontSize: fontSize,
+            inTopDownRect: textRect,
+            fillColor: makeCGColor(textColor),
+            strokeColor: nil,
+            strokeWidth: 0,
+            glowColor: nil,
+            glowBlur: 0,
+            maxWidthFit: textRect.width - 4
+        )
+        return pillW + 12
+    }
+
+    @discardableResult
+    static func drawHeaderCenterPill(
+        in context: CGContext,
+        canvasSize: CGSize,
+        safeRange: ClosedRange<CGFloat> = headerCenterSafeRange,
+        pillY: CGFloat = 3,
+        pillHeight: CGFloat = 20,
+        fontSize: CGFloat = 14,
+        alertBanner: String?,
+        recommendation: DouZeroRecommendation?
+    ) -> CGRect? {
+        let centerZoneMidX = (safeRange.lowerBound + safeRange.upperBound) * 0.5
+        let maxCenterWidth: CGFloat = safeRange.upperBound - safeRange.lowerBound
+
+        // Priority 1: Ledger alert pill.
+        if let alert = alertBanner, !alert.isEmpty {
+            let isOverDeduct = alert.contains("多扣")
+            let fill = isOverDeduct
+                ? PiPRGBAColor(r: 0.90, g: 0.22, b: 0.21, a: 0.98)
+                : PiPRGBAColor(r: 0.98, g: 0.68, b: 0.14, a: 0.98)
+            let textColor = isOverDeduct
+                ? PiPRGBAColor(r: 1.0, g: 1.0, b: 1.0, a: 1.0)
+                : PiPRGBAColor(r: 0.10, g: 0.07, b: 0.02, a: 1.0)
+            let approxW = CGFloat(max(alert.count, 3)) * 13.5 + 24
+            let pillW = min(maxCenterWidth, max(92, approxW))
+            let pillX = max(safeRange.lowerBound, min(safeRange.upperBound - pillW, centerZoneMidX - pillW * 0.5))
+            let pillRect = CGRect(x: pillX, y: pillY, width: pillW, height: pillHeight)
+            let pillPath = CGPath(roundedRect: pillRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
+
+            context.saveGState()
+            context.setFillColor(makeCGColor(fill))
+            context.addPath(pillPath)
+            context.fillPath()
+            context.restoreGState()
+
+            drawTwoPassCenteredText(
+                in: context,
+                text: alert,
+                fontSize: fontSize,
+                inTopDownRect: pillRect,
+                fillColor: makeCGColor(textColor),
+                strokeColor: nil,
+                strokeWidth: 0,
+                glowColor: nil,
+                glowBlur: 0,
+                maxWidthFit: pillW - 8
+            )
+            return pillRect
+        }
+
+        // Priority 2 (legacy 1600px header only): compact AI pill when recommendation != nil.
+        guard let rec = recommendation else { return nil }
+        let compactText = rec.pipCompactText
+        guard !compactText.isEmpty else { return nil }
+
+        let isPassive = (rec.kind == .pass || rec.primaryLabel == "不叫")
+        let fillRGBA = isPassive
+            ? PiPRGBAColor(r: 0.149, g: 0.165, b: 0.204, a: 0.96)
+            : PiPRGBAColor(r: 0.106, g: 0.227, b: 0.294, a: 0.98)
+        let borderRGBA = isPassive
+            ? PiPRGBAColor(r: 0.58, g: 0.64, b: 0.72, a: 0.75)
+            : PiPRGBAColor(r: 0.220, g: 0.741, b: 0.973, a: 0.95)
+        let textRGBA = isPassive
+            ? PiPRGBAColor(r: 0.90, g: 0.92, b: 0.95, a: 1.0)
+            : PiPRGBAColor(r: 0.88, g: 0.97, b: 1.0, a: 1.0)
+
+        let approxW = CGFloat(max(compactText.count, 4)) * 12.5 + 24
+        let pillW = min(maxCenterWidth, max(108, approxW))
+        let pillX = max(safeRange.lowerBound, min(safeRange.upperBound - pillW, centerZoneMidX - pillW * 0.5))
+        let pillRect = CGRect(x: pillX, y: pillY, width: pillW, height: pillHeight)
+        let pillPath = CGPath(roundedRect: pillRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
+
+        context.saveGState()
+        context.setFillColor(makeCGColor(fillRGBA))
+        context.addPath(pillPath)
+        context.fillPath()
+        context.setStrokeColor(makeCGColor(borderRGBA))
+        context.setLineWidth(1.2)
+        context.addPath(pillPath)
+        context.strokePath()
+        context.restoreGState()
+
+        drawTwoPassCenteredText(
+            in: context,
+            text: compactText,
+            fontSize: 13.5,
+            inTopDownRect: pillRect,
+            fillColor: makeCGColor(textRGBA),
+            strokeColor: nil,
+            strokeWidth: 0,
+            glowColor: nil,
+            glowBlur: 0
+        )
+        return pillRect
+    }
+
+    static func drawRightDouZeroPanel(
+        in context: CGContext,
+        canvasSize: CGSize,
+        recommendation: DouZeroRecommendation?,
+        style: DouZeroPlayStyle,
+        alertBanner: String?,
+        isHardFuse: Bool
+    ) {
+        let panelX = rightPanelStartX
+        let panelW = canvasSize.width - panelX
+        guard panelW >= 240 else { return }
+
+        let spec = DouZeroRightPanelFormatter.format(
+            recommendation: recommendation,
+            style: style,
+            alertBanner: alertBanner,
+            isHardFuse: isHardFuse
+        )
+
+        // Vertical subtle divider at x = 1298
+        context.saveGState()
+        context.setFillColor(CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.16))
+        context.fill(CGRect(x: dividerXWithAI - 1, y: 8, width: 2, height: canvasSize.height - 16))
+
+        // Dedicated full-height 300x200 panel background
+        let bgRGBA: PiPRGBAColor = spec.isHardFuse
+            ? PiPThreatStyleResolver.rightPanelHardFuseBackdropRGBA
+            : (spec.isStandby
+                ? PiPThreatStyleResolver.rightPanelStandbyBackdropRGBA
+                : PiPThreatStyleResolver.rightPanelBackdropRGBA)
+        let panelRect = CGRect(x: panelX, y: 0, width: panelW, height: canvasSize.height)
+        context.setFillColor(makeCGColor(bgRGBA))
+        context.fill(panelRect)
+
+        // Crisp 4px accent strip at top of right DouZero panel
+        let stripColor: PiPRGBAColor = spec.isHardFuse
+            ? PiPRGBAColor(r: 0.96, g: 0.34, b: 0.24, a: 1.0)
+            : ((recommendation?.missingCardWarningCount ?? 0) > 0
+                ? PiPRGBAColor(r: 1.0, g: 0.58, b: 0.0, a: 1.0)
+                : (spec.isStandby
+                    ? PiPRGBAColor(r: 0.30, g: 0.34, b: 0.42, a: 0.60)
+                    : PiPRGBAColor(r: 0.22, g: 0.74, b: 0.97, a: 0.98)))
+        context.setFillColor(makeCGColor(stripColor))
+        context.fill(CGRect(x: panelX, y: 0, width: panelW, height: 4))
+        context.restoreGState()
+
+        let innerWidth = panelW - 16
+        let microRect = CGRect(x: panelX + 8, y: 8, width: innerWidth, height: 34)
+        drawTwoPassCenteredText(
+            in: context,
+            text: spec.microTag,
+            fontSize: 23,
+            inTopDownRect: microRect,
+            fillColor: makeCGColor(spec.microTagColor),
+            strokeColor: makeCGColor(PiPRGBAColor(r: 0.03, g: 0.04, b: 0.06, a: 0.92)),
+            strokeWidth: 2.0,
+            glowColor: nil,
+            glowBlur: 0,
+            maxWidthFit: innerWidth - 8
+        )
+
+        let darkOutline = makeCGColor(PiPRGBAColor(r: 0.02, g: 0.03, b: 0.05, a: 0.96))
+        if let line2 = spec.line2, !line2.isEmpty {
+            let topMainRect = CGRect(x: panelX + 8, y: 46, width: innerWidth, height: 74)
+            let botMainRect = CGRect(x: panelX + 8, y: 118, width: innerWidth, height: 70)
+            drawTwoPassCenteredText(
+                in: context,
+                text: spec.line1,
+                fontSize: spec.line1FontSize,
+                inTopDownRect: topMainRect,
+                fillColor: makeCGColor(spec.mainColor),
+                strokeColor: darkOutline,
+                strokeWidth: 3.4,
+                glowColor: nil,
+                glowBlur: 0,
+                maxWidthFit: innerWidth - 8
+            )
+            drawTwoPassCenteredText(
+                in: context,
+                text: line2,
+                fontSize: spec.line2FontSize,
+                inTopDownRect: botMainRect,
+                fillColor: makeCGColor(spec.mainColor),
+                strokeColor: darkOutline,
+                strokeWidth: 3.0,
+                glowColor: nil,
+                glowBlur: 0,
+                maxWidthFit: innerWidth - 8
+            )
+        } else {
+            let mainRect = CGRect(x: panelX + 8, y: 44, width: innerWidth, height: 148)
+            drawTwoPassCenteredText(
+                in: context,
+                text: spec.line1,
+                fontSize: spec.line1FontSize,
+                inTopDownRect: mainRect,
+                fillColor: makeCGColor(spec.mainColor),
+                strokeColor: darkOutline,
+                strokeWidth: 3.8,
+                glowColor: nil,
+                glowBlur: 0,
+                maxWidthFit: innerWidth - 8
+            )
+        }
+    }
+
+    static func renderSingleRowBoardBuffer(
+        counts: [CardRank: Int],
+        hasSelfHand: Bool,
+        headerText: String? = nil,
+        alertBanner: String? = nil,
+        timerBanner: AutoCaptureTimerBanner = .idle,
+        recommendation: DouZeroRecommendation? = nil,
+        showRightDouZeroPanel: Bool = false,
+        playStyle: DouZeroPlayStyle = .balanced,
+        isHardFuse: Bool = false
+    ) -> CVPixelBuffer? {
+        let canvasSize = singleRowCanvasSize
+        guard let buffer = makePixelBuffer(size: canvasSize) else { return nil }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        guard let context = CGContext(
+            data: CVPixelBufferGetBaseAddress(buffer),
+            width: Int(canvasSize.width),
+            height: Int(canvasSize.height),
+            bitsPerComponent: 8,
+            bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        ) else { return nil }
+
+        fillCharcoalBackdrop(in: context, canvasSize: canvasSize)
+        context.translateBy(x: 0, y: canvasSize.height)
+        context.scaleBy(x: 1, y: -1)
+
+        if showRightDouZeroPanel {
+            let hasAlert = (alertBanner != nil && !(alertBanner?.isEmpty ?? true))
+            let isOverDeduct = alertBanner?.contains("多扣") ?? false
+            let stripColor: PiPRGBAColor = isOverDeduct
+                ? PiPRGBAColor(r: 0.92, g: 0.22, b: 0.20, a: 1.0)
+                : (hasAlert
+                    ? PiPRGBAColor(r: 0.97, g: 0.66, b: 0.16, a: 1.0)
+                    : PiPRGBAColor(r: 0.34, g: 0.66, b: 0.48, a: 0.92))
+            context.saveGState()
+            context.setFillColor(makeCGColor(stripColor))
+            context.fill(CGRect(x: 0, y: 0, width: leftBoardWidthWithAI, height: 4))
+            context.restoreGState()
+
+            if let headerText, !headerText.isEmpty {
+                drawTwoPassCenteredText(
+                    in: context,
+                    text: headerText,
+                    fontSize: 19,
+                    inTopDownRect: CGRect(x: 12, y: 4, width: 320, height: 24),
+                    fillColor: makeCGColor(PiPRGBAColor(r: 0.95, g: 0.95, b: 0.97, a: 1.0)),
+                    strokeColor: makeCGColor(PiPRGBAColor(r: 0.03, g: 0.03, b: 0.04, a: 0.90)),
+                    strokeWidth: 2.0,
+                    glowColor: nil,
+                    glowBlur: 0,
+                    maxWidthFit: 312
+                )
+            }
+
+            // Center-left header alert only (never AI pill here in v0.9.1)
+            _ = drawHeaderCenterPill(
+                in: context,
+                canvasSize: canvasSize,
+                safeRange: 520...900,
+                pillY: 5,
+                pillHeight: 22,
+                fontSize: 15,
+                alertBanner: alertBanner,
+                recommendation: nil
+            )
+
+            _ = drawHeaderTimerPill(
+                in: context,
+                canvasSize: canvasSize,
+                rightEdgeX: leftBoardWidthWithAI - 12,
+                pillY: 5,
+                pillHeight: 22,
+                fontSize: 15,
+                timerBanner: timerBanner
+            )
+
+            drawSingleRowCells(
+                in: context,
+                counts: counts,
+                hasSelfHand: hasSelfHand,
+                canvasSize: canvasSize,
+                areaWidth: leftBoardWidthWithAI,
+                topOffset: headerHeightWithAI,
+                boardHeight: canvasSize.height - headerHeightWithAI,
+                titleFontSize: 35,
+                countFontSize: 42
+            )
+
+            drawRightDouZeroPanel(
+                in: context,
+                canvasSize: canvasSize,
+                recommendation: recommendation,
+                style: playStyle,
+                alertBanner: alertBanner,
+                isHardFuse: isHardFuse
+            )
+        } else {
+            if let headerText, !headerText.isEmpty {
+                drawTwoPassCenteredText(
+                    in: context,
+                    text: headerText,
+                    fontSize: 15,
+                    inTopDownRect: CGRect(x: 12, y: 3, width: min(260, headerLeftMaxX - 12), height: 20),
+                    fillColor: makeCGColor(PiPRGBAColor(r: 0.95, g: 0.95, b: 0.97, a: 1.0)),
+                    strokeColor: makeCGColor(PiPRGBAColor(r: 0.03, g: 0.03, b: 0.04, a: 0.90)),
+                    strokeWidth: 2.0,
+                    glowColor: nil,
+                    glowBlur: 0
+                )
+            }
+
+            _ = drawHeaderCenterPill(
+                in: context,
+                canvasSize: canvasSize,
+                alertBanner: alertBanner,
+                recommendation: recommendation
+            )
+
+            _ = drawHeaderTimerPill(
+                in: context,
+                canvasSize: canvasSize,
+                timerBanner: timerBanner
+            )
+
+            drawSingleRowCells(
+                in: context,
+                counts: counts,
+                hasSelfHand: hasSelfHand,
+                canvasSize: canvasSize
+            )
+        }
+        return buffer
+    }
+
+    static func samplePixelBGRA(in buffer: CVPixelBuffer, x: Int, y: Int) -> (b: UInt8, g: UInt8, r: UInt8, a: UInt8)? {
+        let width = CVPixelBufferGetWidth(buffer)
+        let height = CVPixelBufferGetHeight(buffer)
+        guard x >= 0, x < width, y >= 0, y < height else { return nil }
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
+        let ptr = base.assumingMemoryBound(to: UInt8.self)
+        let offset = y * bytesPerRow + x * 4
+        return (ptr[offset], ptr[offset + 1], ptr[offset + 2], ptr[offset + 3])
+    }
+}
+#endif
+
+#if canImport(CoreMedia)
+struct PiPMonotonicPTSGenerator: Sendable {
+    private(set) var lastPTSSeconds: Double = 0
+
+    mutating func nextPTS() -> CMTime {
+        let hostNow = CMClockGetTime(CMClockGetHostTimeClock()).seconds
+        let safeSec = max(hostNow, lastPTSSeconds + 0.002)
+        lastPTSSeconds = safeSec
+        return CMTime(seconds: safeSec, preferredTimescale: 1_000_000)
+    }
+}
+#endif

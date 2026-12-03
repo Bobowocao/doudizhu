@@ -1,0 +1,178 @@
+{
+  "screenshot_id": "photo_5",
+  "reviewer": "Muse本地视觉复核",
+  "review_date": "2026-11-04",
+  "corrections": [
+    {
+      "screenshot_id": "photo_5",
+      "annotation_id": "game-B-room875150-photo_5-hand-01",
+      "original_bbox": [
+        416,
+        322,
+        25,
+        19
+      ],
+      "corrected_bbox": [
+        410,
+        318,
+        26,
+        135
+      ],
+      "original_label": "大王/none",
+      "corrected_label": "大王/none",
+      "correction_reason": "原框只含顶部字母（photo-5 的原框只含 J-O-K，缺 E-R），修正框依据放大裁剪视觉与像素行组覆盖完整、实际可见的 J-O-K-E-R 竖排字形，容差 ±5px，仍需用户确认",
+      "reviewer": "Muse本地视觉复核",
+      "review_date": "2026-11-04",
+      "review_result": "BOX_NEEDS_FIX"
+    },
+    {
+      "screenshot_id": "photo_5",
+      "annotation_id": "game-B-room875150-photo_5-hand-02",
+      "original_bbox": [
+        466,
+        322,
+        25,
+        19
+      ],
+      "corrected_bbox": [
+        460,
+        318,
+        26,
+        135
+      ],
+      "original_label": "小王/none",
+      "corrected_label": "小王/none",
+      "correction_reason": "原框只含顶部字母（photo-5 的原框只含 J-O-K，缺 E-R），修正框依据放大裁剪视觉与像素行组覆盖完整、实际可见的 J-O-K-E-R 竖排字形，容差 ±5px，仍需用户确认",
+      "reviewer": "Muse本地视觉复核",
+      "review_date": "2026-11-04",
+      "review_result": "BOX_NEEDS_FIX"
+    },
+    {
+      "screenshot_id": "photo_5",
+      "annotation_id": "game-B-room875150-photo_5-hand-03",
+      "original_bbox": [
+        514,
+        321,
+        29,
+        20
+      ],
+      "corrected_bbox": [
+        514,
+        330,
+        29,
+        40
+      ],
+      "original_label": "Q/heart",
+      "corrected_label": "Q/heart",
+      "correction_reason": "原框偏上约 10px 且只含字母核心，修正框依据同区行组（330-370）覆盖字母+下方小花色，x/w 保留原框",
+      "reviewer": "Muse本地视觉复核",
+      "review_date": "2026-11-04",
+      "review_result": "BOX_NEEDS_FIX"
+    },
+    {
+      "screenshot_id": "photo_5",
+      "annotation_id": "game-B-room875150-photo_5-hand-04",
+      "original_bbox": [
+        562,
+        322,
+        24,
+        19
+      ],
+      "corrected_bbox": [
+        562,
+        330,
+        24,
+        40
+      ],
+      "original_label": "J/club",
+      "corrected_label": "J/club",
+      "correction_reason": "原框偏上约 10px 且只含字母核心，修正框依据同区行组（330-370）覆盖字母+下方小花色，x/w 保留原框",
+      "reviewer": "Muse本地视觉复核",
+      "review_date": "2026-11-04",
+      "review_result": "BOX_NEEDS_FIX"
+    },
+    {
+      "screenshot_id": "photo_5",
+      "annotation_id": "game-B-room875150-photo_5-hand-05",
+      "original_bbox": [
+        612,
+        322,
+        24,
+        19
+      ],
+      "corrected_bbox": [
+        612,
+        330,
+        24,
+        40
+      ],
+      "original_label": "J/diamond",
+      "corrected_label": "J/diamond",
+      "correction_reason": "原框偏上约 10px 且只含字母核心，修正框依据同区行组（330-370）覆盖字母+下方小花色，x/w 保留原框",
+      "reviewer": "Muse本地视觉复核",
+      "review_date": "2026-11-04",
+      "review_result": "BOX_NEEDS_FIX"
+    },
+    {
+      "screenshot_id": "photo_5",
+      "annotation_id": "game-B-room875150-photo_5-hand-06",
+      "original_bbox": [
+        658,
+        322,
+        39,
+        19
+      ],
+      "corrected_bbox": [
+        658,
+        330,
+        39,
+        40
+      ],
+      "original_label": "10/club",
+      "corrected_label": "10/club",
+      "correction_reason": "原框偏上约 10px 且只含字母核心，修正框依据同区行组（330-370）覆盖字母+下方小花色，x/w 保留原框",
+      "reviewer": "Muse本地视觉复核",
+      "review_date": "2026-11-04",
+      "review_result": "BOX_NEEDS_FIX"
+    },
+    {
+      "screenshot_id": "photo_5",
+      "annotation_id": "game-B-room875150-photo_5-hand-07",
+      "original_bbox": [
+        707,
+        322,
+        26,
+        19
+      ],
+      "corrected_bbox": [
+        707,
+        330,
+        26,
+        40
+      ],
+      "original_label": "8/club",
+      "corrected_label": "8/club",
+      "correction_reason": "原框偏上约 10px 且只含字母核心，修正框依据同区行组（330-370）覆盖字母+下方小花色，x/w 保留原框",
+      "reviewer": "Muse本地视觉复核",
+      "review_date": "2026-11-04",
+      "review_result": "BOX_NEEDS_FIX"
+    },
+    {
+      "screenshot_id": "photo_5",
+      "annotation_id": "game-B-room875150-photo_5-hand-08",
+      "original_bbox": [
+        756,
+        322,
+        27,
+        19
+      ],
+      "corrected_bbox": null,
+      "original_label": "7/diamond",
+      "corrected_label": "7/diamond",
+      "correction_reason": "无法可靠确定正确框：该实例的像素测量行组发生合并/失败，放大裁剪也无法单一定位字形边界，按规则标记 REVIEW，不猜框",
+      "reviewer": "Muse本地视觉复核",
+      "review_date": "2026-11-04",
+      "review_result": "REVIEW"
+    }
+  ]
+}

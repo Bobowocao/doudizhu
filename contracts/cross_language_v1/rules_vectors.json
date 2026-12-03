@@ -1,0 +1,35 @@
+{
+  "schema": "cross-language-rules-vectors-v1",
+  "classify_cases": [
+    {"id": "c-single", "cards": ["3"], "expected_type": "single", "expected_main": "3", "expected_len": 1, "expected_seq": 1},
+    {"id": "c-pair", "cards": ["K", "K"], "expected_type": "pair", "expected_main": "K", "expected_len": 2, "expected_seq": 1},
+    {"id": "c-triple", "cards": ["7", "7", "7"], "expected_type": "triple", "expected_main": "7", "expected_len": 3, "expected_seq": 1},
+    {"id": "c-triple-single", "cards": ["9", "9", "9", "4"], "expected_type": "tripleWithSingle", "expected_main": "9", "expected_len": 4, "expected_seq": 1},
+    {"id": "c-triple-pair", "cards": ["J", "J", "J", "5", "5"], "expected_type": "tripleWithPair", "expected_main": "J", "expected_len": 5, "expected_seq": 1},
+    {"id": "c-straight-5", "cards": ["10", "J", "Q", "K", "A"], "expected_type": "straight", "expected_main": "10", "expected_len": 5, "expected_seq": 5},
+    {"id": "c-double-straight-3", "cards": ["3", "3", "4", "4", "5", "5"], "expected_type": "doubleStraight", "expected_main": "3", "expected_len": 6, "expected_seq": 3},
+    {"id": "c-airplane-2", "cards": ["3", "3", "3", "4", "4", "4"], "expected_type": "airplane", "expected_main": "3", "expected_len": 6, "expected_seq": 2},
+    {"id": "c-airplane-singles", "cards": ["3", "3", "3", "4", "4", "4", "7", "9"], "expected_type": "airplaneWithSingles", "expected_main": "3", "expected_len": 8, "expected_seq": 2},
+    {"id": "c-airplane-pairs", "cards": ["5", "5", "5", "6", "6", "6", "3", "3", "8", "8"], "expected_type": "airplaneWithPairs", "expected_main": "5", "expected_len": 10, "expected_seq": 2},
+    {"id": "c-four-two-singles", "cards": ["6", "6", "6", "6", "3", "9"], "expected_type": "fourWithTwoSingles", "expected_main": "6", "expected_len": 6, "expected_seq": 1},
+    {"id": "c-four-two-pairs", "cards": ["8", "8", "8", "8", "3", "3", "5", "5"], "expected_type": "fourWithTwoPairs", "expected_main": "8", "expected_len": 8, "expected_seq": 1},
+    {"id": "c-bomb", "cards": ["2", "2", "2", "2"], "expected_type": "bomb", "expected_main": "2", "expected_len": 4, "expected_seq": 1},
+    {"id": "c-rocket", "cards": ["SJ", "BJ"], "expected_type": "rocket", "expected_main": "BJ", "expected_len": 2, "expected_seq": 1},
+    {"id": "c-bad-empty", "cards": [], "expected_type": null},
+    {"id": "c-bad-straight-2", "cards": ["J", "Q", "K", "A", "2"], "expected_type": null},
+    {"id": "c-bad-double-straight-2", "cards": ["A", "A", "2", "2", "3", "3"], "expected_type": null},
+    {"id": "c-bad-airplane-pairs-joker", "cards": ["3", "3", "3", "4", "4", "4", "BJ", "SJ", "7", "7"], "expected_type": null},
+    {"id": "c-bad-5-cards", "cards": ["3", "3", "3", "3", "3"], "expected_type": null}
+  ],
+  "beat_cases": [
+    {"id": "b-single-win", "play": ["2"], "target": ["A"], "expected": true},
+    {"id": "b-joker-win", "play": ["BJ"], "target": ["SJ"], "expected": true},
+    {"id": "b-type-mismatch", "play": ["6", "6"], "target": ["5"], "expected": false},
+    {"id": "b-straight-len-mismatch", "play": ["3", "4", "5", "6", "7", "8"], "target": ["3", "4", "5", "6", "7"], "expected": false},
+    {"id": "b-straight-win", "play": ["4", "5", "6", "7", "8"], "target": ["3", "4", "5", "6", "7"], "expected": true},
+    {"id": "b-bomb-beats-straight", "play": ["3", "3", "3", "3"], "target": ["10", "J", "Q", "K", "A"], "expected": true},
+    {"id": "b-bomb-compare", "play": ["A", "A", "A", "A"], "target": ["K", "K", "K", "K"], "expected": true},
+    {"id": "b-rocket-beats-bomb", "play": ["SJ", "BJ"], "target": ["2", "2", "2", "2"], "expected": true},
+    {"id": "b-bomb-loses-rocket", "play": ["2", "2", "2", "2"], "target": ["SJ", "BJ"], "expected": false}
+  ]
+}

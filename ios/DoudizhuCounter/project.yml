@@ -1,0 +1,48 @@
+name: DoudizhuCounter
+options:
+  bundleIdPrefix: com.doudizhucounter
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    TARGETED_DEVICE_FAMILY: "1" # iPhone (iPhone 15 priority)
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "26"
+    COREML_CODEGEN_LANGUAGE: None
+targets:
+  DoudizhuCounter:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: Models
+      - path: Vision
+      - path: Tracking
+      - path: Automation
+      - path: Storage
+      - path: PiP
+      - path: Input
+      - path: Views
+      - path: AppIntents
+      - path: Resources/Assets.xcassets
+      - path: Resources/known_layout_v1.bin
+        buildPhase: resources
+      - path: Resources/known_layout_v1_meta.json
+        buildPhase: resources
+      - path: Resources/DouZeroResNet/DouZeroResNet_landlord.mlmodel
+      - path: Resources/DouZeroResNet/DouZeroResNet_landlord_up.mlmodel
+      - path: Resources/DouZeroResNet/DouZeroResNet_landlord_down.mlmodel
+      - path: Resources/DouZeroResNet/douzero_resnet_manifest.json
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.doudizhucounter.alpha
+        INFOPLIST_FILE: Resources/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+schemes:
+  DoudizhuCounter:
+    build:
+      targets:
+        DoudizhuCounter: all

@@ -1,0 +1,217 @@
+{
+  "dataset_name": "real_holdout_20261130",
+  "description": "15 real iPhone 15 WeChat Mini Program Dou Dizhu screenshots uploaded on 2026-11-30 covering missed plays (4x3, 4x6, 4xJ, 4xK, AAA8, multi-seat, bomb FX, raised cards, duplicate frames).",
+  "frames": [
+    {
+      "file": "g1_01_c428282f.jpg",
+      "original_name": "media_1795988985021_c428282f.jpg",
+      "game_id": "game1",
+      "seq": 1,
+      "width": 1024,
+      "height": 472,
+      "human_hand_ranks": ["SJ", "2", "2", "2", "Q", "Q", "Q", "10", "8", "7", "7", "7", "7", "5", "5", "5", "4", "4", "4", "4"],
+      "expected_table_status": "empty",
+      "human_table_plays": [],
+      "expected_after_round_state": {"round_sequence": 1, "hand": 20, "played": 0, "unplayed": 54, "unknown": 34}
+    },
+    {
+      "file": "g1_02_ffd7bd2b.jpg",
+      "original_name": "media_1795988982079_ffd7bd2b.jpg",
+      "game_id": "game1",
+      "seq": 2,
+      "width": 1024,
+      "height": 472,
+      "human_hand_ranks": ["SJ", "2", "2", "2", "Q", "Q", "Q", "10", "7", "7", "7", "7"],
+      "expected_table_status": "visible",
+      "human_table_plays": [
+        {"seat": "left", "cards": ["A", "A", "A", "8"], "is_legal_play": true}
+      ],
+      "expected_after_round_state": {"round_sequence": 1, "hand": 12, "played": 12, "unplayed": 42, "unknown": 30}
+    },
+    {
+      "file": "g1_03_744080fb.jpg",
+      "original_name": "media_1795988979884_744080fb.jpg",
+      "game_id": "game1",
+      "seq": 3,
+      "width": 1024,
+      "height": 472,
+      "human_hand_ranks": ["7", "7", "7", "7"],
+      "expected_table_status": "visible",
+      "human_table_plays": [
+        {"seat": "self", "cards": ["Q", "Q", "Q", "SJ"], "is_legal_play": true},
+        {"seat": "right", "cards": ["K", "K", "K", "K"], "is_legal_play": true}
+      ],
+      "expected_after_round_state": {"round_sequence": 1, "hand": 4, "played": 24, "unplayed": 30, "unknown": 26}
+    },
+    {
+      "file": "g1_04_3366877a.jpg",
+      "original_name": "media_1795988977198_3366877a.jpg",
+      "game_id": "game1",
+      "seq": 4,
+      "width": 1024,
+      "height": 472,
+      "human_hand_ranks": ["7", "7", "7", "7"],
+      "expected_table_status": "visible",
+      "human_table_plays": [
+        {"seat": "right", "cards": ["9", "9", "9", "9"], "is_legal_play": true}
+      ],
+      "expected_after_round_state": {"round_sequence": 1, "hand": 4, "played": 28, "unplayed": 26, "unknown": 22}
+    },
+    {
+      "file": "g1_05_3235db50.jpg",
+      "original_name": "media_1795988974785_3235db50.jpg",
+      "game_id": "game1",
+      "seq": 5,
+      "width": 1024,
+      "height": 472,
+      "human_hand_ranks": ["7", "7", "7", "7"],
+      "expected_table_status": "visible",
+      "human_table_plays": [
+        {"seat": "left", "cards": ["6", "6", "6", "6"], "is_legal_play": true},
+        {"seat": "right", "cards": ["3", "3", "3", "3"], "is_legal_play": true}
+      ],
+      "expected_after_round_state": {"round_sequence": 1, "hand": 4, "played": 36, "unplayed": 18, "unknown": 14}
+    },
+    {
+      "file": "g1_06_44f403f1.jpg",
+      "original_name": "media_1795988972394_44f403f1.jpg",
+      "game_id": "game1",
+      "seq": 6,
+      "width": 1024,
+      "height": 472,
+      "human_hand_ranks": ["7", "7", "7", "7"],
+      "expected_table_status": "visible",
+      "human_table_plays": [
+        {"seat": "left", "cards": ["J", "J", "J", "J"], "is_legal_play": true}
+      ],
+      "expected_after_round_state": {"round_sequence": 1, "hand": 4, "played": 40, "unplayed": 14, "unknown": 10}
+    },
+    {
+      "file": "g1_07_0eff7626.jpg",
+      "original_name": "media_1795988954818_0eff7626.jpg",
+      "game_id": "game1",
+      "seq": 7,
+      "width": 1024,
+      "height": 472,
+      "human_hand_ranks": ["7", "7", "7", "7"],
+      "expected_table_status": "visible",
+      "human_table_plays": [
+        {"seat": "left", "cards": ["10", "10", "10", "8", "8"], "is_legal_play": true},
+        {"seat": "right", "cards": ["BJ", "2", "A", "Q", "5"], "is_legal_play": false, "note": "終局摊牌非合法牌型，安全拦截不扣牌"}
+      ],
+      "expected_after_round_state": {"round_sequence": 1, "hand": 4, "played": 45, "unplayed": 9, "unknown": 5}
+    },
+    {
+      "file": "g2_01_08e97c72.jpg",
+      "original_name": "media_1795989000939_08e97c72.jpg",
+      "game_id": "game2",
+      "seq": 1,
+      "width": 1024,
+      "height": 472,
+      "human_hand_ranks": ["BJ", "SJ", "A", "A", "A", "A", "Q", "J", "J", "J", "J", "9", "8", "6", "5", "4", "4", "4", "4", "3"],
+      "expected_table_status": "empty",
+      "human_table_plays": [],
+      "expected_after_round_state": {"round_sequence": 2, "hand": 20, "played": 0, "unplayed": 54, "unknown": 34}
+    },
+    {
+      "file": "g2_02_03de0bc3.jpg",
+      "original_name": "media_1795988998910_03de0bc3.jpg",
+      "game_id": "game2",
+      "seq": 2,
+      "width": 1024,
+      "height": 472,
+      "human_hand_ranks": ["BJ", "SJ", "A", "A", "A", "A", "Q", "J", "J", "J", "J", "9", "8", "6", "5", "4", "4", "4", "4"],
+      "expected_table_status": "visible",
+      "human_table_plays": [
+        {"seat": "left", "cards": ["Q"], "is_legal_play": true},
+        {"seat": "right", "cards": ["8"], "is_legal_play": true}
+      ],
+      "expected_after_round_state": {"round_sequence": 2, "hand": 19, "played": 3, "unplayed": 51, "unknown": 32}
+    },
+    {
+      "file": "g2_03_37a08130.jpg",
+      "original_name": "media_1795988996437_37a08130.jpg",
+      "game_id": "game2",
+      "seq": 3,
+      "width": 1024,
+      "height": 472,
+      "human_hand_ranks": ["BJ", "SJ", "A", "A", "A", "A", "Q", "9", "8"],
+      "expected_table_status": "empty",
+      "human_table_plays": [],
+      "expected_after_round_state": {"round_sequence": 2, "hand": 9, "played": 13, "unplayed": 41, "unknown": 32}
+    },
+    {
+      "file": "g2_04_f7039f77.jpg",
+      "original_name": "media_1795988994164_f7039f77.jpg",
+      "game_id": "game2",
+      "seq": 4,
+      "width": 1024,
+      "height": 472,
+      "human_hand_ranks": ["BJ", "SJ", "A", "A", "A", "A", "Q", "9", "8"],
+      "expected_table_status": "visible",
+      "human_table_plays": [
+        {"seat": "left", "cards": ["6", "6", "6", "5", "5", "5", "Q", "Q"], "is_legal_play": true}
+      ],
+      "expected_after_round_state": {"round_sequence": 2, "hand": 9, "played": 21, "unplayed": 33, "unknown": 24}
+    },
+    {
+      "file": "g2_05_2ef49131.jpg",
+      "original_name": "media_1795988992005_2ef49131.jpg",
+      "game_id": "game2",
+      "seq": 5,
+      "width": 1024,
+      "height": 472,
+      "human_hand_ranks": ["BJ", "SJ", "A", "A", "A", "A", "Q", "9", "8"],
+      "expected_table_status": "visible",
+      "human_table_plays": [
+        {"seat": "right", "cards": ["10", "10", "10", "10"], "is_legal_play": true}
+      ],
+      "expected_after_round_state": {"round_sequence": 2, "hand": 9, "played": 25, "unplayed": 29, "unknown": 20}
+    },
+    {
+      "file": "g2_06_8343968e.jpg",
+      "original_name": "media_1795988989671_8343968e.jpg",
+      "game_id": "game2",
+      "seq": 6,
+      "width": 1024,
+      "height": 472,
+      "human_hand_ranks": ["BJ", "SJ", "A", "A", "A", "A", "Q", "9", "8"],
+      "expected_table_status": "visible",
+      "human_table_plays": [
+        {"seat": "right", "cards": ["10", "10", "10", "10"], "is_legal_play": true, "duplicate_of_prev": true}
+      ],
+      "expected_after_round_state": {"round_sequence": 2, "hand": 9, "played": 25, "unplayed": 29, "unknown": 20}
+    },
+    {
+      "file": "g2_07_34b2775a.jpg",
+      "original_name": "media_1795988987572_34b2775a.jpg",
+      "game_id": "game2",
+      "seq": 7,
+      "width": 1024,
+      "height": 472,
+      "human_hand_ranks": ["BJ", "SJ", "A", "Q", "9", "8"],
+      "expected_table_status": "visible",
+      "human_table_plays": [
+        {"seat": "left", "cards": ["2", "2", "2", "2"], "is_legal_play": true},
+        {"seat": "self", "cards": ["A", "A", "A"], "is_legal_play": true},
+        {"seat": "right", "cards": ["7", "7", "7", "7"], "is_legal_play": true}
+      ],
+      "expected_after_round_state": {"round_sequence": 2, "hand": 6, "played": 36, "unplayed": 18, "unknown": 12}
+    },
+    {
+      "file": "g3_01_5426bec6.jpg",
+      "original_name": "media_1795989003612_5426bec6.jpg",
+      "game_id": "game3",
+      "seq": 1,
+      "width": 1024,
+      "height": 472,
+      "human_hand_ranks": ["BJ", "SJ", "2", "A", "A", "A", "A"],
+      "expected_table_status": "visible",
+      "human_table_plays": [
+        {"seat": "left", "cards": ["3", "3", "3", "3"], "is_legal_play": true},
+        {"seat": "self", "cards": ["10", "10", "10", "10"], "is_legal_play": true}
+      ],
+      "expected_after_round_state": {"round_sequence": 1, "hand": 7, "played": 8, "unplayed": 46, "unknown": 39}
+    }
+  ]
+}

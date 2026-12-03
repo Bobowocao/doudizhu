@@ -1,0 +1,20 @@
+__pycache__/
+.pytest_cache/
+.venv/
+*.pyc
+.DS_Store
+*.xcuserstate
+
+# Large / runtime / build artifacts excluded from Git push
+output/
+external/
+models_weights/
+.audit_runtime/
+runtime/
+
+# Xcode / SwiftPM generated artifacts
+ios/DoudizhuCounter/.build/
+ios/DoudizhuCounter/DoudizhuCounter.xcodeproj/
+ios/DoudizhuCounter/build_device/
+ios/DoudizhuCounter/build_ipa/
+ios/DoudizhuCounter/*.ipa
