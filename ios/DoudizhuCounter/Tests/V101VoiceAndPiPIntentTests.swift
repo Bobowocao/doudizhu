@@ -45,6 +45,7 @@ private final class V101MockSpeechSynthesizer: SpeechSynthesizing {
 
 final class V101VoiceAndPiPIntentTests: XCTestCase {
     // T_V101_1: 覆盖全部 14 牌型（含单/对/三/三带一/三带对/四带两单/四带两对/顺子/连对/飞机不带/飞机带单/飞机带对/炸弹/王炸）+ 叫牌/过牌/必胜短路
+    @MainActor
     func testT_V101_1_All14HandTypesBiddingPassAndGuaranteedWinFormatting() throws {
         struct MoveExpectation {
             let cards: [CardRank]
