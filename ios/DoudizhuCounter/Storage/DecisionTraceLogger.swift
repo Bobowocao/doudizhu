@@ -203,12 +203,14 @@ enum DecisionTraceLogger {
             let rulesPart = rec.exclusionRuleHits.isEmpty ? "" : " | 排除规则=[\(rec.exclusionRuleHits.joined(separator: ","))]"
             let conflictPart = rec.conflictReason.map { " | 矛盾=\($0)" } ?? ""
             let alertStr = rec.renderedAlertText ?? "无"
+            let visionPart = rec.visionSourceTag ?? "[Vision:Template]"
             let modePart = " | 输出=\(rec.outputModeLabel ?? AdvisorOutputMode.visualOnly.rawValue)"
             let voicePart = " | 播报=\(rec.voiceStatusSummary ?? "跳过")"
             return [
                 "[\(timeStr)]",
                 "局=\(rec.roundSequence)(\(String(rec.roundId.prefix(8))))",
                 "来源=\(rec.sourceCode)",
+                visionPart,
                 "结果=\(rec.decision.rawValue)",
                 "去重拦截=\(rec.dedupBlocked ? "是" : "否")(\(rec.dedupStatus))",
                 "自动重置=\(resetDesc)\(threeSeatPart)\(selfHandPart)\(seatTblPart)\(deductPart)",

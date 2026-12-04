@@ -44,6 +44,7 @@ let package = Package(
             resources: [
                 .copy("Resources/DouZeroWeights"),
                 .copy("Resources/DouZeroResNet"),
+                .copy("Resources/CardVisionCNN"),
             ]
         ),
         .testTarget(
@@ -75,6 +76,7 @@ let package = Package(
                 "V100ResNetBrainTests.swift",
                 "V101VoiceAndPiPIntentTests.swift",
                 "V102StateMachineHotfixTests.swift",
+                "CoreMLVFXRescueTests.swift",
             ],
             resources: [
                 .copy("Fixtures"),

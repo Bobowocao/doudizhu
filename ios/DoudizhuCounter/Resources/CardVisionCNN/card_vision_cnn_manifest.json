@@ -1,0 +1,62 @@
+{
+  "format": "coreml-neuralnetwork-fp16",
+  "model_file": "CardRankCNN.mlmodel",
+  "compiled_name": "CardRankCNN.mlmodelc",
+  "classes": [
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "10",
+    "J",
+    "Q",
+    "K",
+    "A",
+    "2",
+    "SJ",
+    "BJ",
+    "bg_occluded"
+  ],
+  "num_classes": 16,
+  "bg_class_index": 15,
+  "input_name": "images",
+  "output_name": "probs",
+  "input_shape": [
+    "B(1..256)",
+    3,
+    40,
+    40
+  ],
+  "color_order": "RGB",
+  "normalization": "pixel / 255.0 in [0, 1]",
+  "param_count": 279896,
+  "fp16_layers_verified": 12,
+  "mlmodel_size_bytes": 560368,
+  "mlmodel_sha256": "c8ab092703c674a2375d55bd15bd2447b2eb1c2d5f864971f84c64f8f3cbda9a",
+  "coremltools_version": "9.0",
+  "target": "iOS14+",
+  "dataset_summary": {
+    "train_total": 64000,
+    "train_pos": 48000,
+    "train_neg": 16000,
+    "val_clean_total": 1800,
+    "val_heavy_total": 4500,
+    "val_neg_total": 4000,
+    "elapsed_sec": 114.69,
+    "img_shape": [
+      40,
+      40,
+      3
+    ]
+  },
+  "validation_metrics": {
+    "val_clean_acc": 1.0,
+    "val_heavy_vfx_acc": 0.9942222222222222,
+    "val_hard_neg_raw_fpr": 0.0,
+    "val_hard_neg_online_fpr": 0.0
+  },
+  "pt_trace_sanity_sum": 1.999999761581421
+}

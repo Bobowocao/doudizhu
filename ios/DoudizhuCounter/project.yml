@@ -7,8 +7,8 @@ settings:
   base:
     SWIFT_VERSION: "5.9"
     TARGETED_DEVICE_FAMILY: "1" # iPhone (iPhone 15 priority)
-    MARKETING_VERSION: "1.0.2"
-    CURRENT_PROJECT_VERSION: "28"
+    MARKETING_VERSION: "1.1.0"
+    CURRENT_PROJECT_VERSION: "29"
     COREML_CODEGEN_LANGUAGE: None
 targets:
   DoudizhuCounter:
@@ -34,6 +34,9 @@ targets:
       - path: Resources/DouZeroResNet/DouZeroResNet_landlord_up.mlmodel
       - path: Resources/DouZeroResNet/DouZeroResNet_landlord_down.mlmodel
       - path: Resources/DouZeroResNet/douzero_resnet_manifest.json
+        buildPhase: resources
+      - path: Resources/CardVisionCNN/CardRankCNN.mlmodel
+      - path: Resources/CardVisionCNN/card_vision_cnn_manifest.json
         buildPhase: resources
     settings:
       base:

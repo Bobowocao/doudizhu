@@ -255,6 +255,53 @@ def verify_ipa_package(path: str | Path) -> dict[str, Any]:
             weights_detail,
         )
 
+        # Verify CardRankCNN anti-VFX CoreML model & manifest
+        cnn_mc_marker = "CardRankCNN.mlmodelc/"
+        cnn_mc_files = [
+            n for n in names
+            if n.startswith(app_prefix) and cnn_mc_marker in n and not n.endswith("/")
+        ]
+        cnn_manifest_candidates = [
+            n for n in names
+            if n.startswith(app_prefix) and n.endswith("card_vision_cnn_manifest.json")
+        ]
+        cnn_err: str | None = None
+        cnn_manifest_info = ""
+        if not cnn_mc_files:
+            cnn_err = "缺少 CardRankCNN.mlmodelc"
+        else:
+            cnn_bytes = sum(zf.getinfo(n).file_size for n in cnn_mc_files)
+            has_cnn_payload = any(
+                n.endswith("model.espresso.net")
+                or n.endswith("model.espresso.weights")
+                or n.endswith("coremldata.bin")
+                for n in cnn_mc_files
+            )
+            if not has_cnn_payload or cnn_bytes < 50_000 or cnn_bytes > 2_200_000:
+                cnn_err = f"CardRankCNN.mlmodelc 异常(files={len(cnn_mc_files)}, bytes={cnn_bytes})"
+            else:
+                cnn_manifest_info = f"{cnn_bytes} 字节"
+
+        if cnn_err is None:
+            if not cnn_manifest_candidates:
+                cnn_err = "缺少 card_vision_cnn_manifest.json"
+            else:
+                try:
+                    c_manifest = json.loads(zf.read(cnn_manifest_candidates[0]).decode("utf-8"))
+                    if int(c_manifest.get("num_classes", 0)) != 16:
+                        cnn_err = f"num_classes 异常: {c_manifest.get('num_classes')}"
+                    else:
+                        cnn_manifest_info += f", 16类, params={c_manifest.get('param_count')}"
+                except Exception as exc:
+                    cnn_err = f"manifest 解析失败: {exc}"
+
+        add_check(
+            "card_vision_cnn",
+            "抗特效双引擎视觉 CoreML CNN 资源 (CardRankCNN.mlmodelc)",
+            cnn_err is None,
+            f"CardRankCNN.mlmodelc 完整 ({cnn_manifest_info})" if cnn_err is None else cnn_err,
+        )
+
         # Verify free Apple ID signing compatibility
         appex_entries = [n for n in names if ".appex/" in n or n.endswith(".appex")]
         embedded_prov = [n for n in names if n.endswith("embedded.mobileprovision")]

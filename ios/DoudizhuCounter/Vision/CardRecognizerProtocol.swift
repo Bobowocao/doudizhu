@@ -47,6 +47,27 @@ struct TableSeatPlay: Codable, Sendable, Equatable {
     let fingerprint: String?
     let minConfidence: Double?
     let minMargin: Double?
+    var isCoreMLRescued: Bool = false
+
+    init(
+        seat: PlayerSeat,
+        status: String,
+        cards: [CardRank],
+        box: IntRect,
+        fingerprint: String?,
+        minConfidence: Double?,
+        minMargin: Double?,
+        isCoreMLRescued: Bool = false
+    ) {
+        self.seat = seat
+        self.status = status
+        self.cards = cards
+        self.box = box
+        self.fingerprint = fingerprint
+        self.minConfidence = minConfidence
+        self.minMargin = minMargin
+        self.isCoreMLRescued = isCoreMLRescued
+    }
 }
 
 struct ScreenshotRecognitionReport: Codable, Sendable {
@@ -80,6 +101,9 @@ struct ScreenshotRecognitionReport: Codable, Sendable {
     var isFreeLeadTurn: Bool = false
     var isCannotBeatVisible: Bool = false
     var selfTurnHitFeatures: [String] = []
+    var visionSourceTag: String = "[Vision:Template]"
+    var coreMLRescueElapsedMs: Double? = nil
+    var coreMLRescueMinConfidence: Double? = nil
 
     init(
         engineVersion: String,
@@ -111,7 +135,10 @@ struct ScreenshotRecognitionReport: Codable, Sendable {
         isSelfActionTurnVisible: Bool = false,
         isFreeLeadTurn: Bool = false,
         isCannotBeatVisible: Bool = false,
-        selfTurnHitFeatures: [String] = []
+        selfTurnHitFeatures: [String] = [],
+        visionSourceTag: String = "[Vision:Template]",
+        coreMLRescueElapsedMs: Double? = nil,
+        coreMLRescueMinConfidence: Double? = nil
     ) {
         self.engineVersion = engineVersion
         self.readings = readings
@@ -143,6 +170,9 @@ struct ScreenshotRecognitionReport: Codable, Sendable {
         self.isFreeLeadTurn = isFreeLeadTurn
         self.isCannotBeatVisible = isCannotBeatVisible
         self.selfTurnHitFeatures = selfTurnHitFeatures
+        self.visionSourceTag = visionSourceTag
+        self.coreMLRescueElapsedMs = coreMLRescueElapsedMs
+        self.coreMLRescueMinConfidence = coreMLRescueMinConfidence
     }
 
     var selfHand: [CardRank] { confirmedHandCards }

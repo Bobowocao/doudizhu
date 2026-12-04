@@ -24,6 +24,7 @@ struct RawTableSeatPlay: Sendable {
     let glyphs: [RawGlyphDetection]
     let box: IntRect
     let fingerprint: String?
+    var isCoreMLRescued: Bool = false
 }
 
 struct RawTableReading: Sendable {
@@ -34,6 +35,9 @@ struct RawTableReading: Sendable {
     let fingerprint: String?
     let plays: [RawTableSeatPlay]
     let publicKittyDetected: [CardRank]
+    var didCoreMLRescue: Bool = false
+    var rescueElapsedMs: Double = 0.0
+    var rescueMinConfidence: Double? = nil
 
     init(
         status: String,
@@ -42,7 +46,10 @@ struct RawTableReading: Sendable {
         box: IntRect?,
         fingerprint: String?,
         plays: [RawTableSeatPlay],
-        publicKittyDetected: [CardRank] = []
+        publicKittyDetected: [CardRank] = [],
+        didCoreMLRescue: Bool = false,
+        rescueElapsedMs: Double = 0.0,
+        rescueMinConfidence: Double? = nil
     ) {
         self.status = status
         self.cards = cards
@@ -51,6 +58,9 @@ struct RawTableReading: Sendable {
         self.fingerprint = fingerprint
         self.plays = plays
         self.publicKittyDetected = publicKittyDetected
+        self.didCoreMLRescue = didCoreMLRescue
+        self.rescueElapsedMs = rescueElapsedMs
+        self.rescueMinConfidence = rescueMinConfidence
     }
 }
 
@@ -69,19 +79,24 @@ struct RawLayoutResult: Sendable {
     let sourceWidth: Int
     let sourceHeight: Int
     let tableGuide: IntRect
+    var visionSourceTag: String = "[Vision:Template]"
+    var coreMLRescueElapsedMs: Double? = nil
+    var coreMLRescueMinConfidence: Double? = nil
 }
 
 final class KnownLayoutCardRecognizer: @unchecked Sendable {
-    let engineVersion = "known-layout-v1-swift"
+    let engineVersion = "known-layout-v2-dual-coreml"
     private let bank: TemplateBank
+    private let coreMLEngine: CoreMLCardVisionEngine?
     private let minMargin = 0.10
 
-    init(templateBank: TemplateBank) {
+    init(templateBank: TemplateBank, coreMLEngine: CoreMLCardVisionEngine? = .shared) {
         self.bank = templateBank
+        self.coreMLEngine = coreMLEngine
     }
 
-    convenience init(bundle: Bundle = .main) throws {
-        self.init(templateBank: try TemplateBank.loadFromBundle(bundle))
+    convenience init(bundle: Bundle = .main, coreMLEngine: CoreMLCardVisionEngine? = .shared) throws {
+        self.init(templateBank: try TemplateBank.loadFromBundle(bundle), coreMLEngine: coreMLEngine)
     }
 
     func recognizeCompatible(buffer: BGRImageBuffer) throws -> RawLayoutResult {
@@ -101,8 +116,22 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             : buffer
 
         let handROI = calibrated.crop(x: 80, y: 622, width: 2420, height: 441)
-        let rawHand = detectGlyphs(roi: handROI, offsetX: 80, offsetY: 622)
+        let tplHand = detectGlyphs(roi: handROI, offsetX: 80, offsetY: 622)
         let rawTable = detectTable(image: calibrated)
+        let (rawHand, handRescued, handRescueMs, handRescueMinConf) = applyHandDualEngineRescueIfNeeded(
+            tplHand: tplHand,
+            handROI: handROI,
+            calibrated: calibrated,
+            isSettlement: rawTable.status == "settlement"
+        )
+        let didAnyRescue = handRescued || rawTable.didCoreMLRescue
+        let totalRescueMs = (handRescued ? handRescueMs : 0.0) + (rawTable.didCoreMLRescue ? rawTable.rescueElapsedMs : 0.0)
+        let combinedRescueMinConf: Double? = [handRescueMinConf, rawTable.rescueMinConfidence].compactMap { $0 }.min()
+        let visionTag: String = {
+            guard didAnyRescue else { return "[Vision:Template]" }
+            let confStr = combinedRescueMinConf.map { String(format: "%.2f", $0) } ?? "-"
+            return String(format: "[Vision:CoreML-Rescue,耗时=%.1fms,minConf=%@]", totalRescueMs, confStr)
+        }()
         let opponentCounts = OpponentCountRecognizer.recognize(calibratedBuffer: calibrated)
         let landlordHat = LandlordIdentityRecognizer.detectHat(in: calibrated)
         let publicKittyResult = PublicKittyRecognizer.recognize(
@@ -127,7 +156,7 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         let isSelfActionTurn = !isBiddingOrDoubling && buttonSignals.isSelfActionTurn
         let isFreeLeadTurn = isSelfActionTurn && buttonSignals.isFreeLead
         let isCannotBeatVisible = buttonSignals.isCannotBeat
-        let selfTurnHitFeatures = isSelfActionTurn ? buttonSignals.hitFeatures : []
+        let selfTurnHitFeatures = isBiddingOrDoubling ? [] : buttonSignals.hitFeatures
 
         if !normalized {
             return RawLayoutResult(
@@ -144,7 +173,10 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
                 normalized: false,
                 sourceWidth: srcW,
                 sourceHeight: srcH,
-                tableGuide: BGRImageBuffer.calibratedTableGuide
+                tableGuide: BGRImageBuffer.calibratedTableGuide,
+                visionSourceTag: visionTag,
+                coreMLRescueElapsedMs: didAnyRescue ? totalRescueMs : nil,
+                coreMLRescueMinConfidence: combinedRescueMinConf
             )
         }
 
@@ -190,7 +222,8 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
                     )
                 },
                 box: scaleBox(play.box, sx: sx, sy: sy, maxW: srcW, maxH: srcH, bounds: guide),
-                fingerprint: play.fingerprint
+                fingerprint: play.fingerprint,
+                isCoreMLRescued: play.isCoreMLRescued
             )
         }
         let mappedTableBox = rawTable.box.map {
@@ -203,7 +236,10 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             box: mappedTableBox,
             fingerprint: rawTable.fingerprint,
             plays: mappedPlays,
-            publicKittyDetected: rawTable.publicKittyDetected
+            publicKittyDetected: rawTable.publicKittyDetected,
+            didCoreMLRescue: rawTable.didCoreMLRescue,
+            rescueElapsedMs: rawTable.rescueElapsedMs,
+            rescueMinConfidence: rawTable.rescueMinConfidence
         )
 
         return RawLayoutResult(
@@ -220,7 +256,10 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             normalized: true,
             sourceWidth: srcW,
             sourceHeight: srcH,
-            tableGuide: guide
+            tableGuide: guide,
+            visionSourceTag: visionTag,
+            coreMLRescueElapsedMs: didAnyRescue ? totalRescueMs : nil,
+            coreMLRescueMinConfidence: combinedRescueMinConf
         )
     }
 
@@ -351,7 +390,7 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             }
         }
 
-        if groups.isEmpty {
+        if groups.isEmpty && coreMLEngine == nil {
             return RawTableReading(status: "empty", cards: [], glyphs: [], box: nil, fingerprint: nil, plays: [])
         }
         groups.sort { ($0.x, $0.y) < ($1.x, $1.y) }
@@ -382,7 +421,8 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
                 cards: isVisible ? cards : [],
                 glyphs: glyphs,
                 box: gBox,
-                fingerprint: fp
+                fingerprint: fp,
+                isCoreMLRescued: false
             ))
         }
 
@@ -399,11 +439,91 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             )
         }
 
+        // CoreML dual-engine rescue for obscured / partial / VFX-broken table plays
+        var didCoreMLRescue = false
+        var rescueElapsedMs = 0.0
+        var rescueMinConfs: [Double] = []
+        if let cnn = coreMLEngine {
+            for idx in plays.indices {
+                let play = plays[idx]
+                let isIllegalPartial = !play.cards.isEmpty && (DoudizhuRules.classify(play.cards) == nil)
+                guard play.status != "visible" || isIllegalPartial else { continue }
+                if let rescued = cnn.rescueTableSeat(in: image, seat: play.seat, groupBox: play.box) {
+                    let fpROI = image.crop(x: play.box.x, y: play.box.y, width: play.box.width, height: min(play.box.height, 200))
+                    let digest = SHA256.hash(data: Data(fpROI.bytes))
+                    let fp = digest.map { String(format: "%02x", $0) }.joined()
+                    plays[idx] = RawTableSeatPlay(
+                        seat: play.seat,
+                        status: "visible",
+                        cards: rescued.cards,
+                        glyphs: rescued.glyphs,
+                        box: play.box,
+                        fingerprint: fp,
+                        isCoreMLRescued: true
+                    )
+                    didCoreMLRescue = true
+                    rescueElapsedMs += rescued.elapsedMs
+                    rescueMinConfs.append(rescued.minConfidence)
+                }
+            }
+
+            let coveredSeats = Set(plays.filter { $0.status == "visible" }.map(\.seat))
+            for seat in [PlayerSeat.left, PlayerSeat.right, PlayerSeat.selfSeat] where !coveredSeats.contains(seat) {
+                guard cnn.hasStrongVFXEnergy(in: image, seat: seat),
+                      let rescued = cnn.rescueTableSeat(in: image, seat: seat, groupBox: nil) else {
+                    continue
+                }
+                let minX = max(350, (rescued.glyphs.map(\.box.x).min() ?? 450) - 6)
+                let minY = max(195, (rescued.glyphs.map(\.box.y).min() ?? 265) - 6)
+                let maxX = min(2220, (rescued.glyphs.map { $0.box.x + $0.box.width }.max() ?? (minX + 120)) + 40)
+                let maxY = min(618, minY + 165)
+                let gBox = IntRect(x: minX, y: minY, width: max(75, maxX - minX), height: max(120, maxY - minY))
+                let fpROI = image.crop(x: gBox.x, y: gBox.y, width: gBox.width, height: min(gBox.height, 200))
+                let digest = SHA256.hash(data: Data(fpROI.bytes))
+                let fp = digest.map { String(format: "%02x", $0) }.joined()
+                let rescuedSeatPlay = RawTableSeatPlay(
+                    seat: seat,
+                    status: "visible",
+                    cards: rescued.cards,
+                    glyphs: rescued.glyphs,
+                    box: gBox,
+                    fingerprint: fp,
+                    isCoreMLRescued: true
+                )
+                if let existingIdx = plays.firstIndex(where: { $0.seat == seat && $0.status != "visible" }) {
+                    plays[existingIdx] = rescuedSeatPlay
+                } else {
+                    plays.append(rescuedSeatPlay)
+                }
+                didCoreMLRescue = true
+                rescueElapsedMs += rescued.elapsedMs
+                rescueMinConfs.append(rescued.minConfidence)
+            }
+            if didCoreMLRescue {
+                plays.sort { ($0.box.x, $0.box.y) < ($1.box.x, $1.box.y) }
+            }
+        }
+
+        if plays.isEmpty {
+            return RawTableReading(status: "empty", cards: [], glyphs: [], box: nil, fingerprint: nil, plays: [])
+        }
+        let rescueMin = rescueMinConfs.min()
+
         if plays.count == 1, let only = plays.first {
             if only.status != "visible" {
                 return RawTableReading(status: "obscured", cards: [], glyphs: only.glyphs, box: only.box, fingerprint: nil, plays: plays)
             }
-            return RawTableReading(status: "visible", cards: only.cards, glyphs: only.glyphs, box: only.box, fingerprint: only.fingerprint, plays: plays)
+            return RawTableReading(
+                status: "visible",
+                cards: only.cards,
+                glyphs: only.glyphs,
+                box: only.box,
+                fingerprint: only.fingerprint,
+                plays: plays,
+                didCoreMLRescue: didCoreMLRescue,
+                rescueElapsedMs: rescueElapsedMs,
+                rescueMinConfidence: rescueMin
+            )
         }
 
         let visiblePlays = plays.filter { $0.status == "visible" }
@@ -421,7 +541,10 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             glyphs: mergedGlyphs,
             box: visiblePlays.first?.box,
             fingerprint: combinedHex,
-            plays: plays
+            plays: plays,
+            didCoreMLRescue: didCoreMLRescue,
+            rescueElapsedMs: rescueElapsedMs,
+            rescueMinConfidence: rescueMin
         )
     }
 
@@ -493,7 +616,8 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
                 box: play.box,
                 fingerprint: play.fingerprint,
                 minConfidence: valid.map(\.score).min(),
-                minMargin: valid.map(\.margin).min()
+                minMargin: valid.map(\.margin).min(),
+                isCoreMLRescued: play.isCoreMLRescued
             )
         }
 
@@ -544,8 +668,112 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             isSelfActionTurnVisible: raw.isSelfActionTurnVisible,
             isFreeLeadTurn: raw.isFreeLeadTurn,
             isCannotBeatVisible: raw.isCannotBeatVisible,
-            selfTurnHitFeatures: raw.selfTurnHitFeatures
+            selfTurnHitFeatures: raw.selfTurnHitFeatures,
+            visionSourceTag: raw.visionSourceTag,
+            coreMLRescueElapsedMs: raw.coreMLRescueElapsedMs,
+            coreMLRescueMinConfidence: raw.coreMLRescueMinConfidence
         )
+    }
+
+    private func handHasStrongVFX(roi: BGRImageBuffer) -> Bool {
+        // Check strictly in calibrated rank band (y=700..820 in full image -> local y=78..198 inside handROI y=622).
+        var warmFirePx = 0
+        var brightFlashPx = 0
+        let yStart = min(roi.height, 78)
+        let yEnd = min(roi.height, 198)
+        let xStart = min(roi.width, 70)
+        let xEnd = min(roi.width, roi.width - 150)
+        guard yStart < yEnd, xStart < xEnd else { return false }
+        for y in stride(from: yStart, to: yEnd, by: 2) {
+            let rowOff = y * roi.width
+            for x in stride(from: xStart, to: xEnd, by: 2) {
+                let p = (rowOff + x) * 3
+                let b = Int(roi.bytes[p])
+                let g = Int(roi.bytes[p + 1])
+                let r = Int(roi.bytes[p + 2])
+                if r >= 215 && (r - b) >= 120 && g >= 95 && r > g {
+                    warmFirePx += 1
+                }
+                if r >= 235 && g >= 235 && b >= 225 {
+                    brightFlashPx += 1
+                }
+            }
+        }
+        // Real clean screenshots max out at <= 777 warm pixels from static gold crown badge.
+        return warmFirePx >= 1500 || (brightFlashPx >= 6000 && warmFirePx >= 950)
+    }
+
+    private func applyHandDualEngineRescueIfNeeded(
+        tplHand: [RawGlyphDetection],
+        handROI: BGRImageBuffer,
+        calibrated: BGRImageBuffer,
+        isSettlement: Bool
+    ) -> (hand: [RawGlyphDetection], rescued: Bool, elapsedMs: Double, minConf: Double?) {
+        guard !isSettlement, let cnn = coreMLEngine else {
+            return (tplHand, false, 0.0, nil)
+        }
+        let hasUnrecognized = tplHand.contains { $0.rank == nil }
+        let hasWideGap: Bool = {
+            guard tplHand.count >= 2 else { return false }
+            let sortedXs = tplHand.map(\.box.x).sorted()
+            for idx in 0..<(sortedXs.count - 1) {
+                if sortedXs[idx + 1] - sortedXs[idx] > 165 {
+                    return true
+                }
+            }
+            return false
+        }()
+        let needScan = hasUnrecognized || hasWideGap || (!tplHand.isEmpty && handHasStrongVFX(roi: handROI))
+        guard needScan, let rescued = cnn.rescueHand(in: calibrated) else {
+            return (tplHand, false, 0.0, nil)
+        }
+
+        var merged: [RawGlyphDetection] = []
+        merged.reserveCapacity(max(tplHand.count, rescued.detections.count))
+        var upgradedConfs: [Double] = []
+        var didRescue = false
+
+        for item in tplHand {
+            if item.rank != nil {
+                merged.append(item)
+                continue
+            }
+            let itemCx = Double(item.box.x) + Double(item.box.width) * 0.5
+            if let match = rescued.detections.min(by: {
+                let cx0 = Double($0.box.x) + Double($0.box.width) * 0.5
+                let cx1 = Double($1.box.x) + Double($1.box.width) * 0.5
+                return abs(cx0 - itemCx) < abs(cx1 - itemCx)
+            }), abs((Double(match.box.x) + Double(match.box.width) * 0.5) - itemCx) <= 56.0 {
+                merged.append(RawGlyphDetection(
+                    box: item.box,
+                    rank: match.rank,
+                    bestCode: match.bestCode,
+                    score: match.score,
+                    margin: match.margin
+                ))
+                upgradedConfs.append(match.score)
+                didRescue = true
+            } else {
+                merged.append(item)
+            }
+        }
+
+        // Recover any extra hand cards whose ink/backing contour was shattered by VFX
+        for det in rescued.detections {
+            let detCx = Double(det.box.x) + Double(det.box.width) * 0.5
+            let covered = merged.contains { existing in
+                let exCx = Double(existing.box.x) + Double(existing.box.width) * 0.5
+                return abs(exCx - detCx) < 72.0
+            }
+            if !covered {
+                merged.append(det)
+                upgradedConfs.append(det.score)
+                didRescue = true
+            }
+        }
+
+        merged.sort { $0.box.x < $1.box.x }
+        return (merged, didRescue, rescued.elapsedMs, upgradedConfs.min())
     }
 
     /// Multi-feature parallel turn-state detector calibrated on 2556x1179 iPhone 15 screenshots across 4 turn states

@@ -125,6 +125,7 @@ struct FrameDiagnosticRecord: Identifiable, Codable, Sendable {
     var outputModeLabel: String? = nil
     var voiceStatusSummary: String? = nil
     var pipStatusOverride: String? = nil
+    var visionSourceTag: String? = nil
 }
 
 struct AutoFrameOutcome: Sendable {
@@ -1431,7 +1432,8 @@ final class AutoFramePipeline: ObservableObject {
                 douZeroAudit: existingAudit,
                 outputModeLabel: advisorOutputMode.rawValue,
                 voiceStatusSummary: voiceAdvisor.lastVoiceStatusText,
-                pipStatusOverride: pipOk ? nil : pipStatusTextProvider?()
+                pipStatusOverride: pipOk ? nil : pipStatusTextProvider?(),
+                visionSourceTag: report.visionSourceTag
             )
             appendDiagnostic(rec)
             let out = AutoFrameOutcome(
@@ -2168,11 +2170,14 @@ final class AutoFramePipeline: ObservableObject {
             default: return nil
             }
         }()
-        let isPreOpeningPeasantTableGuard = (effectivePreStep7LandlordSeat == .leftOpponent || effectivePreStep7LandlordSeat == .rightOpponent)
-            && (tracker.playHistory.isEmpty || preStep7LandlordCount == 20)
+        let isPreOpeningPeasantGhostSelfGuard = (effectivePreStep7LandlordSeat == .leftOpponent || effectivePreStep7LandlordSeat == .rightOpponent)
+            && (preStep7LandlordCount == 20)
+            && tracker.playHistory.isEmpty
+            && (tracker.knownHandTotal == 17)
+            && (report.confirmedHandCards.count == 17)
         func isBlockedByPreOpeningPeasantGuard(_ seat: PlayerSeat) -> Bool {
-            guard isPreOpeningPeasantTableGuard else { return false }
-            return seat != effectivePreStep7LandlordSeat.playerSeat
+            guard isPreOpeningPeasantGhostSelfGuard else { return false }
+            return seat == .selfSeat
         }
 
         var hadDuplicateSeat = false
@@ -2286,7 +2291,7 @@ final class AutoFramePipeline: ObservableObject {
                         activeFingerprintBySeat[play.seat] = fp
                     }
                     hadDuplicateSeat = true
-                    dedupParts.append("\(sName)同事务滞留去重跳过")
+                    dedupParts.append("\(sName)同事务去重(滞留跳过)")
                     continue
                 }
             }
@@ -2387,6 +2392,26 @@ final class AutoFramePipeline: ObservableObject {
                     sawOpponentShowdownTable = true
                 }
                 continue
+            }
+
+            // Layer 3 safety arbitration for CoreML-rescued plays: verify badge drop count matches rescued card count when valid.
+            if play.isCoreMLRescued && (play.seat == .left || play.seat == .right) {
+                let currBadge = (play.seat == .left) ? report.leftRemainingCount : report.rightRemainingCount
+                let prevBadge = (play.seat == .left)
+                    ? (activeLedger?.leftCount ?? exclusionEngine.lastValidLeftCount)
+                    : (activeLedger?.rightCount ?? exclusionEngine.lastValidRightCount)
+                if let curr = currBadge, let prev = prevBadge, curr < prev {
+                    let drop = prev - curr
+                    let seatGap = max(
+                        exclusionEngine.pendingMissingCount(for: play.seat),
+                        activeLedger?.unresolvedMissingCount(for: play.seat) ?? 0
+                    )
+                    if play.cards.count != drop && (seatGap == 0 || play.cards.count > seatGap) {
+                        skippedReasons.append("\(sName)(\(cardsText))CoreML救场张数(\(play.cards.count))与角标降幅(\(drop))不一致，已安全拦截")
+                        hadReviewSeat = true
+                        continue
+                    }
+                }
             }
 
             var deductSelf = true
@@ -3193,7 +3218,7 @@ final class AutoFramePipeline: ObservableObject {
                     let primary = "要不起·已记\(targetVisual)"
                     let role = DouZeroModelRole.from(selfRole: selfPlayerRole)
                     let seatPrefix = (target.seat == .left) ? "左" : "右"
-                    let targetCardsStr = target.play.cards.map(\.displayTitle).joined(separator: " ")
+                    let targetCardsStr = target.play.cards.sorted { $0.power > $1.power }.map(\.displayTitle).joined(separator: " ")
                     let recent6: [String] = DouZeroOfficialFeatureBuilder.normalizedTurnSequence(
                         from: tracker.playHistory,
                         isFreeLead: false
