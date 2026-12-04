@@ -263,7 +263,36 @@ final class V092FreeLeadAndTurnAuditTests: XCTestCase {
             .seven, .six, .five, .five, .four, .four, .three, .three,
         ]
         _ = pipeline.processReport(
-            makeSynthReport(hand: hand17, leftCount: 20, rightCount: 17, isSelfActionTurnVisible: true, isFreeLeadTurn: true, sourceLabel: "init17"),
+            makeSynthReport(hand: hand17, leftCount: 20, rightCount: 17, isSelfActionTurnVisible: false, isFreeLeadTurn: false, sourceLabel: "deal17"),
+            tracker: tracker,
+            sourceKind: .appIntent
+        )
+        _ = pipeline.processReport(
+            makeSynthReport(
+                hand: hand17,
+                leftCount: 18,
+                rightCount: 17,
+                tablePlays: [
+                    TableSeatPlay(
+                        seat: .left,
+                        status: "visible",
+                        cards: [.ten, .ten],
+                        box: IntRect(x: 420, y: 290, width: 120, height: 150),
+                        fingerprint: "fp-l1010",
+                        minConfidence: 0.99,
+                        minMargin: 0.30
+                    )
+                ],
+                tableStatus: "visible",
+                isSelfActionTurnVisible: false,
+                isFreeLeadTurn: false,
+                sourceLabel: "left1010"
+            ),
+            tracker: tracker,
+            sourceKind: .appIntent
+        )
+        _ = pipeline.processReport(
+            makeSynthReport(hand: hand17, leftCount: 18, rightCount: 17, isSelfActionTurnVisible: true, isFreeLeadTurn: true, sourceLabel: "init17"),
             tracker: tracker,
             sourceKind: .appIntent
         )
