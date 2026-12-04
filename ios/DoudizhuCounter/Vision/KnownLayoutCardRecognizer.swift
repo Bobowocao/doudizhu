@@ -447,7 +447,7 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             for idx in plays.indices {
                 let play = plays[idx]
                 let isIllegalPartial = !play.cards.isEmpty && (DoudizhuRules.classify(play.cards) == nil)
-                guard play.status != "visible" || isIllegalPartial else { continue }
+                guard play.status != "visible" || (isIllegalPartial && cnn.hasStrongVFXEnergy(in: image, seat: play.seat)) else { continue }
                 if let rescued = cnn.rescueTableSeat(in: image, seat: play.seat, groupBox: play.box) {
                     let fpROI = image.crop(x: play.box.x, y: play.box.y, width: play.box.width, height: min(play.box.height, 200))
                     let digest = SHA256.hash(data: Data(fpROI.bytes))
