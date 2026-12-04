@@ -1193,16 +1193,14 @@ final class AutoFramePipeline: ObservableObject {
         let priorRecommendation = currentRecommendation
         let priorPresentedRecKey = lastPresentedRecommendationKey
         let hasRecognizedSelfHand = !report.confirmedHandCards.isEmpty
-        let effectiveIsSelfActionTurn = hasRecognizedSelfHand && report.isSelfActionTurnVisible
-        let effectiveIsFreeLeadTurn = hasRecognizedSelfHand && report.isFreeLeadTurn
+        var effectiveIsSelfActionTurn = hasRecognizedSelfHand && report.isSelfActionTurnVisible
+        var effectiveIsFreeLeadTurn = hasRecognizedSelfHand && report.isFreeLeadTurn
         let effectiveIsCannotBeatVisible = hasRecognizedSelfHand && report.isCannotBeatVisible
-        let effectiveTurnHitFeatures = effectiveIsSelfActionTurn ? report.selfTurnHitFeatures : []
+        var effectiveTurnHitFeatures = effectiveIsSelfActionTurn ? report.selfTurnHitFeatures : []
         let priorWasSelfTurn = lastActionTurnFlag || lastFreeLeadFlag
-        let currentIsSelfTurn = effectiveIsSelfActionTurn || effectiveIsFreeLeadTurn
-        let turnEnteredSelfAction = !priorWasSelfTurn && currentIsSelfTurn
-        if turnEnteredSelfAction {
-            selfTurnSequenceId += 1
-        }
+        var currentIsSelfTurn = effectiveIsSelfActionTurn || effectiveIsFreeLeadTurn
+        var turnEnteredSelfAction = !priorWasSelfTurn && currentIsSelfTurn
+        var triggeredBombOrEffectOcclusionGuard = false
         var pendingSelfHandHealAddedThisFrame = false
         var didTriggerVoiceEvalThisFrame = false
         let oppSummaryText = formatOpponentSummary(
@@ -1969,6 +1967,7 @@ final class AutoFramePipeline: ObservableObject {
                     if enforceSingleFrameHealGate {
                         if isBombOrEffectOccluded && (sortedToHeal.count > 1 || !isLegalSinglePlay) {
                             shouldApplyHeal = false
+                            triggeredBombOrEffectOcclusionGuard = true
                             pendingDeferredSelfHandDrop = nil
                             let guardMsg = "炸弹/特效遮挡保护：拦截单帧异常手牌缺失(\(healText))，保留现有手牌"
                             notes.append(guardMsg)
@@ -2138,6 +2137,11 @@ final class AutoFramePipeline: ObservableObject {
             for play in candidates where play.status == "visible" && !play.cards.isEmpty {
                 let effConf = play.minConfidence ?? minConf ?? 1.0
                 guard effConf >= tracker.confidenceThreshold else { continue }
+                if (play.seat == .left || play.seat == .right),
+                   let fp = play.fingerprint,
+                   fp == fingerprintsBeforeFrame[play.seat] {
+                    continue
+                }
                 switch play.seat {
                 case .left:
                     leftVec = AtomicCardAlgebra.vecFromRanks(play.cards)
@@ -2355,9 +2359,20 @@ final class AutoFramePipeline: ObservableObject {
                 autoRegisteredEventCount += 1
                 let committedBadgeCount: Int? = {
                     switch item.seat {
-                    case .left: return report.leftRemainingCount
-                    case .right: return report.rightRemainingCount
-                    case .selfSeat: return tracker.knownHandTotal
+                    case .left:
+                        if let c = report.leftRemainingCount { return c }
+                        if let base = activeLedger?.leftCount ?? exclusionEngine.lastValidLeftCount {
+                            return max(0, base - item.cards.count)
+                        }
+                        return nil
+                    case .right:
+                        if let c = report.rightRemainingCount { return c }
+                        if let base = activeLedger?.rightCount ?? exclusionEngine.lastValidRightCount {
+                            return max(0, base - item.cards.count)
+                        }
+                        return nil
+                    case .selfSeat:
+                        return tracker.knownHandTotal
                     }
                 }()
                 lastCommittedTablePlayBySeat[item.seat] = (
@@ -2383,7 +2398,12 @@ final class AutoFramePipeline: ObservableObject {
                     recordedDeductions.append("悬案补认领(\(sName)):\(cardsText)[MysteryReclaim]")
                 } else {
                     if item.ledgerKey == nil && (item.seat == .left || item.seat == .right) {
-                        _ = activeLedger?.applyExternalDeduction(cards: item.cards)
+                        let seatBadgeWasNil = (item.seat == .left ? report.leftRemainingCount : report.rightRemainingCount) == nil
+                        if seatBadgeWasNil {
+                            _ = activeLedger?.recordExternalTablePlay(seat: item.seat, cards: item.cards)
+                        } else {
+                            _ = activeLedger?.applyExternalDeduction(cards: item.cards)
+                        }
                     }
                     notes.append("自动记牌(\(sName)): \(cardsText)")
                     let tag = item.ledgerKey != nil ? "账本零延迟扣牌(\(sName)):\(cardsText)[AtomicCardLedger]" : "常规桌面扣牌(\(sName)):\(cardsText)[recordPlay]"
@@ -2672,6 +2692,53 @@ final class AutoFramePipeline: ObservableObject {
             roundBaseline.validRightCount = obsR
         }
 
+        // v1.0.2 硬护栏 1（农民等待地主首出）：阵营已锁为农民且当前局历史为空或地主仍剩 20 张时，
+        // 严禁加倍按钮误检触发 isSelfTurn / isFreeLead 或出牌推理。
+        let isLockedPeasant = (landlordSeat == .leftOpponent || landlordSeat == .rightOpponent)
+        let landlordKnownCount: Int? = {
+            switch landlordSeat {
+            case .leftOpponent:
+                return report.leftRemainingCount ?? activeLedger?.leftCount ?? exclusionEngine.lastValidLeftCount
+            case .rightOpponent:
+                return report.rightRemainingCount ?? activeLedger?.rightCount ?? exclusionEngine.lastValidRightCount
+            default:
+                return nil
+            }
+        }()
+        let isPeasantAwaitingLandlordFirstPlay = isLockedPeasant
+            && (tracker.playHistory.isEmpty || landlordKnownCount == 20)
+        if isPeasantAwaitingLandlordFirstPlay {
+            effectiveIsSelfActionTurn = false
+            effectiveIsFreeLeadTurn = false
+            effectiveTurnHitFeatures = []
+        }
+
+        // v1.0.2 硬护栏 2（禁止误判自由先手）：桌面存在对手可见牌面 / 本帧刚登记对手出牌 / 命中炸弹特效遮挡保护 / 孤立单一黄橙或绿提示键。
+        let hasVisibleOppPlayForTurn = !ignoredKittyFlipAnimationThisFrame && report.tablePlays.contains {
+            ($0.seat == .left || $0.seat == .right) && $0.status == "visible" && !$0.cards.isEmpty
+        }
+        let registeredOppPlayThisFrame = registeredPlaysThisFrame.contains {
+            ($0.seat == .left || $0.seat == .right) && !$0.cards.isEmpty
+        }
+        let isIsolatedSingleWeakTurnFeature: Bool = {
+            let feats = report.selfTurnHitFeatures
+            guard feats.count == 1 else { return false }
+            return feats[0] == "亮黄橙出牌键" || feats[0] == "暗橙出牌键" || feats[0] == "亮绿提示键"
+        }()
+        let forbidFreeLeadThisFrame = hasVisibleOppPlayForTurn
+            || registeredOppPlayThisFrame
+            || triggeredBombOrEffectOcclusionGuard
+            || isIsolatedSingleWeakTurnFeature
+        if forbidFreeLeadThisFrame {
+            effectiveIsFreeLeadTurn = false
+        }
+
+        currentIsSelfTurn = effectiveIsSelfActionTurn || effectiveIsFreeLeadTurn
+        turnEnteredSelfAction = !priorWasSelfTurn && currentIsSelfTurn
+        if turnEnteredSelfAction {
+            selfTurnSequenceId += 1
+        }
+
         lastActionTurnFlag = effectiveIsSelfActionTurn
         lastFreeLeadFlag = effectiveIsFreeLeadTurn
         lastCannotBeatFlag = effectiveIsCannotBeatVisible
@@ -2682,7 +2749,9 @@ final class AutoFramePipeline: ObservableObject {
             registeredPlaysThisFrame: registeredPlaysThisFrame,
             triggerRecordId: frameDiagnosticId,
             forceNotifyOnTurnTransition: turnEnteredSelfAction || (effectiveIsFreeLeadTurn && !priorWasSelfTurn),
-            opponentFinishedThisFrame: opponentFinishedThisFrame
+            opponentFinishedThisFrame: opponentFinishedThisFrame,
+            forbidFreeLeadThisFrame: forbidFreeLeadThisFrame,
+            isPeasantAwaitingLandlordFirstPlay: isPeasantAwaitingLandlordFirstPlay
         )
         let dedupLabel = dedupParts.isEmpty ? "未重复" : dedupParts.joined(separator: "；")
         let combinedRejection = skippedReasons.isEmpty ? nil : skippedReasons.joined(separator: "；")
@@ -2777,13 +2846,20 @@ final class AutoFramePipeline: ObservableObject {
         registeredPlaysThisFrame: [(seat: PlayerSeat, cards: [CardRank])],
         triggerRecordId: UUID? = nil,
         forceNotifyOnTurnTransition: Bool = false,
-        opponentFinishedThisFrame: Bool = false
+        opponentFinishedThisFrame: Bool = false,
+        forbidFreeLeadThisFrame: Bool = false,
+        isPeasantAwaitingLandlordFirstPlay: Bool = false
     ) -> Bool {
         guard isDouZeroEnabled else {
             cancelPendingInferenceAndClearRecommendation()
             return false
         }
         guard !report.confirmedHandCards.isEmpty else {
+            lastDecisionContext = nil
+            cancelPendingInferenceAndClearRecommendation()
+            return false
+        }
+        if isPeasantAwaitingLandlordFirstPlay {
             lastDecisionContext = nil
             cancelPendingInferenceAndClearRecommendation()
             return false
@@ -2798,7 +2874,7 @@ final class AutoFramePipeline: ObservableObject {
         }
 
         let effectiveIsSelfActionTurn = report.isSelfActionTurnVisible || report.isFreeLeadTurn
-        let effectiveIsFreeLeadTurn = report.isFreeLeadTurn
+        let effectiveIsFreeLeadTurn = !forbidFreeLeadThisFrame && report.isFreeLeadTurn
         let effectiveIsCannotBeatVisible = report.isCannotBeatVisible
 
         let hasVisibleOppPlay = report.tablePlays.contains {
@@ -2816,9 +2892,11 @@ final class AutoFramePipeline: ObservableObject {
             && (tracker.playedCardsTotal == 0)
             && isAllTableEmpty
 
-        let isFreeLead = effectiveIsFreeLeadTurn
+        let isFreeLead = !forbidFreeLeadThisFrame && (
+            effectiveIsFreeLeadTurn
             || isLandlordOpening20Precompute
             || (effectiveIsSelfActionTurn && report.tableStatus == "empty" && !hasVisibleOppPlay)
+        )
         let visibleOppFallback: (seat: PlayerSeat, cards: [CardRank], handPlay: HandPlay)? =
             (effectiveIsSelfActionTurn && !isFreeLead) ? visibleOpponentTablePlayFallback(from: report) : nil
         let needsHistoryOpponentFallback = !isFreeLead

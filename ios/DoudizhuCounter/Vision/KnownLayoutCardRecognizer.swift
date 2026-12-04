@@ -706,8 +706,18 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
 
         let isSelfTurn = !hitFeatures.isEmpty
         let isLeftPassDisabled = (left.dimBlue >= 2000) && (left.dimBlue > left.brightBlue * 2)
-        let isCenteredFreeLead = (leftBlueTotal < 800) && (hasCenteredHint || hasCenteredPlay)
-        let isFreeLead = isSelfTurn && (!hasOpponentTablePlay || isLeftPassDisabled || isCenteredFreeLead)
+        let isCenteredFreeLead = (leftBlueTotal < 800)
+            && ((hasCenteredHint && hasCenteredPlay) || centeredPlayZone.grayPlay >= 2400 || centeredHintZone.blueHint >= 2600)
+        // 孤立单一黄橙/暗橙/亮绿按钮（既无倒计时闹钟，也无双键完整组合）严禁单独判定为自由先手。
+        let isIsolatedWeakSingleButton = (hitFeatures.count == 1) && (
+            hitFeatures[0] == "亮黄橙出牌键"
+            || hitFeatures[0] == "暗橙出牌键"
+            || hitFeatures[0] == "亮绿提示键"
+        )
+        let isFreeLead = isSelfTurn
+            && !hasOpponentTablePlay
+            && !isIsolatedWeakSingleButton
+            && (isLeftPassDisabled || isCenteredFreeLead || hitFeatures.count >= 2)
 
         return (false, isSelfTurn, isFreeLead, false, hitFeatures)
     }

@@ -286,7 +286,7 @@ final class V0951HotfixRegressionTests: XCTestCase {
             .eight, .seven, .six, .five, .four, .three, .three, .three,
         ]
         _ = pipeline.processReport(
-            makeReport(label: "bg_open17", hand: hand17.map { Optional($0) }, leftCount: 20, rightCount: 17),
+            makeReport(label: "bg_open17", hand: hand17.map { Optional($0) }, leftCount: 17, rightCount: 20),
             tracker: tracker,
             sourceKind: .appIntent
         )
@@ -295,8 +295,8 @@ final class V0951HotfixRegressionTests: XCTestCase {
                 label: "bg_right_Q_self_turn",
                 hand: hand17.map { Optional($0) },
                 tablePlays: [seatPlay(.right, [.queen], tag: "r1")],
-                leftCount: 20,
-                rightCount: 16,
+                leftCount: 17,
+                rightCount: 19,
                 isSelfTurn: true,
                 hitFeatures: ["白色不要", "白色提示"]
             ),

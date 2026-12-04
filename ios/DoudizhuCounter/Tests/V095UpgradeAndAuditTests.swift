@@ -403,9 +403,21 @@ final class V095UpgradeAndAuditTests: XCTestCase {
         ]
         var pipRefreshCalls = 0
 
-        // Frame 1: Left landlord still thinking (not self turn)
+        // Frame 1: Left landlord leads 3 (20 -> 19), then self beats with 4 (17 -> 16); afterwards wait on right peasant
+        _ = pipeline.processReport(
+            makeReport(label: "open_deal", hand: hand17, leftCount: 20, rightCount: 17, isSelfTurn: false, isFreeLead: false),
+            tracker: tracker,
+            sourceKind: .appIntent
+        )
+        _ = pipeline.processReport(
+            makeReport(label: "left_lead_3", hand: hand17, tablePlays: [seatPlay(.left, [.three], tag: "l3")], leftCount: 19, rightCount: 17, isSelfTurn: true, isFreeLead: false),
+            tracker: tracker,
+            sourceKind: .appIntent
+        )
+        var hand16 = hand17
+        if let idx = hand16.firstIndex(of: .four) { hand16.remove(at: idx) }
         let out1 = pipeline.processReport(
-            makeReport(label: "wait_opp", hand: hand17, leftCount: 20, rightCount: 17, isSelfTurn: false, isFreeLead: false),
+            makeReport(label: "wait_opp", hand: hand16, tablePlays: [seatPlay(.selfSeat, [.four], tag: "s4")], leftCount: 19, rightCount: 17, isSelfTurn: false, isFreeLead: false),
             tracker: tracker,
             sourceKind: .appIntent
         ) {
@@ -416,9 +428,9 @@ final class V095UpgradeAndAuditTests: XCTestCase {
         XCTAssertEqual(out1.decision, .acceptedAutoRegistered)
         let callsAfterOpen = pipRefreshCalls
 
-        // Frame 2: All counts IDENTICAL (17/20/17, empty table), ONLY turn transitions to self free lead!
+        // Frame 2: All counts IDENTICAL (16/19/17, empty table), ONLY turn transitions to self free lead!
         let out2 = pipeline.processReport(
-            makeReport(label: "enter_free_lead", hand: hand17, leftCount: 20, rightCount: 17, isSelfTurn: true, isFreeLead: true),
+            makeReport(label: "enter_free_lead", hand: hand16, leftCount: 19, rightCount: 17, isSelfTurn: true, isFreeLead: true),
             tracker: tracker,
             sourceKind: .appIntent
         ) {

@@ -529,9 +529,9 @@ final class V093StabilityAndVisibilityTests: XCTestCase {
         XCTAssertTrue(repClock.selfTurnHitFeatures.contains("己方倒计时闹钟"))
 
         // Feed all 4 recognized turn states into AutoFramePipeline and verify DouZero computes a valid move every time!
-        let hand17: [CardRank] = [
-            .two, .ace, .ace, .king, .queen, .jack, .ten, .nine, .eight,
-            .seven, .six, .five, .four, .three, .three, .king, .queen,
+        let landlordOpening20: [CardRank] = [
+            .bigJoker, .two, .ace, .ace, .king, .queen, .jack, .ten, .nine, .eight,
+            .seven, .six, .five, .four, .three, .three, .king, .queen, .five, .four,
         ]
         for (idx, recogn) in [repGray, repYellow, repCentered, repClock].enumerated() {
             let tracker = GameTrackerState(roundId: "v093-turn-\(idx)")
@@ -539,8 +539,8 @@ final class V093StabilityAndVisibilityTests: XCTestCase {
             pipe.setDouZeroEnabled(true)
             let synth = makeReport(
                 label: "e2e_turn_\(idx)",
-                hand: hand17.map { Optional($0) },
-                leftCount: 20,
+                hand: landlordOpening20.map { Optional($0) },
+                leftCount: 17,
                 rightCount: 17,
                 isBidding: recogn.isBiddingOrDoublingStage,
                 isSelfTurn: recogn.isSelfActionTurnVisible,

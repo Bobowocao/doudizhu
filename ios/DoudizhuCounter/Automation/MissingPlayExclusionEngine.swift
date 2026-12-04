@@ -312,8 +312,15 @@ final class MissingPlayExclusionEngine {
                 lastValidLeftCount = rawL
                 minObservedLeftCount = minObservedLeftCount.map { min($0, rawL) } ?? rawL
             }
-        } else if let why = leftRejectionReason {
-            skippedReason = appendNote(skippedReason, "左家角标跳过：\(why)")
+        } else {
+            if regLeftCount > 0, let prevL = priorLeft {
+                let inferredL = max(0, prevL - regLeftCount)
+                lastValidLeftCount = inferredL
+                minObservedLeftCount = minObservedLeftCount.map { min($0, inferredL) } ?? inferredL
+            }
+            if let why = leftRejectionReason {
+                skippedReason = appendNote(skippedReason, "左家角标跳过：\(why)")
+            }
         }
 
         if let rawR = screenRightCount {
@@ -324,8 +331,15 @@ final class MissingPlayExclusionEngine {
                 lastValidRightCount = rawR
                 minObservedRightCount = minObservedRightCount.map { min($0, rawR) } ?? rawR
             }
-        } else if let why = rightRejectionReason {
-            skippedReason = appendNote(skippedReason, "右家角标跳过：\(why)")
+        } else {
+            if regRightCount > 0, let prevR = priorRight {
+                let inferredR = max(0, prevR - regRightCount)
+                lastValidRightCount = inferredR
+                minObservedRightCount = minObservedRightCount.map { min($0, inferredR) } ?? inferredR
+            }
+            if let why = rightRejectionReason {
+                skippedReason = appendNote(skippedReason, "右家角标跳过：\(why)")
+            }
         }
 
         if let inferredSelf = selfInferredPlay,

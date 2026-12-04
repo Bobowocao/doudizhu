@@ -566,6 +566,30 @@ final class AtomicCardLedger {
         return true
     }
 
+    /// Synchronizes an opponent table play recognized while that seat's badge was nil:
+    /// deducts from wPool, advances that seat's expected badge baseline, and commits the key so
+    /// subsequent frames when the badge recovers will not double-deduct the same play.
+    @discardableResult
+    func recordExternalTablePlay(seat: PlayerSeat, cards: [CardRank]) -> Bool {
+        guard seat == .left || seat == .right, !cards.isEmpty else { return false }
+        let vec = AtomicCardAlgebra.vecFromRanks(cards)
+        guard AtomicCardAlgebra.vecLe(vec, wPool) else { return false }
+        wPool = AtomicCardAlgebra.vecSub(wPool, vec)
+
+        let oldC = currentCount(for: seat)
+        let newC = max(0, oldC - cards.count)
+        setCurrentCount(newC, for: seat)
+        committedKeys.insert(AtomicCommittedKey(player: seat, cBefore: oldC, cAfter: newC))
+        if let sig = AtomicCardAlgebra.classifyMove(vec) {
+            lastTableMoveSeat = seat
+            lastTableMoveSig = sig
+        }
+        if let tx = activeTx(for: seat), tx.size <= cards.count {
+            setActiveTx(nil, for: seat)
+        }
+        return true
+    }
+
     func audit() -> AtomicLedgerAudit {
         let cOut = leftCount + rightCount
         let poolSum = AtomicCardAlgebra.vecSum(wPool)

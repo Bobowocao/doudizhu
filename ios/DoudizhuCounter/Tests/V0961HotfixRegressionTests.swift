@@ -126,13 +126,25 @@ final class V0961HotfixRegressionTests: XCTestCase {
         )
         XCTAssertEqual(pipeline.landlordSeat, .leftOpponent)
 
-        // 右家先出 4 (17 -> 16)
+        // 左地主先出 3 (20 -> 19)，随后右家接 4 (17 -> 16)
+        _ = pipeline.processReport(
+            makeReport(
+                label: "left_3",
+                hand: hand17,
+                tablePlays: [seatPlay(.left, [.three], tag: "l3")],
+                leftCount: 19,
+                rightCount: 17,
+                recognizedAt: t0.addingTimeInterval(2)
+            ),
+            tracker: tracker,
+            sourceKind: .appIntent
+        )
         _ = pipeline.processReport(
             makeReport(
                 label: "right_4",
                 hand: hand17,
                 tablePlays: [seatPlay(.right, [.four], tag: "r4")],
-                leftCount: 20,
+                leftCount: 19,
                 rightCount: 16,
                 recognizedAt: t0.addingTimeInterval(5)
             ),
@@ -148,7 +160,7 @@ final class V0961HotfixRegressionTests: XCTestCase {
                 label: "20:21:30_right_obscured",
                 hand: hand16,
                 tablePlays: [seatPlay(.selfSeat, [.smallJoker], tag: "ssj"), obscuredSeatPlay(.right)],
-                leftCount: 20,
+                leftCount: 19,
                 rightCount: 15,
                 isSelfTurn: false,
                 isFreeLead: false,
@@ -168,7 +180,7 @@ final class V0961HotfixRegressionTests: XCTestCase {
                 label: "20:21:35_right_bigjoker_visible",
                 hand: hand16,
                 tablePlays: [seatPlay(.right, [.bigJoker], tag: "rbj")],
-                leftCount: 20,
+                leftCount: 19,
                 rightCount: 15,
                 isSelfTurn: true,
                 isFreeLead: false,
@@ -203,7 +215,7 @@ final class V0961HotfixRegressionTests: XCTestCase {
                 label: "20:21:40_right_bigjoker_linger",
                 hand: hand16,
                 tablePlays: [seatPlay(.right, [.bigJoker], tag: nil)],
-                leftCount: 20,
+                leftCount: 19,
                 rightCount: 15,
                 isSelfTurn: true,
                 isFreeLead: false,
@@ -339,14 +351,26 @@ final class V0961HotfixRegressionTests: XCTestCase {
             tracker: tracker,
             sourceKind: .appIntent
         )
-        // 我方出 小 -> 此时 tracker.lastValidPlay?.seat == .selfSeat，并且右家角标已与本帧同步停留在 16（同事务跳过）
+        // 左地主先出 4 (20 -> 19)，随后我方出 小 -> 此时 tracker.lastValidPlay?.seat == .selfSeat，并且右家角标未变
+        _ = pipeline.processReport(
+            makeReport(
+                label: "left_4",
+                hand: hand17,
+                tablePlays: [seatPlay(.left, [.four], tag: "l4")],
+                leftCount: 19,
+                rightCount: 17,
+                recognizedAt: t0.addingTimeInterval(2)
+            ),
+            tracker: tracker,
+            sourceKind: .appIntent
+        )
         let hand16 = remove([.smallJoker], from: hand17)
         _ = pipeline.processReport(
             makeReport(
                 label: "self_sj",
                 hand: hand16,
                 tablePlays: [seatPlay(.selfSeat, [.smallJoker], tag: "ssj")],
-                leftCount: 20,
+                leftCount: 19,
                 rightCount: 17,
                 recognizedAt: t0.addingTimeInterval(5)
             ),
@@ -362,7 +386,7 @@ final class V0961HotfixRegressionTests: XCTestCase {
                 label: "follow_with_visible_bigjoker",
                 hand: hand16,
                 tablePlays: [seatPlay(.right, [.bigJoker], tag: "rbj-visible")],
-                leftCount: 20,
+                leftCount: 19,
                 rightCount: 17,
                 isSelfTurn: true,
                 isFreeLead: false,
