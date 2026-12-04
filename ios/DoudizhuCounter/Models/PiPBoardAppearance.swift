@@ -198,7 +198,8 @@ enum DouZeroRightPanelFormatter {
         recommendation: DouZeroRecommendation?,
         style: DouZeroPlayStyle,
         alertBanner: String?,
-        isHardFuse: Bool
+        isHardFuse: Bool,
+        rightPlayConfirmationText: String? = nil
     ) -> DouZeroRightPanelLayoutSpec {
         let amber = PiPRGBAColor(r: 1.0, g: 0.76, b: 0.18, a: 1.0)
         let red = PiPRGBAColor(r: 1.0, g: 0.34, b: 0.30, a: 1.0)
@@ -208,6 +209,7 @@ enum DouZeroRightPanelFormatter {
         let goldMain = PiPRGBAColor(r: 1.0, g: 0.86, b: 0.24, a: 1.0)
         let passMain = PiPRGBAColor(r: 0.82, g: 0.86, b: 0.92, a: 1.0)
         let standbyGray = PiPRGBAColor(r: 0.48, g: 0.52, b: 0.60, a: 0.92)
+        let rightConfirmMint = PiPRGBAColor(r: 0.52, g: 0.90, b: 0.72, a: 1.0)
 
         // 1. Hard fuse: missing >= 3, over-deduction, or logic conflict
         if isHardFuse || (recommendation == nil && isSevereAlertBanner(alertBanner)) {
@@ -227,8 +229,24 @@ enum DouZeroRightPanelFormatter {
             )
         }
 
-        // 2. Standby (not self turn or waiting in lobby)
+        // 2. Standby OR right-seat just recorded confirmation
         guard let rec = recommendation, rec.kind != .waitingTurn, !rec.primaryLabel.isEmpty else {
+            if let confirm = rightPlayConfirmationText, !confirm.isEmpty {
+                let isShort = confirm.count <= 6
+                let line1 = isShort ? confirm : "已记右"
+                let line2: String? = isShort ? nil : String(confirm.dropFirst(3))
+                return DouZeroRightPanelLayoutSpec(
+                    microTag: "已入账·等左",
+                    microTagColor: rightConfirmMint,
+                    line1: line1,
+                    line1FontSize: isShort ? 42 : 48,
+                    line2: line2,
+                    line2FontSize: line2 == nil ? 0 : 36,
+                    mainColor: rightConfirmMint,
+                    isStandby: false,
+                    isHardFuse: false
+                )
+            }
             return DouZeroRightPanelLayoutSpec(
                 microTag: "斗零·\(style.pipStyleTag)",
                 microTagColor: standbyGray,
@@ -246,7 +264,10 @@ enum DouZeroRightPanelFormatter {
         let mildCount = rec.missingCardWarningCount
         let microTag: String
         let microColor: PiPRGBAColor
-        if rec.isGuaranteedWin {
+        if rec.isCannotBeatShortCircuit {
+            microTag = mildCount > 0 ? "参·漏\(mildCount)" : "要不起·0ms"
+            microColor = mildCount > 0 ? orange : amber
+        } else if rec.isGuaranteedWin {
             microTag = "必胜·100%"
             microColor = goldMain
         } else if mildCount > 0 {
@@ -258,6 +279,23 @@ enum DouZeroRightPanelFormatter {
         } else {
             microTag = "荐出·\(rec.style.pipStyleTag)"
             microColor = cyanTag
+        }
+
+        if rec.isCannotBeatShortCircuit || rec.primaryLabel.hasPrefix("要不起") {
+            let targetText = (rec.alternativeLabel?.isEmpty == false)
+                ? "已记\(rec.alternativeLabel!)"
+                : String(rec.primaryLabel.replacingOccurrences(of: "要不起·", with: ""))
+            return DouZeroRightPanelLayoutSpec(
+                microTag: microTag,
+                microTagColor: microColor,
+                line1: "要不起",
+                line1FontSize: 56,
+                line2: targetText.isEmpty ? nil : targetText,
+                line2FontSize: targetText.isEmpty ? 0 : (targetText.count <= 6 ? 36 : 30),
+                mainColor: passMain,
+                isStandby: false,
+                isHardFuse: false
+            )
         }
 
         // 4. Special handling for bidding / pass / rocket / bombs
@@ -816,7 +854,8 @@ enum PiPCoreGraphicsBackdropRenderer {
         recommendation: DouZeroRecommendation?,
         style: DouZeroPlayStyle,
         alertBanner: String?,
-        isHardFuse: Bool
+        isHardFuse: Bool,
+        rightPlayConfirmationText: String? = nil
     ) {
         let panelX = rightPanelStartX
         let panelW = canvasSize.width - panelX
@@ -826,7 +865,8 @@ enum PiPCoreGraphicsBackdropRenderer {
             recommendation: recommendation,
             style: style,
             alertBanner: alertBanner,
-            isHardFuse: isHardFuse
+            isHardFuse: isHardFuse,
+            rightPlayConfirmationText: rightPlayConfirmationText
         )
 
         // Vertical subtle divider at x = 1298
@@ -926,7 +966,8 @@ enum PiPCoreGraphicsBackdropRenderer {
         showRightDouZeroPanel: Bool = false,
         playStyle: DouZeroPlayStyle = .balanced,
         isHardFuse: Bool = false,
-        isDisguiseMode: Bool = false
+        isDisguiseMode: Bool = false,
+        rightPlayConfirmationText: String? = nil
     ) -> CVPixelBuffer? {
         let canvasSize = singleRowCanvasSize
         guard let buffer = makePixelBuffer(size: canvasSize) else { return nil }
@@ -1021,7 +1062,8 @@ enum PiPCoreGraphicsBackdropRenderer {
                 recommendation: recommendation,
                 style: playStyle,
                 alertBanner: alertBanner,
-                isHardFuse: isHardFuse
+                isHardFuse: isHardFuse,
+                rightPlayConfirmationText: rightPlayConfirmationText
             )
         } else {
             if let headerText, !headerText.isEmpty {

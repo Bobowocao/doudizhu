@@ -380,7 +380,8 @@ final class ScreenshotInputManager: ObservableObject {
                     isDouZeroEnabled: pipeline.isDouZeroEnabled,
                     playStyle: pipeline.douZeroPlayStyle,
                     isHardFuse: pipeline.isHardLedgerFuseForAI,
-                    alertBanner: pipeline.reconciliationSummary.pipAlertText
+                    alertBanner: pipeline.reconciliationSummary.pipAlertText,
+                    rightPlayConfirmationText: pipeline.pipRightPlayConfirmationText
                 )
             }
             lastOutcome = outcome

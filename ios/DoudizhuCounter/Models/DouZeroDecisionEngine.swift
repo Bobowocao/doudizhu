@@ -298,6 +298,7 @@ struct DouZeroRecommendation: Equatable, Codable, Sendable {
     let missingCardWarningCount: Int
     let usedFallbackBaseline: Bool
     var isGuaranteedWin: Bool = false
+    var isCannotBeatShortCircuit: Bool = false
     var decisionAudit: DouZeroDecisionAudit? = nil
     var biddingSummary: DouZeroBiddingSummary? = nil
 
@@ -313,6 +314,7 @@ struct DouZeroRecommendation: Equatable, Codable, Sendable {
         missingCardWarningCount: Int = 0,
         usedFallbackBaseline: Bool = false,
         isGuaranteedWin: Bool = false,
+        isCannotBeatShortCircuit: Bool = false,
         decisionAudit: DouZeroDecisionAudit? = nil,
         biddingSummary: DouZeroBiddingSummary? = nil
     ) {
@@ -327,6 +329,7 @@ struct DouZeroRecommendation: Equatable, Codable, Sendable {
         self.missingCardWarningCount = missingCardWarningCount
         self.usedFallbackBaseline = usedFallbackBaseline
         self.isGuaranteedWin = isGuaranteedWin
+        self.isCannotBeatShortCircuit = isCannotBeatShortCircuit
         self.decisionAudit = decisionAudit
         self.biddingSummary = biddingSummary
     }
@@ -341,6 +344,9 @@ struct DouZeroRecommendation: Equatable, Codable, Sendable {
     var pipCompactText: String {
         guard kind != .waitingTurn, !primaryLabel.isEmpty else {
             return ""
+        }
+        if isCannotBeatShortCircuit {
+            return primaryLabel
         }
         if isGuaranteedWin && kind == .playMove {
             return "必胜·\(primaryLabel)"

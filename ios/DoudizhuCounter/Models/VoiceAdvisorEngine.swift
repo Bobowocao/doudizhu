@@ -331,7 +331,7 @@ final class VoiceAdvisorEngine: ObservableObject {
 
     static func moveIdentityKey(for rec: DouZeroRecommendation) -> String {
         let cardsKey = rec.recommendedCards.map(\.rawValue).joined(separator: ",")
-        return "\(rec.kind.rawValue):\(rec.primaryLabel):\(cardsKey):\(rec.isGuaranteedWin)"
+        return "\(rec.kind.rawValue):\(rec.primaryLabel):\(cardsKey):\(rec.isGuaranteedWin):\(rec.isCannotBeatShortCircuit)"
     }
 
     static func formatSpokenText(for rec: DouZeroRecommendation) -> String {
@@ -347,6 +347,9 @@ final class VoiceAdvisorEngine: ObservableObject {
                 default:
                     return rec.primaryLabel == "不叫" ? "不叫" : DouZeroBiddingTier.mustGrab.spokenText
                 }
+            }
+            if rec.isCannotBeatShortCircuit || rec.primaryLabel.hasPrefix("要不起") {
+                return "要不起"
             }
             if rec.kind == .pass || rec.primaryLabel == "不要" || rec.primaryLabel == "不出" {
                 return "不要"

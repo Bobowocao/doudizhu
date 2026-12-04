@@ -63,6 +63,7 @@ struct DoudizhuCounterApp: App {
                                 recommendation,
                                 liveSelfHand: liveHand,
                                 isHardFuse: pipeline?.isHardLedgerFuseForAI ?? false,
+                                rightPlayConfirmationText: pipeline?.pipRightPlayConfirmationText,
                                 forceRefresh: forceRefresh
                             )
                         }
@@ -73,7 +74,8 @@ struct DoudizhuCounterApp: App {
                             pip?.updateRecommendation(
                                 recommendation,
                                 liveSelfHand: liveHand,
-                                isHardFuse: pipeline?.isHardLedgerFuseForAI ?? false
+                                isHardFuse: pipeline?.isHardLedgerFuseForAI ?? false,
+                                rightPlayConfirmationText: pipeline?.pipRightPlayConfirmationText
                             )
                         }
                         // Never bind native PiP playback pause callbacks to AutoFramePipeline.setPaused:
@@ -107,7 +109,8 @@ struct DoudizhuCounterApp: App {
                             isDouZeroEnabled: pipeline.isDouZeroEnabled,
                             playStyle: pipeline.douZeroPlayStyle,
                             isHardFuse: pipeline.isHardLedgerFuseForAI,
-                            alertBanner: pipeline.reconciliationSummary.pipAlertText
+                            alertBanner: pipeline.reconciliationSummary.pipAlertText,
+                            rightPlayConfirmationText: pipeline.pipRightPlayConfirmationText
                         )
                         AppRuntimeCoordinator.shared.consumePendingRestorePiPIfNeeded()
                     }

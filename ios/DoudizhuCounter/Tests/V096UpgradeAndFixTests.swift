@@ -442,8 +442,12 @@ final class V096UpgradeAndFixTests: XCTestCase {
         pipe.setAdvisorOutputMode(.visualAndEarpiece)
         let hand17: [CardRank] = [.two, .ace, .king, .king, .king, .jack, .jack, .nine, .nine, .eight, .seven, .seven, .five, .five, .three, .three, .three]
         _ = pipe.processReport(makeReport(label: "deal", hand: hand17, leftCount: 20, rightCount: 17), tracker: tracker, sourceKind: .appIntent)
+        _ = pipe.processReport(
+            makeReport(label: "left_open_3", hand: hand17, tablePlays: [seatPlay(.left, [.three], tag: "l3")], leftCount: 19, rightCount: 17, isSelfTurn: false),
+            tracker: tracker, sourceKind: .appIntent
+        )
         let opp = pipe.processReport(
-            makeReport(label: "right_4_not_self", hand: hand17, tablePlays: [seatPlay(.right, [.four], tag: "r4")], leftCount: 20, rightCount: 16, isSelfTurn: false),
+            makeReport(label: "right_4_not_self", hand: hand17, tablePlays: [seatPlay(.right, [.four], tag: "r4")], leftCount: 19, rightCount: 16, isSelfTurn: false),
             tracker: tracker, sourceKind: .appIntent
         )
         await pipe.waitForPendingInferenceForTesting()

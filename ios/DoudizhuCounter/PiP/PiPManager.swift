@@ -45,6 +45,7 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
     private var lastDouZeroStyle: DouZeroPlayStyle = DouZeroPreferencesStore.loadUserSelectableStyle()
     private var lastIsHardFuse: Bool = false
     private var lastAlertBanner: String? = nil
+    private var lastRightPlayConfirmationText: String? = nil
     private var observers: [NSObjectProtocol] = []
     private var keepaliveTimer: Timer?
     private let pauseLock = NSLock()
@@ -199,6 +200,8 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
         isHardFuse: Bool? = nil,
         subtitle: String? = nil,
         alertBanner: String? = nil,
+        rightPlayConfirmationText: String? = nil,
+        shouldUpdateRightConfirmation: Bool = false,
         flushBeforeEnqueue: Bool = false
     ) -> (Bool, Double) {
         let t0 = CFAbsoluteTimeGetCurrent()
@@ -210,6 +213,7 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
         if let remainingKitty { lastRemainingKitty = remainingKitty }
         if let timerBanner { lastTimerBanner = timerBanner }
         if shouldUpdateRecommendation { lastRecommendation = recommendation }
+        if shouldUpdateRightConfirmation { lastRightPlayConfirmationText = rightPlayConfirmationText }
         if let isDouZeroEnabled { lastIsDouZeroEnabled = isDouZeroEnabled }
         if let playStyle { lastDouZeroStyle = playStyle }
         if let isHardFuse { lastIsHardFuse = isHardFuse }
@@ -246,6 +250,7 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
             playStyle: lastDouZeroStyle,
             isHardFuse: lastIsHardFuse,
             isDisguiseMode: isDisguiseMode,
+            rightPlayConfirmationText: shouldUpdateRightConfirmation ? rightPlayConfirmationText : lastRightPlayConfirmationText,
             subtitle: subtitle,
             alertBanner: alertBanner ?? lastAlertBanner,
             timestamp: pts
@@ -278,6 +283,7 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
         _ recommendation: DouZeroRecommendation?,
         liveSelfHand: [CardRank: Int]? = nil,
         isHardFuse: Bool? = nil,
+        rightPlayConfirmationText: String? = nil,
         forceRefresh: Bool = false
     ) {
         if let liveSelfHand { lastLiveSelfHand = liveSelfHand }
@@ -290,8 +296,10 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
             return rec
         }()
         let hardChanged = (isHardFuse != nil && isHardFuse != lastIsHardFuse)
-        guard forceRefresh || filtered != lastRecommendation || hardChanged else { return }
+        let confirmChanged = (rightPlayConfirmationText != lastRightPlayConfirmationText)
+        guard forceRefresh || filtered != lastRecommendation || hardChanged || confirmChanged else { return }
         lastRecommendation = filtered
+        lastRightPlayConfirmationText = rightPlayConfirmationText
         if let isHardFuse { lastIsHardFuse = isHardFuse }
         guard lifecycleController.isUserArmed || UIApplication.shared.applicationState == .active else { return }
         _ = updateBoard(
@@ -300,7 +308,9 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
             viewMode: lastViewMode,
             recommendation: filtered,
             shouldUpdateRecommendation: true,
-            isHardFuse: lastIsHardFuse
+            isHardFuse: lastIsHardFuse,
+            rightPlayConfirmationText: rightPlayConfirmationText,
+            shouldUpdateRightConfirmation: true
         )
     }
 
@@ -402,12 +412,14 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
         isDouZeroEnabled: Bool? = nil,
         playStyle: DouZeroPlayStyle? = nil,
         isHardFuse: Bool? = nil,
-        alertBanner: String? = nil
+        alertBanner: String? = nil,
+        rightPlayConfirmationText: String? = nil
     ) {
         if let landlordSeat { lastLandlordSeat = landlordSeat }
         if let liveSelfHand { lastLiveSelfHand = liveSelfHand }
         if let remainingKitty { lastRemainingKitty = remainingKitty }
         if alertBanner != nil || remainingKitty != nil { lastAlertBanner = alertBanner }
+        lastRightPlayConfirmationText = rightPlayConfirmationText
         startPiP(
             initialCounts: counts,
             roundSequence: roundSequence,
@@ -469,13 +481,15 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
         isDouZeroEnabled: Bool? = nil,
         playStyle: DouZeroPlayStyle? = nil,
         isHardFuse: Bool? = nil,
-        alertBanner: String? = nil
+        alertBanner: String? = nil,
+        rightPlayConfirmationText: String? = nil
     ) -> (Bool, Double) {
         boundSessionId = roundId
         lastCounts = counts
         lastRoundSequence = roundSequence
         lastViewMode = viewMode
         lastAlertBanner = alertBanner
+        lastRightPlayConfirmationText = rightPlayConfirmationText
         if let landlordSeat { lastLandlordSeat = landlordSeat }
         if let hasSelfHand { lastHasSelfHand = hasSelfHand }
         if let liveSelfHand { lastLiveSelfHand = liveSelfHand }
@@ -503,7 +517,9 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
             isDouZeroEnabled: lastIsDouZeroEnabled,
             playStyle: lastDouZeroStyle,
             isHardFuse: lastIsHardFuse,
-            alertBanner: alertBanner
+            alertBanner: alertBanner,
+            rightPlayConfirmationText: rightPlayConfirmationText,
+            shouldUpdateRightConfirmation: true
         )
     }
 

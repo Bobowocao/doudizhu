@@ -24,6 +24,7 @@ enum PiPCardBoardRenderer {
         playStyle: DouZeroPlayStyle = .balanced,
         isHardFuse: Bool = false,
         isDisguiseMode: Bool = false,
+        rightPlayConfirmationText: String? = nil,
         subtitle: String? = nil,
         alertBanner: String? = nil,
         timestamp: CMTime
@@ -49,6 +50,7 @@ enum PiPCardBoardRenderer {
             playStyle: playStyle,
             isHardFuse: isHardFuse,
             isDisguiseMode: isDisguiseMode,
+            rightPlayConfirmationText: rightPlayConfirmationText,
             subtitle: subtitle,
             alertBanner: alertBanner
         )
@@ -103,6 +105,7 @@ enum PiPCardBoardRenderer {
         playStyle: DouZeroPlayStyle,
         isHardFuse: Bool,
         isDisguiseMode: Bool,
+        rightPlayConfirmationText: String?,
         subtitle: String?,
         alertBanner: String?
     ) -> Bool {
@@ -225,7 +228,8 @@ enum PiPCardBoardRenderer {
                 recommendation: recommendation,
                 style: playStyle,
                 alertBanner: alertBanner,
-                isHardFuse: isHardFuse
+                isHardFuse: isHardFuse,
+                rightPlayConfirmationText: rightPlayConfirmationText
             )
         }
 

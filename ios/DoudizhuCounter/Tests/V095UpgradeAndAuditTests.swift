@@ -364,6 +364,11 @@ final class V095UpgradeAndAuditTests: XCTestCase {
             tracker: tracker,
             sourceKind: .appIntent
         )
+        _ = pipeline.processReport(
+            makeReport(label: "left_lead_4", hand: fullHand, tablePlays: [seatPlay(.left, [.four], tag: "l4")], leftCount: 19, rightCount: 17),
+            tracker: tracker,
+            sourceKind: .appIntent
+        )
         let afterSelf7 = Array(fullHand.filter { $0 != .seven })
         XCTAssertEqual(afterSelf7.count, 16)
         _ = pipeline.processReport(
@@ -371,15 +376,15 @@ final class V095UpgradeAndAuditTests: XCTestCase {
                 label: "simul_self7_rightJ",
                 hand: afterSelf7,
                 tablePlays: [seatPlay(.selfSeat, [.seven], tag: "s7"), seatPlay(.right, [.jack], tag: "rJ")],
-                leftCount: 20,
+                leftCount: 19,
                 rightCount: 16,
                 isSelfTurn: false
             ),
             tracker: tracker,
             sourceKind: .appIntent
         )
-        XCTAssertEqual(tracker.playHistory.map(\.seat), [.selfSeat, .right])
-        XCTAssertEqual(tracker.playHistory.map(\.cards), [[.seven], [.jack]])
+        XCTAssertEqual(tracker.playHistory.map(\.seat), [.left, .selfSeat, .right])
+        XCTAssertEqual(tracker.playHistory.map(\.cards), [[.four], [.seven], [.jack]])
     }
 
     // T_V095_3: 牌数未变时切入我方出牌/自由先手，强制刷新 PiP 并触发语音判定
@@ -462,17 +467,23 @@ final class V095UpgradeAndAuditTests: XCTestCase {
             tracker: tracker,
             sourceKind: .appIntent
         )
+        // Left landlord opens with single 2 (20 -> 19) before peasants act
+        _ = pipeline.processReport(
+            makeReport(label: "left_lead_2", hand: open17, tablePlays: [seatPlay(.left, [.two], tag: "l2")], leftCount: 19, rightCount: 17),
+            tracker: tracker,
+            sourceKind: .appIntent
+        )
         // Self plays straight 5-J + 3 3 (leaves [K Q Q Q Q 4 4 4] = 8 cards)
         let straight7: [CardRank] = [.five, .six, .seven, .eight, .nine, .ten, .jack]
         let afterS = open17.filter { !straight7.contains($0) }
         _ = pipeline.processReport(
-            makeReport(label: "self_str", hand: afterS, tablePlays: [seatPlay(.selfSeat, straight7, tag: "s")], leftCount: 20, rightCount: 17),
+            makeReport(label: "self_str", hand: afterS, tablePlays: [seatPlay(.selfSeat, straight7, tag: "s")], leftCount: 19, rightCount: 17),
             tracker: tracker,
             sourceKind: .appIntent
         )
         let hand8: [CardRank] = [.king, .queen, .queen, .queen, .queen, .four, .four, .four]
         _ = pipeline.processReport(
-            makeReport(label: "self_33", hand: hand8, tablePlays: [seatPlay(.selfSeat, [.three, .three], tag: "33")], leftCount: 20, rightCount: 17),
+            makeReport(label: "self_33", hand: hand8, tablePlays: [seatPlay(.selfSeat, [.three, .three], tag: "33")], leftCount: 19, rightCount: 17),
             tracker: tracker,
             sourceKind: .appIntent
         )

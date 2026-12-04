@@ -182,7 +182,8 @@ final class AppRuntimeCoordinator {
             isDouZeroEnabled: pipeline.isDouZeroEnabled,
             playStyle: pipeline.douZeroPlayStyle,
             isHardFuse: pipeline.isHardLedgerFuseForAI,
-            alertBanner: pipeline.reconciliationSummary.pipAlertText
+            alertBanner: pipeline.reconciliationSummary.pipAlertText,
+            rightPlayConfirmationText: pipeline.pipRightPlayConfirmationText
         )
     }
 
@@ -310,7 +311,8 @@ final class AppRuntimeCoordinator {
                         isDouZeroEnabled: activePipeline.isDouZeroEnabled,
                         playStyle: activePipeline.douZeroPlayStyle,
                         isHardFuse: activePipeline.isHardLedgerFuseForAI,
-                        alertBanner: activePipeline.reconciliationSummary.pipAlertText
+                        alertBanner: activePipeline.reconciliationSummary.pipAlertText,
+                        rightPlayConfirmationText: activePipeline.pipRightPlayConfirmationText
                     )
                 }
             }

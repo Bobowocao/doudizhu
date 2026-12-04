@@ -704,7 +704,8 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             hitFeatures.append("己方倒计时闹钟")
         }
 
-        let isSelfTurn = !hitFeatures.isEmpty
+        let isIsolatedGreenHintOnly = (hitFeatures.count == 1 && hitFeatures[0] == "亮绿提示键")
+        let isSelfTurn = !hitFeatures.isEmpty && !isIsolatedGreenHintOnly
         let isLeftPassDisabled = (left.dimBlue >= 2000) && (left.dimBlue > left.brightBlue * 2)
         let isCenteredFreeLead = (leftBlueTotal < 800)
             && ((hasCenteredHint && hasCenteredPlay) || centeredPlayZone.grayPlay >= 2400 || centeredHintZone.blueHint >= 2600)
