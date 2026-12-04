@@ -27,19 +27,20 @@ final class V102StateMachineHotfixTests: XCTestCase {
         hitFeatures: [String] = [],
         recognizedAt: Date = Date()
     ) -> ScreenshotRecognitionReport {
-        var idx = 0
-        var readings: [CardRegionReading] = []
-        for rank in hand {
-            let r = CardRegionReading(
-                slotIndex: idx,
-                regionName: "hand_\(idx)",
-                gameRegion: .hand,
+        let readings = hand.enumerated().map { idx, rank in
+            RecognizedCardReading(
+                id: UUID(),
                 rank: rank,
+                count: 1,
+                box: IntRect(x: 140 + idx * 75, y: 740, width: 65, height: 110),
                 confidence: 0.99,
-                margin: 0.35
+                margin: 0.35,
+                gameRegion: .hand,
+                sourceLabel: label,
+                recognizedAt: recognizedAt,
+                status: .confirmed,
+                anomalyNote: nil
             )
-            readings.append(r)
-            idx += 1
         }
         let visiblePlays = tablePlays.filter { $0.status == "visible" && !$0.cards.isEmpty }
         let hasObscured = tablePlays.contains { $0.status != "visible" }
@@ -48,33 +49,33 @@ final class V102StateMachineHotfixTests: XCTestCase {
             if !visiblePlays.isEmpty { return "visible" }
             return "empty"
         }()
+        let fp = visiblePlays.isEmpty ? nil : visiblePlays.map { "\($0.seat.rawValue):\($0.fingerprint ?? "")" }.joined(separator: "|")
         return ScreenshotRecognitionReport(
-            sourceLabel: label,
-            recognizedAt: recognizedAt,
-            imageWidth: 2556,
-            imageHeight: 1179,
-            isLayoutMatched: true,
-            handCards: hand.map { Optional($0) },
-            confirmedHandCards: hand,
-            handUnrecognizedCount: 0,
+            engineVersion: "known-layout-v1-swift",
+            readings: readings,
+            handRanks: hand.map { Optional($0) },
             tableStatus: tStatus,
-            tableCards: visiblePlays.first?.cards ?? [],
+            tableCards: visiblePlays.flatMap(\.cards),
             tableBox: visiblePlays.first?.box,
-            tableFingerprint: visiblePlays.first?.fingerprint,
+            tableGuide: nil,
+            tableFingerprint: fp,
             tablePlays: tablePlays,
             leftRemainingCount: leftCount,
-            leftCountConfidence: leftCount == nil ? nil : 0.98,
-            leftCountRejectionReason: leftCount == nil ? "动画遮挡" : nil,
             rightRemainingCount: rightCount,
+            leftCountConfidence: leftCount == nil ? nil : 0.98,
             rightCountConfidence: rightCount == nil ? nil : 0.98,
+            leftCountRejectionReason: leftCount == nil ? "动画遮挡" : nil,
             rightCountRejectionReason: rightCount == nil ? "动画遮挡" : nil,
             publicKittyDetected: [],
             publicKittySource: nil,
-            readings: readings,
-            skippedNotes: [],
+            normalized: false,
+            imageWidth: 2556,
+            imageHeight: 1179,
+            sourceLabel: label,
+            recognizedAt: recognizedAt,
             processingTimeMs: 9.0,
             anomalyState: nil,
-            landlordHatResult: LandlordHatRecognitionResult(seat: .unknown, confidence: 0, debugDetail: "v102"),
+            landlordHatResult: nil,
             isBiddingOrDoublingStage: isBidding,
             isSelfActionTurnVisible: isSelfTurn,
             isFreeLeadTurn: isFreeLead,
@@ -397,7 +398,7 @@ final class V102StateMachineHotfixTests: XCTestCase {
             sourceKind: .appIntent
         )
         // 我方打出 777733（四带两单）
-        let fourWith2 = [.seven, .seven, .seven, .seven, .three, .three]
+        let fourWith2: [CardRank] = [.seven, .seven, .seven, .seven, .three, .three]
         let c5 = remove(fourWith2, from: c11)
         _ = cleanPipe.processReport(
             makeReport(label: "self_742s", hand: c5, tablePlays: [seatPlay(.selfSeat, fourWith2, tag: "s742s")], leftCount: 19, rightCount: 17, recognizedAt: t0.addingTimeInterval(3)),
