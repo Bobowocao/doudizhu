@@ -65,7 +65,7 @@ final class V111HotfixRegressionTests: XCTestCase {
             leftCountRejectionReason: nil,
             rightCountRejectionReason: nil,
             publicKittyDetected: kitty,
-            publicKittySource: kitty.count == 3 ? .topHeaderBar : nil,
+            publicKittySource: kitty.count == 3 ? .topCenterMini : nil,
             normalized: false,
             imageWidth: 2556,
             imageHeight: 1179,
