@@ -376,7 +376,7 @@ final class V071RegressionTests: XCTestCase {
         let metaURL = root.appendingPathComponent("ios/DoudizhuCounter/Resources/known_layout_v1_meta.json")
         let binURL = root.appendingPathComponent("ios/DoudizhuCounter/Resources/known_layout_v1.bin")
         let bank = try TemplateBank(metaURL: metaURL, binURL: binURL)
-        let recognizer = KnownLayoutCardRecognizer(templateBank: bank)
+        let recognizer = KnownLayoutCardRecognizer(templateBank: bank, coreMLEngine: nil)
 
         let expected: [(file: String, handCount: Int, leftCount: Int?, rightCount: Int?, tableStatus: String)] = [
             ("fig1_0831_self_drop_15_30bcda66.jpg", 15, 13, 12, "visible"),
@@ -415,6 +415,13 @@ final class V071RegressionTests: XCTestCase {
         XCTAssertEqual(tracker.playedCards[.two], twosAfterFig3)
         XCTAssertTrue(out5.diagnostic.failureOrRejectionReason?.contains("右侧") ?? false)
         XCTAssertTrue(tracker.verifyFiveViewConservation())
+
+        // v1.1.0 真机红包遮挡救场固化验证：同一张 fig5 红包图在双引擎模式下应精确救回右家 对A
+        let dualRecognizer = KnownLayoutCardRecognizer(templateBank: bank, coreMLEngine: .shared)
+        let dualRep5 = try dualRecognizer.buildReport(from: buf5, sourceLabel: "fig5_dual_rescue")
+        XCTAssertEqual(dualRep5.tableStatus, "visible")
+        XCTAssertEqual(dualRep5.rightPlayed, [.ace, .ace])
+        XCTAssertTrue(dualRep5.visionSourceTag.contains("[Vision:CoreML-Rescue,"))
         #else
         throw XCTSkip("ImageIO/CoreGraphics required")
         #endif
