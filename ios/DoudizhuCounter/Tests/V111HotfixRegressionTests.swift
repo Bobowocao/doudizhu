@@ -328,7 +328,8 @@ final class V111HotfixRegressionTests: XCTestCase {
         let dualEngine = KnownLayoutCardRecognizer(templateBank: bank, coreMLEngine: .shared)
 
         let f01URL = root.appendingPathComponent("dataset/real_game_v073_20261130/f01_0253_open_r20_e635c578.jpg")
-        let f01 = try XCTUnwrap(BGRImageBuffer.load(fileURL: f01URL))
+        let rawF01 = try XCTUnwrap(BGRImageBuffer.load(fileURL: f01URL))
+        let f01 = rawF01.resized(toWidth: BGRImageBuffer.calibratedWidth, height: BGRImageBuffer.calibratedHeight)
 
         // 1) 在保留有效角标的图上注入纯爆炸全遮挡块（CoreML 扫描左区但全判背景）-> 显式透出 CoreML 空扫耗时
         var blastBytes = f01.bytes
