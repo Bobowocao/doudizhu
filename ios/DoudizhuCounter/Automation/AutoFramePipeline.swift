@@ -3212,9 +3212,9 @@ final class AutoFramePipeline: ObservableObject {
                         zBatchRecent6: recent6,
                         topCandidates: [DouZeroCandidateAudit(label: "要不起", rawScore: 0.0, winPercent: 20, isPass: true)],
                         chosenLabel: primary,
+                        elapsedMs: 0.0,
                         xzHash: "要不起短路",
-                        ledgerCounts: "[\(tracker.knownHandTotal)/\(lStr)/\(rStr)/\(outCount)]",
-                        elapsedMs: 0.0
+                        ledgerCounts: "[\(tracker.knownHandTotal)/\(lStr)/\(rStr)/\(outCount)]"
                     )
                     let rec = DouZeroRecommendation(
                         kind: .pass,
