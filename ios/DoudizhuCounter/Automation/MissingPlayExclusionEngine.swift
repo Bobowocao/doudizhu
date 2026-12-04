@@ -43,6 +43,57 @@ struct PendingMissingPlay: Identifiable, Codable, Sendable, Equatable {
     var ruleHits: [String]
     var conflictReason: String?
     var resolvedCards: [CardRank]?
+    var hadNonEmptyCandidates: Bool = false
+
+    init(
+        id: UUID = UUID(),
+        roundId: String,
+        seat: PlayerSeat,
+        createdAt: Date = Date(),
+        missingCount: Int,
+        status: MissingPlayStatus,
+        singleHandVerified: Bool,
+        lowerBoundBeat: HandPlay?,
+        upperBoundBeatenBy: HandPlay?,
+        candidates: [CandidatePlay],
+        ruleHits: [String],
+        conflictReason: String?,
+        resolvedCards: [CardRank]?,
+        hadNonEmptyCandidates: Bool = false
+    ) {
+        self.id = id
+        self.roundId = roundId
+        self.seat = seat
+        self.createdAt = createdAt
+        self.missingCount = missingCount
+        self.status = status
+        self.singleHandVerified = singleHandVerified
+        self.lowerBoundBeat = lowerBoundBeat
+        self.upperBoundBeatenBy = upperBoundBeatenBy
+        self.candidates = candidates
+        self.ruleHits = ruleHits
+        self.conflictReason = conflictReason
+        self.resolvedCards = resolvedCards
+        self.hadNonEmptyCandidates = hadNonEmptyCandidates
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.roundId = try c.decode(String.self, forKey: .roundId)
+        self.seat = try c.decode(PlayerSeat.self, forKey: .seat)
+        self.createdAt = try c.decode(Date.self, forKey: .createdAt)
+        self.missingCount = try c.decode(Int.self, forKey: .missingCount)
+        self.status = try c.decode(MissingPlayStatus.self, forKey: .status)
+        self.singleHandVerified = try c.decode(Bool.self, forKey: .singleHandVerified)
+        self.lowerBoundBeat = try c.decodeIfPresent(HandPlay.self, forKey: .lowerBoundBeat)
+        self.upperBoundBeatenBy = try c.decodeIfPresent(HandPlay.self, forKey: .upperBoundBeatenBy)
+        self.candidates = try c.decode([CandidatePlay].self, forKey: .candidates)
+        self.ruleHits = try c.decode([String].self, forKey: .ruleHits)
+        self.conflictReason = try c.decodeIfPresent(String.self, forKey: .conflictReason)
+        self.resolvedCards = try c.decodeIfPresent([CardRank].self, forKey: .resolvedCards)
+        self.hadNonEmptyCandidates = try c.decodeIfPresent(Bool.self, forKey: .hadNonEmptyCandidates) ?? false
+    }
 }
 
 struct AutoDeductionUndoSnapshot: Codable, Sendable {
@@ -305,7 +356,12 @@ final class MissingPlayExclusionEngine {
         var usableRight: Int?
 
         if let rawL = screenLeftCount {
-            if isFormalStageLatched, let prevL = priorLeft, rawL > prevL {
+            let isLegitimateLeftKittyPickup = (tracker.playedCardsTotal == 0
+                && registeredPlaysThisFrame.isEmpty
+                && priorLeft == 17
+                && rawL == 20
+                && (screenRightCount ?? priorRight ?? 17) == 17)
+            if isFormalStageLatched, let prevL = priorLeft, rawL > prevL, !isLegitimateLeftKittyPickup {
                 skippedReason = appendNote(skippedReason, "左家张数异常跳升(\(prevL)→\(rawL))，判定视觉误读已忽略")
             } else {
                 usableLeft = rawL
@@ -324,7 +380,12 @@ final class MissingPlayExclusionEngine {
         }
 
         if let rawR = screenRightCount {
-            if isFormalStageLatched, let prevR = priorRight, rawR > prevR {
+            let isLegitimateRightKittyPickup = (tracker.playedCardsTotal == 0
+                && registeredPlaysThisFrame.isEmpty
+                && priorRight == 17
+                && rawR == 20
+                && (screenLeftCount ?? priorLeft ?? 17) == 17)
+            if isFormalStageLatched, let prevR = priorRight, rawR > prevR, !isLegitimateRightKittyPickup {
                 skippedReason = appendNote(skippedReason, "右家张数异常跳升(\(prevR)→\(rawR))，判定视觉误读已忽略")
             } else {
                 usableRight = rawR
@@ -670,7 +731,8 @@ final class MissingPlayExclusionEngine {
             candidates: validCandidates,
             ruleHits: hits,
             conflictReason: nil,
-            resolvedCards: nil
+            resolvedCards: nil,
+            hadNonEmptyCandidates: !validCandidates.isEmpty
         )
     }
 
@@ -888,10 +950,23 @@ final class MissingPlayExclusionEngine {
             for idx in mysteries.indices where mysteries[idx].status == .pending {
                 let cands = mysteries[idx].candidates
                 if cands.isEmpty {
-                    mysteries[idx].status = .conflict
-                    mysteries[idx].conflictReason = "\(seatLabel(mysteries[idx].seat))漏 \(mysteries[idx].missingCount) 张悬案候选归零（疑为角标/手牌/规则冲突），已熔断交人工核查"
-                    changed = true
-                    ruleHits.append("三态C(0解矛盾熔断)")
+                    let missingCnt = mysteries[idx].missingCount
+                    let shouldDegradeToOpaque = missingCnt >= 3 || (missingCnt >= 2 && mysteries[idx].hadNonEmptyCandidates)
+                    if shouldDegradeToOpaque {
+                        mysteries[idx].status = .opaque
+                        mysteries[idx].singleHandVerified = false
+                        mysteries[idx].conflictReason = nil
+                        if !mysteries[idx].ruleHits.contains("安全降级(opaque): 多张漏牌0解不熔断") {
+                            mysteries[idx].ruleHits.append("安全降级(opaque): 多张漏牌0解不熔断")
+                        }
+                        changed = true
+                        ruleHits.append("安全降级(opaque): 多张漏牌0解不熔断")
+                    } else {
+                        mysteries[idx].status = .conflict
+                        mysteries[idx].conflictReason = "\(seatLabel(mysteries[idx].seat))漏 \(missingCnt) 张悬案候选归零（疑为角标/手牌/规则冲突），已熔断交人工核查"
+                        changed = true
+                        ruleHits.append("三态C(0解矛盾熔断)")
+                    }
                     continue
                 }
                 if cands.count == 1, let unique = cands.first {

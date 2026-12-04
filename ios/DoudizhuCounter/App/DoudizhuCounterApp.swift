@@ -9,7 +9,9 @@ import SwiftUI
 struct DoudizhuCounterApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var tracker = GameTrackerState()
-    @StateObject private var pipeline = AutoFramePipeline()
+    @StateObject private var pipeline = AutoFramePipeline(
+        appIntentMinIntervalSeconds: AutoFramePipeline.defaultAppIntentThrottleIntervalSeconds
+    )
     @StateObject private var pip = PiPManager()
     @StateObject private var inputManager = ScreenshotInputManager()
     @StateObject private var autoCaptureTimer = AutoCaptureTimerManager()

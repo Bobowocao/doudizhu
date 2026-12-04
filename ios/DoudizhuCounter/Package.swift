@@ -77,6 +77,7 @@ let package = Package(
                 "V101VoiceAndPiPIntentTests.swift",
                 "V102StateMachineHotfixTests.swift",
                 "CoreMLVFXRescueTests.swift",
+                "V111HotfixRegressionTests.swift",
             ],
             resources: [
                 .copy("Fixtures"),

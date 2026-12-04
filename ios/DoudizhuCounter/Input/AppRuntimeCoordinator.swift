@@ -65,7 +65,9 @@ final class AppRuntimeCoordinator {
             try? SessionPersistence.save(hp.makeCombinedSnapshot(tracker: ht))
         } else if let snap = SessionPersistence.load() {
             let restoredTracker = GameTrackerState()
-            let restoredPipeline = AutoFramePipeline()
+            let restoredPipeline = AutoFramePipeline(
+                appIntentMinIntervalSeconds: AutoFramePipeline.defaultAppIntentThrottleIntervalSeconds
+            )
             if restoredTracker.restore(from: snap) {
                 restoredPipeline.restorePipelineRuntimeState(from: snap.pipelineState, tracker: restoredTracker)
             }
@@ -193,8 +195,38 @@ final class AppRuntimeCoordinator {
     var ingestDroppedStaleCount: Int { ingestGate.droppedStaleCount }
 
     func enqueueAppIntentScreenshot(_ data: Data, sourceLabel: String) async {
+        let now = Date()
+        if let tracker = boundTracker ?? headlessTracker,
+           let pipeline = boundPipeline ?? headlessPipeline,
+           pipeline.shouldThrottleConcurrentAppIntent(
+               at: now,
+               minIntervalOverride: AutoFramePipeline.defaultAppIntentThrottleIntervalSeconds
+           ) {
+            _ = pipeline.recordThrottledConcurrentFrame(
+                receivedAt: now,
+                sourceLabel: sourceLabel,
+                sourceKind: .appIntent,
+                tracker: tracker
+            )
+            return
+        }
         await ingestGate.submit((data: data, label: sourceLabel)) { frame in
             let rawData = frame.data
+            let submitTime = Date()
+            if let tracker = self.boundTracker ?? self.headlessTracker,
+               let pipeline = self.boundPipeline ?? self.headlessPipeline,
+               pipeline.shouldThrottleConcurrentAppIntent(
+                   at: submitTime,
+                   minIntervalOverride: AutoFramePipeline.defaultAppIntentThrottleIntervalSeconds
+               ) {
+                _ = pipeline.recordThrottledConcurrentFrame(
+                    receivedAt: submitTime,
+                    sourceLabel: frame.label,
+                    sourceKind: .appIntent,
+                    tracker: tracker
+                )
+                return
+            }
             let decoded = await Task.detached(priority: .userInitiated) { () -> (buffer: BGRImageBuffer?, decodeMs: Double) in
                 autoreleasepool { () -> (buffer: BGRImageBuffer?, decodeMs: Double) in
                     let t0 = CFAbsoluteTimeGetCurrent()
@@ -230,7 +262,9 @@ final class AppRuntimeCoordinator {
             isColdStart = true
         } else {
             let coldTracker = GameTrackerState()
-            let coldPipeline = AutoFramePipeline()
+            let coldPipeline = AutoFramePipeline(
+                appIntentMinIntervalSeconds: AutoFramePipeline.defaultAppIntentThrottleIntervalSeconds
+            )
             if let snap = SessionPersistence.load(), coldTracker.restore(from: snap) {
                 coldPipeline.restorePipelineRuntimeState(from: snap.pipelineState, tracker: coldTracker)
             } else {
@@ -241,6 +275,19 @@ final class AppRuntimeCoordinator {
             activeTracker = coldTracker
             activePipeline = coldPipeline
             isColdStart = true
+        }
+
+        if activePipeline.shouldThrottleConcurrentAppIntent(
+            at: receivedAt,
+            minIntervalOverride: AutoFramePipeline.defaultAppIntentThrottleIntervalSeconds
+        ) {
+            return activePipeline.recordThrottledConcurrentFrame(
+                receivedAt: receivedAt,
+                sourceLabel: sourceLabel,
+                sourceKind: .appIntent,
+                tracker: activeTracker,
+                decodeMs: preDecoded?.decodeMs ?? 0
+            )
         }
 
         guard let recognizer = activeRecognizer else {

@@ -315,6 +315,14 @@ final class AutoFramePipeline: ObservableObject {
         )
     }
 
+    static let defaultAppIntentThrottleIntervalSeconds: TimeInterval = 1.8
+    static let emptySettlementConfirmIntervalSeconds: TimeInterval = 2.5
+
+    var appIntentMinIntervalSeconds: TimeInterval
+    private var lastAcceptedAppIntentTimestamp: Date? = nil
+    private var pendingEmptySettlementFirstAt: Date? = nil
+    private var pendingEmptySettlementCount: Int = 0
+
     let exclusionEngine = MissingPlayExclusionEngine()
     var pipErrorProvider: (() -> String?)?
     var pipStatusTextProvider: (() -> String?)?
@@ -335,12 +343,14 @@ final class AutoFramePipeline: ObservableObject {
         traceLogURL: URL? = DecisionTraceLogger.traceFileURL,
         onSessionResetClear: (() -> Void)? = nil,
         preferencesDefaults: UserDefaults = .standard,
-        voiceAdvisor: VoiceAdvisorEngine? = nil
+        voiceAdvisor: VoiceAdvisorEngine? = nil,
+        appIntentMinIntervalSeconds: TimeInterval = 0.0
     ) {
         self.traceLogURL = traceLogURL
         self.onSessionResetClear = onSessionResetClear ?? (traceLogURL != nil ? { SessionPersistence.clear() } : nil)
         self.preferencesDefaults = preferencesDefaults
         self.voiceAdvisor = voiceAdvisor ?? VoiceAdvisorEngine.shared
+        self.appIntentMinIntervalSeconds = appIntentMinIntervalSeconds
         self.isDouZeroEnabled = DouZeroPreferencesStore.loadEnabled(from: preferencesDefaults)
         self.douZeroPlayStyle = DouZeroPreferencesStore.loadUserSelectableStyle(from: preferencesDefaults)
         self.advisorOutputMode = AdvisorOutputModeStore.load(from: preferencesDefaults)
@@ -561,6 +571,8 @@ final class AutoFramePipeline: ObservableObject {
         roundBaseline = .empty
         pendingSteepHandDropCount = nil
         pendingDeferredSelfHandDrop = nil
+        pendingEmptySettlementFirstAt = nil
+        pendingEmptySettlementCount = 0
         pipRightPlayConfirmationText = nil
         lastDecisionContext = nil
         cancelPendingInferenceAndClearRecommendation()
@@ -723,6 +735,8 @@ final class AutoFramePipeline: ObservableObject {
         roundBaseline = .empty
         pendingSteepHandDropCount = nil
         pendingDeferredSelfHandDrop = nil
+        pendingEmptySettlementFirstAt = nil
+        pendingEmptySettlementCount = 0
         pipRightPlayConfirmationText = nil
         lastDecisionContext = nil
         cancelPendingInferenceAndClearRecommendation()
@@ -1155,6 +1169,107 @@ final class AutoFramePipeline: ObservableObject {
         lastDecisionText = "[\(sourceLabel)] 处理失败：\(reason)"
     }
 
+    func shouldThrottleConcurrentAppIntent(
+        at receivedAt: Date,
+        minIntervalOverride: TimeInterval? = nil
+    ) -> Bool {
+        let interval = minIntervalOverride ?? appIntentMinIntervalSeconds
+        guard interval > 0, let prev = lastAcceptedAppIntentTimestamp else { return false }
+        let dt = receivedAt.timeIntervalSince(prev)
+        return dt >= -0.5 && dt < interval
+    }
+
+    @discardableResult
+    func recordThrottledConcurrentFrame(
+        receivedAt: Date,
+        sourceLabel: String,
+        sourceKind: CaptureSourceKind,
+        tracker: GameTrackerState,
+        decodeMs: Double = 0,
+        imageSize: String = "并发跳过",
+        elapsedMs: Double = 0
+    ) -> AutoFrameOutcome {
+        processedFrameCount += 1
+        let snap = tracker.fiveViewSnapshotText
+        let intervalUsed = max(appIntentMinIntervalSeconds, Self.defaultAppIntentThrottleIntervalSeconds)
+        let dtDesc = lastAcceptedAppIntentTimestamp.map { String(format: "%.2fs", receivedAt.timeIntervalSince($0)) } ?? "-"
+        let reason = "距离上一帧仅 \(dtDesc) < \(String(format: "%.1fs", intervalUsed))，并发/高频撞车帧已节流跳过"
+        let rec = FrameDiagnosticRecord(
+            id: UUID(),
+            receivedAt: receivedAt,
+            roundSequence: tracker.roundSequence,
+            roundId: tracker.roundId,
+            sourceLabel: sourceLabel,
+            sourceKind: sourceKind,
+            sourceCode: sourceKind.traceSourceCode,
+            imageSize: imageSize,
+            recognizedHandSummary: "并发节流未识别",
+            recognizedTableSummary: "并发节流未识别",
+            minConfidence: nil,
+            minMargin: nil,
+            beforeFiveViews: snap,
+            afterFiveViews: snap,
+            dedupStatus: "并发/高频撞车跳过",
+            dedupBlocked: true,
+            autoResetTriggered: false,
+            autoResetRule: nil,
+            remainingTotalAfter: tracker.activeTotalRemaining,
+            decision: .duplicateSkipped,
+            failureOrRejectionReason: reason,
+            pipRefreshed: false,
+            pipModeLabel: tracker.viewMode.shortBadge,
+            pipError: pipErrorProvider?(),
+            opponentCountsSummary: nil,
+            reconciliationDelta: reconciliationSummary.isFormalPlayStage ? reconciliationSummary.delta : nil,
+            activeMysteriesCount: reconciliationSummary.activeMysteriesCount,
+            exclusionRuleHits: [],
+            autoDeducedPlay: nil,
+            conflictReason: reconciliationSummary.conflictReason,
+            decodeMs: decodeMs,
+            recognizeMs: 0,
+            stateUpdateMs: elapsedMs,
+            pipRefreshMs: 0,
+            totalMs: decodeMs + elapsedMs,
+            outputModeLabel: advisorOutputMode.rawValue,
+            voiceStatusSummary: voiceAdvisor.lastVoiceStatusText,
+            visionSourceTag: "[Vision:Skipped-Throttle]"
+        )
+        appendDiagnostic(rec)
+        let emptyReport = ScreenshotRecognitionReport(
+            engineVersion: "throttled",
+            readings: [],
+            handRanks: [],
+            tableStatus: "throttled",
+            tableCards: [],
+            tableBox: nil,
+            tableGuide: nil,
+            tableFingerprint: nil,
+            normalized: false,
+            imageWidth: 0,
+            imageHeight: 0,
+            sourceLabel: sourceLabel,
+            recognizedAt: receivedAt,
+            processingTimeMs: 0,
+            anomalyState: reason,
+            visionSourceTag: "[Vision:Skipped-Throttle]"
+        )
+        let cmp = FrameComparisonResult(status: .repeatedCandidate, removed: [], added: [])
+        let out = AutoFrameOutcome(
+            decision: .duplicateSkipped,
+            sourceKind: sourceKind,
+            summary: "并发节流跳过（\(sourceLabel)：\(reason)）",
+            report: emptyReport,
+            comparison: cmp,
+            didMutateTracker: false,
+            diagnostic: rec,
+            shouldRefreshPiP: false,
+            didTriggerVoiceEvaluation: false
+        )
+        lastOutcome = out
+        lastDecisionText = out.summary
+        return out
+    }
+
     @discardableResult
     func processRawBuffer(
         _ buffer: BGRImageBuffer,
@@ -1167,7 +1282,25 @@ final class AutoFramePipeline: ObservableObject {
         decodeMs: Double = 0,
         onStateChanged: (() -> (Bool, Double))? = nil
     ) throws -> AutoFrameOutcome {
-        let report = try recognizer.buildReport(from: buffer, sourceLabel: sourceLabel)
+        if sourceKind == .appIntent && shouldThrottleConcurrentAppIntent(at: receivedAt) {
+            return recordThrottledConcurrentFrame(
+                receivedAt: receivedAt,
+                sourceLabel: sourceLabel,
+                sourceKind: sourceKind,
+                tracker: tracker,
+                decodeMs: decodeMs,
+                imageSize: "\(buffer.width)×\(buffer.height)"
+            )
+        }
+        let skipCoreMLWhenBothMissing = exclusionEngine.isFormalStageLatched
+            || tracker.playedCardsTotal > 0
+            || tracker.knownHandTotal == 0
+            || tracker.phase == .settlement
+        let report = try recognizer.buildReport(
+            from: buffer,
+            sourceLabel: sourceLabel,
+            skipCoreMLWhenBothBadgesMissing: skipCoreMLWhenBothMissing
+        )
         return processReport(
             report,
             tracker: tracker,
@@ -1190,6 +1323,20 @@ final class AutoFramePipeline: ObservableObject {
         onStateChanged: (() -> (Bool, Double))? = nil
     ) -> AutoFrameOutcome {
         let stateT0 = CFAbsoluteTimeGetCurrent()
+        if sourceKind == .appIntent && shouldThrottleConcurrentAppIntent(at: receivedAt) {
+            return recordThrottledConcurrentFrame(
+                receivedAt: receivedAt,
+                sourceLabel: report.sourceLabel,
+                sourceKind: sourceKind,
+                tracker: tracker,
+                decodeMs: decodeMs,
+                imageSize: "\(report.imageWidth)×\(report.imageHeight)",
+                elapsedMs: (CFAbsoluteTimeGetCurrent() - stateT0) * 1000.0
+            )
+        }
+        if sourceKind == .appIntent {
+            lastAcceptedAppIntentTimestamp = receivedAt
+        }
         let frameDiagnosticId = UUID()
         processedFrameCount += 1
         lastProcessingTimeMs = report.processingTimeMs
@@ -1463,6 +1610,64 @@ final class AutoFramePipeline: ObservableObject {
                 dedupStatus: "暂停跳过",
                 rejectionReason: "用户已开启暂停处理（牌库状态保持）"
             )
+        }
+
+        // 1b. Multi-frame debounce for zero-hand zero-badge empty/flash frames (never wipe an active round on 1 frame!).
+        let isRoundActivelyInProgress = (tracker.knownHandTotal > 0 || tracker.playedCardsTotal > 0 || exclusionEngine.isFormalStageLatched || activeLedger != nil)
+        let isZeroEmptyFrame = report.confirmedHandCards.isEmpty
+            && report.leftRemainingCount == nil
+            && report.rightRemainingCount == nil
+
+        if isRoundActivelyInProgress && isZeroEmptyFrame {
+            let cmp = FrameComparisonEngine.compare(previous: previousReport, current: report)
+            if let firstAt = pendingEmptySettlementFirstAt {
+                pendingEmptySettlementCount += 1
+                let span = receivedAt.timeIntervalSince(firstAt)
+                if pendingEmptySettlementCount >= 2 && span >= Self.emptySettlementConfirmIntervalSeconds {
+                    let confirmedCount = pendingEmptySettlementCount
+                    pendingEmptySettlementFirstAt = nil
+                    pendingEmptySettlementCount = 0
+                    let detail = "连续\(confirmedCount)帧(\(String(format: "%.1f", span))s)无手牌无角标，确认终局自动重置"
+                    captureAutoResetUndoSnapshot(rule: .settlementScreen, detail: detail)
+                    performAtomicNewRoundReset(tracker: tracker, rule: .settlementScreen, detail: detail)
+                    autoResetTriggered = true
+                    autoResetRuleLabel = AutoResetRule.settlementScreen.rawValue
+                    autoResetReasonDetail = detail
+                    return finalize(
+                        decision: .acceptedAutoRegistered,
+                        summary: "命中\(AutoResetRule.settlementScreen.rawValue)（\(detail)），已重置为第 \(tracker.roundSequence) 局标准 54 张等待新局",
+                        cmp: FrameComparisonResult(status: .settlement, removed: [], added: []),
+                        didMutate: true,
+                        dedupStatus: "终局自动重置",
+                        rejectionReason: nil
+                    )
+                } else {
+                    return finalize(
+                        decision: .duplicateSkipped,
+                        summary: "连续空屏防抖中（第\(pendingEmptySettlementCount)帧，间隔\(String(format: "%.1f", span))s < \(Self.emptySettlementConfirmIntervalSeconds)s），保留当前第 \(tracker.roundSequence) 局账本",
+                        cmp: cmp,
+                        didMutate: false,
+                        dedupStatus: "单帧空屏防抖跳过(间隔不足2.5s)",
+                        dedupBlocked: true,
+                        rejectionReason: "空屏防抖：距首帧不足2.5秒，严禁单帧误重置"
+                    )
+                }
+            } else {
+                pendingEmptySettlementFirstAt = receivedAt
+                pendingEmptySettlementCount = 1
+                return finalize(
+                    decision: .duplicateSkipped,
+                    summary: "单帧空屏/白闪防抖跳过（已保留当前第 \(tracker.roundSequence) 局账本与外边余牌）",
+                    cmp: cmp,
+                    didMutate: false,
+                    dedupStatus: "单帧空屏防抖跳过(第1帧)",
+                    dedupBlocked: true,
+                    rejectionReason: "局中单帧无手牌无角标，等待连续第2帧(>=2.5s)确认"
+                )
+            }
+        } else {
+            pendingEmptySettlementFirstAt = nil
+            pendingEmptySettlementCount = 0
         }
 
         // 2. Priority round-end detection BEFORE hand occlusion rejection (settlement banners often cover hand glyphs).
@@ -2094,13 +2299,22 @@ final class AutoFramePipeline: ObservableObject {
         var dedupParts: [String] = []
         var candidates: [TableSeatPlay] = []
         var ignoredKittyFlipAnimationThisFrame = false
-        let isPrePlayKittyFlipGuard = tracker.playedCardsTotal == 0
+        let isSeventeenOpeningStage = tracker.playedCardsTotal == 0
+            && tracker.knownHandTotal <= 17
+            && !tracker.isKittyMerged
+            && landlordSeat == .unknown
+            && report.leftRemainingCount == 17
+            && report.rightRemainingCount == 17
+        let isPrePlayKittyFlipGuard = isSeventeenOpeningStage || (
+            tracker.playedCardsTotal == 0
             && tracker.knownHandTotal <= 17
             && !tracker.isKittyMerged
             && !exclusionEngine.isFormalStageLatched
-            && report.leftRemainingCount == 17
-            && report.rightRemainingCount == 17
+            && (report.leftRemainingCount == nil || report.leftRemainingCount == 17)
+            && (report.rightRemainingCount == nil || report.rightRemainingCount == 17)
             && (isKittyPending || tracker.phase == .kittyPending || report.isBiddingOrDoublingStage)
+            && (report.leftRemainingCount != nil || report.rightRemainingCount != nil)
+        )
         let hasTableAnimationTokens = !report.tablePlays.isEmpty || (report.tableStatus == "visible" && !report.tableCards.isEmpty)
 
         if isPrePlayKittyFlipGuard && hasTableAnimationTokens {
@@ -2419,15 +2633,24 @@ final class AutoFramePipeline: ObservableObject {
                 let neededCounts = countMap(play.cards)
                 if isSuperset(tracker.knownHand, of: neededCounts) {
                     deductSelf = true
-                } else if wasInitialHandSync {
-                    // Mid-game first screenshot: centered cards belong to self's already-played hand and are not in current hand row.
-                    deductSelf = false
                 } else {
-                    // Self play was already accounted for by an earlier missed-frame hand reduction.
-                    activeFingerprintBySeat[play.seat] = play.fingerprint
-                    dedupParts.append("\(sName)已由前序手牌同步覆盖")
-                    hadDuplicateSeat = true
-                    continue
+                    let isMidGameColdStart = wasInitialHandSync
+                        && tracker.knownHandTotal < 17
+                        && ((report.leftRemainingCount ?? 17) < 17 || (report.rightRemainingCount ?? 17) < 17)
+                    if isMidGameColdStart {
+                        // Mid-game first screenshot: centered cards belong to self's already-played hand and are not in current hand row.
+                        deductSelf = false
+                    } else {
+                        // Guard against ghost/overlay cards on table (or self play already synced from hand reduction) — NEVER deduct unknown pool!
+                        if play.cards.count <= 2 && tracker.playedCardsTotal == 0 {
+                            dedupParts.append("\(sName)非当前己方手牌子集(\(cardsText))，判定残影跳过")
+                        } else {
+                            dedupParts.append("\(sName)非当前己方手牌子集或已由前序手牌同步覆盖")
+                        }
+                        activeFingerprintBySeat[play.seat] = play.fingerprint
+                        hadDuplicateSeat = true
+                        continue
+                    }
                 }
             }
 

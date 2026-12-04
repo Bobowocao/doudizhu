@@ -38,6 +38,8 @@ struct RawTableReading: Sendable {
     var didCoreMLRescue: Bool = false
     var rescueElapsedMs: Double = 0.0
     var rescueMinConfidence: Double? = nil
+    var coreMLAttemptedZones: Int = 0
+    var coreMLAttemptedMs: Double = 0.0
 
     init(
         status: String,
@@ -49,7 +51,9 @@ struct RawTableReading: Sendable {
         publicKittyDetected: [CardRank] = [],
         didCoreMLRescue: Bool = false,
         rescueElapsedMs: Double = 0.0,
-        rescueMinConfidence: Double? = nil
+        rescueMinConfidence: Double? = nil,
+        coreMLAttemptedZones: Int = 0,
+        coreMLAttemptedMs: Double = 0.0
     ) {
         self.status = status
         self.cards = cards
@@ -61,6 +65,8 @@ struct RawTableReading: Sendable {
         self.didCoreMLRescue = didCoreMLRescue
         self.rescueElapsedMs = rescueElapsedMs
         self.rescueMinConfidence = rescueMinConfidence
+        self.coreMLAttemptedZones = coreMLAttemptedZones
+        self.coreMLAttemptedMs = coreMLAttemptedMs
     }
 }
 
@@ -99,7 +105,10 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         self.init(templateBank: try TemplateBank.loadFromBundle(bundle), coreMLEngine: coreMLEngine)
     }
 
-    func recognizeCompatible(buffer: BGRImageBuffer) throws -> RawLayoutResult {
+    func recognizeCompatible(
+        buffer: BGRImageBuffer,
+        skipCoreMLWhenBothBadgesMissing: Bool = true
+    ) throws -> RawLayoutResult {
         guard buffer.isCompatibleLayout else {
             throw NSError(
                 domain: "KnownLayoutCardRecognizer",
@@ -115,24 +124,41 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             ? buffer.resized(toWidth: BGRImageBuffer.calibratedWidth, height: BGRImageBuffer.calibratedHeight)
             : buffer
 
+        let opponentCounts = OpponentCountRecognizer.recognize(calibratedBuffer: calibrated)
+        let suppressCoreMLForMissingBadges = skipCoreMLWhenBothBadgesMissing
+            && opponentCounts.left.count == nil
+            && opponentCounts.right.count == nil
+        let allowCoreML = !suppressCoreMLForMissingBadges
+
         let handROI = calibrated.crop(x: 80, y: 622, width: 2420, height: 441)
         let tplHand = detectGlyphs(roi: handROI, offsetX: 80, offsetY: 622)
-        let rawTable = detectTable(image: calibrated)
-        let (rawHand, handRescued, handRescueMs, handRescueMinConf) = applyHandDualEngineRescueIfNeeded(
+        let rawTable = detectTable(image: calibrated, allowCoreML: allowCoreML)
+        let handOutcome = applyHandDualEngineRescueIfNeeded(
             tplHand: tplHand,
             handROI: handROI,
             calibrated: calibrated,
-            isSettlement: rawTable.status == "settlement"
+            isSettlement: rawTable.status == "settlement",
+            allowCoreML: allowCoreML
         )
+        let rawHand = handOutcome.hand
+        let handRescued = handOutcome.rescued
+        let handRescueMs = handOutcome.elapsedMs
+        let handRescueMinConf = handOutcome.minConf
         let didAnyRescue = handRescued || rawTable.didCoreMLRescue
         let totalRescueMs = (handRescued ? handRescueMs : 0.0) + (rawTable.didCoreMLRescue ? rawTable.rescueElapsedMs : 0.0)
         let combinedRescueMinConf: Double? = [handRescueMinConf, rawTable.rescueMinConfidence].compactMap { $0 }.min()
+        let totalAttemptedZones = rawTable.coreMLAttemptedZones + handOutcome.attemptedZones
+        let totalAttemptedMs = rawTable.coreMLAttemptedMs + handOutcome.attemptedMs
         let visionTag: String = {
-            guard didAnyRescue else { return "[Vision:Template]" }
-            let confStr = combinedRescueMinConf.map { String(format: "%.2f", $0) } ?? "-"
-            return String(format: "[Vision:CoreML-Rescue,耗时=%.1fms,minConf=%@]", totalRescueMs, confStr)
+            if didAnyRescue {
+                let confStr = combinedRescueMinConf.map { String(format: "%.2f", $0) } ?? "-"
+                return String(format: "[Vision:CoreML-Rescue,耗时=%.1fms,minConf=%@]", totalRescueMs, confStr)
+            }
+            if totalAttemptedZones > 0 {
+                return String(format: "[Vision:Template(CoreML空扫=%d区,耗时=%.1fms)]", totalAttemptedZones, totalAttemptedMs)
+            }
+            return "[Vision:Template]"
         }()
-        let opponentCounts = OpponentCountRecognizer.recognize(calibratedBuffer: calibrated)
         let landlordHat = LandlordIdentityRecognizer.detectHat(in: calibrated)
         let publicKittyResult = PublicKittyRecognizer.recognize(
             in: calibrated,
@@ -239,7 +265,9 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             publicKittyDetected: rawTable.publicKittyDetected,
             didCoreMLRescue: rawTable.didCoreMLRescue,
             rescueElapsedMs: rawTable.rescueElapsedMs,
-            rescueMinConfidence: rawTable.rescueMinConfidence
+            rescueMinConfidence: rawTable.rescueMinConfidence,
+            coreMLAttemptedZones: rawTable.coreMLAttemptedZones,
+            coreMLAttemptedMs: rawTable.coreMLAttemptedMs
         )
 
         return RawLayoutResult(
@@ -349,7 +377,7 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         }
     }
 
-    private func detectTable(image: BGRImageBuffer) -> RawTableReading {
+    private func detectTable(image: BGRImageBuffer, allowCoreML: Bool = true) -> RawTableReading {
         // Settlement check: pale mean >= 0.30 inside [30:175, 850:1690]
         let settleROI = image.crop(x: 850, y: 30, width: 840, height: 145)
         var settlePale = 0
@@ -390,7 +418,7 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             }
         }
 
-        if groups.isEmpty && coreMLEngine == nil {
+        if groups.isEmpty && (!allowCoreML || coreMLEngine == nil) {
             return RawTableReading(status: "empty", cards: [], glyphs: [], box: nil, fingerprint: nil, plays: [])
         }
         groups.sort { ($0.x, $0.y) < ($1.x, $1.y) }
@@ -443,12 +471,18 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         var didCoreMLRescue = false
         var rescueElapsedMs = 0.0
         var rescueMinConfs: [Double] = []
-        if let cnn = coreMLEngine {
+        var coreMLAttemptedZones = 0
+        var coreMLAttemptedMs = 0.0
+        if allowCoreML, let cnn = coreMLEngine {
             for idx in plays.indices {
                 let play = plays[idx]
                 let isIllegalPartial = !play.cards.isEmpty && (DoudizhuRules.classify(play.cards) == nil)
                 guard play.status != "visible" || (isIllegalPartial && cnn.hasStrongVFXEnergy(in: image, seat: play.seat)) else { continue }
-                if let rescued = cnn.rescueTableSeat(in: image, seat: play.seat, groupBox: play.box) {
+                let scanT0 = CFAbsoluteTimeGetCurrent()
+                let rescued = cnn.rescueTableSeat(in: image, seat: play.seat, groupBox: play.box)
+                coreMLAttemptedZones += 1
+                coreMLAttemptedMs += (CFAbsoluteTimeGetCurrent() - scanT0) * 1000.0
+                if let rescued {
                     let fpROI = image.crop(x: play.box.x, y: play.box.y, width: play.box.width, height: min(play.box.height, 200))
                     let digest = SHA256.hash(data: Data(fpROI.bytes))
                     let fp = digest.map { String(format: "%02x", $0) }.joined()
@@ -469,10 +503,12 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
 
             let coveredSeats = Set(plays.filter { $0.status == "visible" }.map(\.seat))
             for seat in [PlayerSeat.left, PlayerSeat.right, PlayerSeat.selfSeat] where !coveredSeats.contains(seat) {
-                guard cnn.hasStrongVFXEnergy(in: image, seat: seat),
-                      let rescued = cnn.rescueTableSeat(in: image, seat: seat, groupBox: nil) else {
-                    continue
-                }
+                guard cnn.hasStrongVFXEnergy(in: image, seat: seat) else { continue }
+                let scanT0 = CFAbsoluteTimeGetCurrent()
+                let rescued = cnn.rescueTableSeat(in: image, seat: seat, groupBox: nil)
+                coreMLAttemptedZones += 1
+                coreMLAttemptedMs += (CFAbsoluteTimeGetCurrent() - scanT0) * 1000.0
+                guard let rescued else { continue }
                 let minX = max(350, (rescued.glyphs.map(\.box.x).min() ?? 450) - 6)
                 let minY = max(195, (rescued.glyphs.map(\.box.y).min() ?? 265) - 6)
                 let maxX = min(2220, (rescued.glyphs.map { $0.box.x + $0.box.width }.max() ?? (minX + 120)) + 40)
@@ -505,13 +541,31 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         }
 
         if plays.isEmpty {
-            return RawTableReading(status: "empty", cards: [], glyphs: [], box: nil, fingerprint: nil, plays: [])
+            return RawTableReading(
+                status: "empty",
+                cards: [],
+                glyphs: [],
+                box: nil,
+                fingerprint: nil,
+                plays: [],
+                coreMLAttemptedZones: coreMLAttemptedZones,
+                coreMLAttemptedMs: coreMLAttemptedMs
+            )
         }
         let rescueMin = rescueMinConfs.min()
 
         if plays.count == 1, let only = plays.first {
             if only.status != "visible" {
-                return RawTableReading(status: "obscured", cards: [], glyphs: only.glyphs, box: only.box, fingerprint: nil, plays: plays)
+                return RawTableReading(
+                    status: "obscured",
+                    cards: [],
+                    glyphs: only.glyphs,
+                    box: only.box,
+                    fingerprint: nil,
+                    plays: plays,
+                    coreMLAttemptedZones: coreMLAttemptedZones,
+                    coreMLAttemptedMs: coreMLAttemptedMs
+                )
             }
             return RawTableReading(
                 status: "visible",
@@ -522,13 +576,24 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
                 plays: plays,
                 didCoreMLRescue: didCoreMLRescue,
                 rescueElapsedMs: rescueElapsedMs,
-                rescueMinConfidence: rescueMin
+                rescueMinConfidence: rescueMin,
+                coreMLAttemptedZones: coreMLAttemptedZones,
+                coreMLAttemptedMs: coreMLAttemptedMs
             )
         }
 
         let visiblePlays = plays.filter { $0.status == "visible" }
         guard !visiblePlays.isEmpty else {
-            return RawTableReading(status: "obscured", cards: [], glyphs: [], box: nil, fingerprint: nil, plays: plays)
+            return RawTableReading(
+                status: "obscured",
+                cards: [],
+                glyphs: [],
+                box: nil,
+                fingerprint: nil,
+                plays: plays,
+                coreMLAttemptedZones: coreMLAttemptedZones,
+                coreMLAttemptedMs: coreMLAttemptedMs
+            )
         }
         let mergedCards = visiblePlays.flatMap(\.cards)
         let mergedGlyphs = visiblePlays.flatMap(\.glyphs)
@@ -544,7 +609,9 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             plays: plays,
             didCoreMLRescue: didCoreMLRescue,
             rescueElapsedMs: rescueElapsedMs,
-            rescueMinConfidence: rescueMin
+            rescueMinConfidence: rescueMin,
+            coreMLAttemptedZones: coreMLAttemptedZones,
+            coreMLAttemptedMs: coreMLAttemptedMs
         )
     }
 
@@ -566,9 +633,13 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         return (15...120).contains(gap1) && (15...120).contains(gap2)
     }
 
-    func buildReport(from buffer: BGRImageBuffer, sourceLabel: String) throws -> ScreenshotRecognitionReport {
+    func buildReport(
+        from buffer: BGRImageBuffer,
+        sourceLabel: String,
+        skipCoreMLWhenBothBadgesMissing: Bool = true
+    ) throws -> ScreenshotRecognitionReport {
         let startTime = CFAbsoluteTimeGetCurrent()
-        let raw = try recognizeCompatible(buffer: buffer)
+        let raw = try recognizeCompatible(buffer: buffer, skipCoreMLWhenBothBadgesMissing: skipCoreMLWhenBothBadgesMissing)
         let now = Date()
         var readings: [RecognizedCardReading] = []
 
@@ -707,10 +778,11 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         tplHand: [RawGlyphDetection],
         handROI: BGRImageBuffer,
         calibrated: BGRImageBuffer,
-        isSettlement: Bool
-    ) -> (hand: [RawGlyphDetection], rescued: Bool, elapsedMs: Double, minConf: Double?) {
-        guard !isSettlement, let cnn = coreMLEngine else {
-            return (tplHand, false, 0.0, nil)
+        isSettlement: Bool,
+        allowCoreML: Bool = true
+    ) -> (hand: [RawGlyphDetection], rescued: Bool, elapsedMs: Double, minConf: Double?, attemptedZones: Int, attemptedMs: Double) {
+        guard allowCoreML, !isSettlement, let cnn = coreMLEngine else {
+            return (tplHand, false, 0.0, nil, 0, 0.0)
         }
         let hasUnrecognized = tplHand.contains { $0.rank == nil }
         let hasWideGap: Bool = {
@@ -724,8 +796,14 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             return false
         }()
         let needScan = hasUnrecognized || hasWideGap || (!tplHand.isEmpty && handHasStrongVFX(roi: handROI))
-        guard needScan, let rescued = cnn.rescueHand(in: calibrated) else {
-            return (tplHand, false, 0.0, nil)
+        guard needScan else {
+            return (tplHand, false, 0.0, nil, 0, 0.0)
+        }
+        let scanT0 = CFAbsoluteTimeGetCurrent()
+        let rescuedOpt = cnn.rescueHand(in: calibrated)
+        let scanMs = (CFAbsoluteTimeGetCurrent() - scanT0) * 1000.0
+        guard let rescued = rescuedOpt else {
+            return (tplHand, false, 0.0, nil, 1, scanMs)
         }
 
         var merged: [RawGlyphDetection] = []
@@ -773,7 +851,7 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         }
 
         merged.sort { $0.box.x < $1.box.x }
-        return (merged, didRescue, rescued.elapsedMs, upgradedConfs.min())
+        return (merged, didRescue, rescued.elapsedMs, upgradedConfs.min(), 1, scanMs)
     }
 
     /// Multi-feature parallel turn-state detector calibrated on 2556x1179 iPhone 15 screenshots across 4 turn states
