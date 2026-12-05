@@ -121,7 +121,8 @@ struct CompactMove: Equatable, Hashable, Sendable {
         ranks.reserveCapacity(Int(length))
         for p in 0..<15 {
             let n = Int(cards[p])
-            if n > 0, let rank = EndgameMoveCodec.rankForPower[p] {
+            if n > 0 {
+                let rank = EndgameMoveCodec.rankForPower[p]
                 ranks.append(contentsOf: repeatElement(rank, count: n))
             }
         }
