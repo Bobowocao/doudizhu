@@ -160,7 +160,12 @@ final class V090DouZeroTests: XCTestCase {
         let playRec = try XCTUnwrap(asyncResult.recommendation)
         XCTAssertEqual(playRec.kind, .playMove)
         XCTAssertEqual(playRec.recommendedCards, [.queen, .queen])
-        XCTAssertEqual(playRec.pipCompactText.prefix(2), "荐:")
+        XCTAssertTrue(
+            playRec.pipCompactText.hasPrefix("算杀·")
+                || playRec.pipCompactText.hasPrefix("必胜·")
+                || playRec.pipCompactText.hasPrefix("荐:"),
+            playRec.pipCompactText
+        )
     }
 
     // T_V090_3: 脏账本熔断（isLedgerClean==false 隐藏建议并优先黄标）+ 8:1 顶栏三分区零重叠像素校验

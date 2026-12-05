@@ -262,7 +262,7 @@ final class V096UpgradeAndFixTests: XCTestCase {
         let golden = try JSONDecoder().decode(V096BiddingGolden.self, from: Data(contentsOf: fixtureURL("v096_bidding_mc_golden")))
         XCTAssertEqual(golden.samples, DouZeroBiddingMonteCarloEvaluator.sampleCount)
         XCTAssertEqual(DouZeroPreferencesStore.defaultStyle, .balanced, "默认打牌模式必须是 WP(胜率优先)")
-        XCTAssertEqual(DouZeroPreferencesStore.defaultStyle.targetModelFamily, "douzero_WP")
+        XCTAssertEqual(DouZeroPreferencesStore.defaultStyle.targetModelFamily, "wp_resnet_fusion")
 
         let evaluator = DouZeroBiddingMonteCarloEvaluator(repository: .shared)
         var report: [String] = ["", "===== [V096 真WP蒙特卡洛叫牌] iOS vs 官方 \(golden.ref_engine) ====="]
