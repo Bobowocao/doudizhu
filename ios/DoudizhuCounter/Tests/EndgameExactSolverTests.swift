@@ -36,7 +36,7 @@ final class EndgameExactSolverTests: XCTestCase {
 
     private func canon(_ cards: [CardRank]) -> String {
         if cards.isEmpty { return "不要" }
-        return cards.sorted { $0.power < $1.power }.map(\.shortName).joined(separator: " ")
+        return cards.sorted { $0.power < $1.power }.map(\.displayTitle).joined(separator: " ")
     }
 
     /// Maps `(selfTurnIdx, seatIdx)` to relative `PlayerSeat` matching `DouZeroResNetFeatureBuilder.roleOfSeat`:
@@ -460,7 +460,7 @@ final class EndgameExactSolverTests: XCTestCase {
                 )
                 let cands = LegalMoveGenerator.generate(handCounts: snap.selfHand, targetToBeat: effTarget)
                 let scores = wpProvider.evaluateCandidates(cands, snapshot: snap, targetToBeat: effTarget, style: .balanced)
-                let chosen = scores.first?.move ?? cands[0]
+                let chosen = scores.max(by: { $0.rankScore < $1.rankScore })?.move ?? cands[0]
 
                 rawHistory.append((seatIdx: turn, cards: chosen.cards))
                 if !chosen.isPass {
@@ -506,7 +506,7 @@ final class EndgameExactSolverTests: XCTestCase {
                 )
                 let cands = LegalMoveGenerator.generate(handCounts: snap.selfHand, targetToBeat: effTarget)
                 let scores = wpProvider.evaluateCandidates(cands, snapshot: snap, targetToBeat: effTarget, style: .balanced)
-                var chosen = scores.first?.move ?? cands[0]
+                var chosen = scores.max(by: { $0.rankScore < $1.rankScore })?.move ?? cands[0]
 
                 let isSolverTurn = solverSideIsLandlord ? (turn == 0) : (turn != 0)
                 if isSolverTurn && solver.shouldEngage(snapshot: snap, targetToBeat: effTarget, candidates: cands) {
