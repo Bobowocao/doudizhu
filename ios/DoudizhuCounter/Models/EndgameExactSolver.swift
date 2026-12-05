@@ -1076,7 +1076,7 @@ final class EndgameExactSolver: @unchecked Sendable {
                         return true
                     case .straight:
                         return classified.length >= 5
-                    case .straightPairs:
+                    case .doubleStraight:
                         return classified.length >= 6
                     default:
                         return false
