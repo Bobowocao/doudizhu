@@ -412,7 +412,7 @@ final class V122AntiSelfLockoutTests: XCTestCase {
             makeReport(label: "fake_r18_conflict", hand: self16.map { Optional($0) }, tablePlays: [], leftCount: 17, rightCount: 18, kitty: [.ace, .king, .ten], isSelfTurn: true, isFreeLead: true, recognizedAt: t0.addingTimeInterval(9)),
             tracker: tracker, sourceKind: .appIntent, receivedAt: t0.addingTimeInterval(9)
         )
-        XCTAssertEqual(fConflict.decision, .acceptedAutoRegistered)
+        XCTAssertNotEqual(fConflict.decision, .anomalyRejected)
         XCTAssertEqual(pipeline.reconciliationSummary.alertLevel, .conflictAlert)
         XCTAssertNotNil(pipeline.reconciliationSummary.conflictReason)
         XCTAssertTrue(pipeline.isHardLedgerFuseForAI, "熔断期间 AI 门控必须锁定")

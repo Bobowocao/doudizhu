@@ -530,10 +530,11 @@ final class MissingPlayExclusionTests: XCTestCase {
         XCTAssertTrue(pipeline.exclusionEngine.activeMysteries.allSatisfy { $0.status == .opaque && $0.candidates.isEmpty })
         XCTAssertEqual(pipeline.reconciliationSummary.alertLevel, .missingWarning)
 
-        // 7d. Monotonic jump-up mid-round (left 14 -> 17) must be ignored as visual misread
+        // 7d. Rebound within seat baseline (left 14 -> 17 with 0 logged plays) heals cleanly per v1.2.2,
+        //     while jumping ABOVE seat baseline (17 -> 19) is still strictly ignored as visual misread.
         let fJump = pipeline.processReport(
             makeFrameReport(
-                label: "t7_monotonic_jump",
+                label: "t7_rebound_within_baseline",
                 hand: afterHeal.map { Optional($0) },
                 leftCount: 17,
                 rightCount: 17
@@ -541,9 +542,23 @@ final class MissingPlayExclusionTests: XCTestCase {
             tracker: tracker,
             sourceKind: .appIntent
         )
-        XCTAssertEqual(pipeline.exclusionEngine.lastValidLeftCount, 14)
-        XCTAssertEqual(pipeline.reconciliationSummary.delta, 6)
+        XCTAssertEqual(pipeline.exclusionEngine.lastValidLeftCount, 17)
+        XCTAssertEqual(pipeline.reconciliationSummary.delta, 3)
         _ = fJump
+
+        let fOverCapJump = pipeline.processReport(
+            makeFrameReport(
+                label: "t7_monotonic_over_cap_jump",
+                hand: afterHeal.map { Optional($0) },
+                leftCount: 19,
+                rightCount: 17
+            ),
+            tracker: tracker,
+            sourceKind: .appIntent
+        )
+        XCTAssertEqual(pipeline.exclusionEngine.lastValidLeftCount, 17)
+        XCTAssertEqual(pipeline.reconciliationSummary.delta, 3)
+        _ = fOverCapJump
 
         // 7e. New round auto-reset MUST wipe all mysteries, undo snapshots & opponent counts
         let nextRound17: [CardRank] = [.two, .two, .ace, .ace, .king, .queen, .jack, .ten, .nine, .eight, .seven, .six, .five, .four, .three, .three, .bigJoker]
