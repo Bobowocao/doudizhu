@@ -48,7 +48,10 @@ enum NewRoundDetector {
         minObservedLeftCount: Int?,
         minObservedRightCount: Int?,
         baseline: RoundBaselineState? = nil,
-        handMinConfidence: Double? = nil
+        handMinConfidence: Double? = nil,
+        initialRoundSelfHand: [CardRank: Int]? = nil,
+        maxLegalLeftCount: Int? = nil,
+        maxLegalRightCount: Int? = nil
     ) -> NewRoundDecision {
         guard report.tableStatus != "settlement" else {
             return .none
@@ -107,7 +110,31 @@ enum NewRoundDetector {
         }()
         let isLegitimateKittyPickup = isLeftKittyPickupOnly || isRightKittyPickupOnly || isSelfKittyPickupOnly
 
-        if !isLegitimateKittyPickup, let rawL = validLeft, let rawR = validRight {
+        // Full 1...20 same-hand anti-reset lock: if the player's current recognized hand (any valid size 1..20)
+        // introduces ZERO new cards relative to tracker.knownHand or initialRoundSelfHand, opponent badge rebounds
+        // (e.g., 5->15, 3->8) are 100% occlusion recoveries and MUST NEVER force a new round!
+        let isSameRoundHandLocked: Bool = {
+            guard tracker.knownHandTotal > 0,
+                  report.handUnrecognizedCount == 0,
+                  (1...20).contains(report.confirmedHandCards.count),
+                  (handMinConfidence ?? 1.0) >= tracker.confidenceThreshold else {
+                return false
+            }
+            let currMap = countMap(report.confirmedHandCards)
+            if diffCards(from: currMap, minus: tracker.knownHand).isEmpty {
+                return true
+            }
+            if let initHand = initialRoundSelfHand, !initHand.isEmpty,
+               diffCards(from: currMap, minus: initHand).isEmpty {
+                return true
+            }
+            return false
+        }()
+
+        let leftWithinBaseline = (validLeft != nil) && (maxLegalLeftCount.map { validLeft! <= $0 } ?? false)
+        let rightWithinBaseline = (validRight != nil) && (maxLegalRightCount.map { validRight! <= $0 } ?? false)
+
+        if !isSameRoundHandLocked, !isLegitimateKittyPickup, let rawL = validLeft, let rawR = validRight {
             // 1) Preserve primary high-jump opponent badge rebound rule first (ensures R9 compatibility).
             let reboundProgressed = (tracker.playedCardsTotal > 0)
                 || (minObservedLeftCount.map { $0 <= 12 } ?? false)
@@ -116,8 +143,8 @@ enum NewRoundDetector {
                 || (priorRightCount.map { $0 <= 12 } ?? false)
 
             if reboundProgressed, rawL >= 16, rawR >= 16 {
-                let leftJumped = (priorLeftCount ?? minObservedLeftCount).map { (rawL - $0) >= 4 } ?? false
-                let rightJumped = (priorRightCount ?? minObservedRightCount).map { (rawR - $0) >= 4 } ?? false
+                let leftJumped = !leftWithinBaseline && ((priorLeftCount ?? minObservedLeftCount).map { (rawL - $0) >= 4 } ?? false)
+                let rightJumped = !rightWithinBaseline && ((priorRightCount ?? minObservedRightCount).map { (rawR - $0) >= 4 } ?? false)
                 if leftJumped || rightJumped {
                     let prevDesc = "左\((priorLeftCount ?? minObservedLeftCount).map(String.init) ?? "-")/右\((priorRightCount ?? minObservedRightCount).map(String.init) ?? "-")"
                     return NewRoundDecision(
@@ -130,14 +157,13 @@ enum NewRoundDetector {
         }
 
         // 2) Mathematical three-seat rebound hard rules (guards skipped settlement screens cleanly).
-        //    Only run opponent/multi-seat rebound when at least one opponent badge is observed, preserving
-        //    Trigger B (.handCountRefill) in self-only replay tests.
-        if !isLegitimateKittyPickup && (validLeft != nil || validRight != nil) {
+        //    Disabled unconditionally when same-round hand holds zero new cards or opponent count stays within seat baseline.
+        if !isSameRoundHandLocked && !isLegitimateKittyPickup && (validLeft != nil || validRight != nil) {
             var increasedDesc: [String] = []
-            if let ld = leftDelta, ld > 0, let lNow = validLeft, let lRef = refL {
+            if !leftWithinBaseline, let ld = leftDelta, ld > 0, let lNow = validLeft, let lRef = refL {
                 increasedDesc.append("左\(lRef)→\(lNow)")
             }
-            if let rd = rightDelta, rd > 0, let rNow = validRight, let rRef = refR {
+            if !rightWithinBaseline, let rd = rightDelta, rd > 0, let rNow = validRight, let rRef = refR {
                 increasedDesc.append("右\(rRef)→\(rNow)")
             }
             if let sd = selfDelta, sd > 0, let sNow = validSelfCount, let sRef = refSelf {
@@ -152,8 +178,8 @@ enum NewRoundDetector {
                 )
             }
 
-            let leftBigJump = (leftDelta ?? 0) >= 4 && validLeft.map { (15...20).contains($0) } == true
-            let rightBigJump = (rightDelta ?? 0) >= 4 && validRight.map { (15...20).contains($0) } == true
+            let leftBigJump = !leftWithinBaseline && (leftDelta ?? 0) >= 4 && validLeft.map { (15...20).contains($0) } == true
+            let rightBigJump = !rightWithinBaseline && (rightDelta ?? 0) >= 4 && validRight.map { (15...20).contains($0) } == true
             let selfBigJump = (selfDelta ?? 0) >= 4 && validSelfCount.map { (15...20).contains($0) } == true
             if leftBigJump || rightBigJump || selfBigJump {
                 return NewRoundDecision(
@@ -238,7 +264,10 @@ enum NewRoundDetector {
         priorRightCount: Int? = nil,
         minObservedLeftCount: Int? = nil,
         minObservedRightCount: Int? = nil,
-        baseline: RoundBaselineState? = nil
+        baseline: RoundBaselineState? = nil,
+        initialRoundSelfHand: [CardRank: Int]? = nil,
+        maxLegalLeftCount: Int? = nil,
+        maxLegalRightCount: Int? = nil
     ) -> NewRoundDecision {
         let reboundDecision = evaluateOpponentOpeningRebound(
             report: report,
@@ -248,7 +277,10 @@ enum NewRoundDetector {
             minObservedLeftCount: minObservedLeftCount,
             minObservedRightCount: minObservedRightCount,
             baseline: baseline,
-            handMinConfidence: handMinConfidence
+            handMinConfidence: handMinConfidence,
+            initialRoundSelfHand: initialRoundSelfHand,
+            maxLegalLeftCount: maxLegalLeftCount,
+            maxLegalRightCount: maxLegalRightCount
         )
         if reboundDecision.shouldReset {
             return reboundDecision

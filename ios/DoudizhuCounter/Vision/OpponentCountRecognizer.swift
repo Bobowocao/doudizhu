@@ -36,6 +36,9 @@ enum OpponentCountRecognizer {
     static let rightBadgeROI = IntRect(x: 2180, y: 258, width: 70, height: 98)
     static let minValidConfidence = 0.75
     static let minValidMargin = 0.10
+    static let singleDigitCenterXMin = 0.38
+    static let singleDigitCenterXMax = 0.59
+    static let maxSingleDigitLeftStripVFXFraction = 0.18
 
     private static let templateWidth = 16
     private static let templateHeight = 24
@@ -237,6 +240,47 @@ enum OpponentCountRecognizer {
                 badgeDetected: true,
                 rejectionReason: "数字连通域异常(\(boxes.count))"
             )
+        }
+
+        if boxes.count == 1, let singleBox = boxes.first {
+            let centerXRatio = (Double(singleBox.minX) + Double(singleBox.width) * 0.5) / Double(max(1, iw))
+            if centerXRatio < singleDigitCenterXMin || centerXRatio > singleDigitCenterXMax {
+                return OpponentCountReading(
+                    count: nil,
+                    confidence: 0,
+                    badgeDetected: true,
+                    rejectionReason: "角标个位数水平偏心(\(String(format: "%.2f", centerXRatio)))，疑似十位遮挡"
+                )
+            }
+
+            // Check left 35% strip of interior badge for high-energy VFX/non-badge color contamination
+            // (e.g., Big Joker / bomb glare occluding the tens digit '1' while leaving units digit visible).
+            let stripW = max(1, Int(Double(iw) * 0.35))
+            var nonStdCount = 0
+            let stripTotal = max(1, ih * stripW)
+            for y in 0..<ih {
+                let srcRow = (innerY + y) * crop.width
+                for x in 0..<stripW {
+                    let p = (srcRow + innerX + x) * 3
+                    let b = Int(crop.bytes[p])
+                    let g = Int(crop.bytes[p + 1])
+                    let r = Int(crop.bytes[p + 2])
+                    let isStdBlue = (b >= 130 && (b - r) >= 35 && g >= 80 && g <= 195)
+                    let isWhiteInk = (b >= 160 && g >= 160 && r >= 160 && abs(r - b) <= 35)
+                    if !isStdBlue && !isWhiteInk {
+                        nonStdCount += 1
+                    }
+                }
+            }
+            let nonStdFrac = Double(nonStdCount) / Double(stripTotal)
+            if nonStdFrac >= maxSingleDigitLeftStripVFXFraction {
+                return OpponentCountReading(
+                    count: nil,
+                    confidence: 0,
+                    badgeDetected: true,
+                    rejectionReason: "角标左半侧存在特效色偏(\(Int((nonStdFrac * 100).rounded()))%)，疑似十位遮挡"
+                )
+            }
         }
 
         var text = ""

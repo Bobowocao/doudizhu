@@ -198,6 +198,9 @@ final class AutoFramePipeline: ObservableObject {
     private var inFlightOpening20Fingerprint: String? = nil
     private var lastPrecomputedLeftSeq: Int? = nil
     private var pendingSelfHandHeals: [PendingSelfHandHeal] = []
+    private var initialRoundSelfHand: [CardRank: Int] = [:]
+    private var confirmedSelfTablePlayedMap: [CardRank: Int] = [:]
+    private var pendingCliffDropProbationBySeat: [PlayerSeat: Int] = [:]
     @Published private(set) var roundBaseline: RoundBaselineState = .empty
     private var pendingSteepHandDropCount: Int? = nil
     private var pendingDeferredSelfHandDrop: (cards: [CardRank], cleanFrames: Int)? = nil
@@ -567,6 +570,9 @@ final class AutoFramePipeline: ObservableObject {
         pipRightPlayConfirmationText = nil
         lastPrecomputedLeftSeq = nil
         pendingSelfHandHeals.removeAll()
+        initialRoundSelfHand.removeAll()
+        confirmedSelfTablePlayedMap.removeAll()
+        pendingCliffDropProbationBySeat.removeAll()
         voiceAdvisor.resetTurnMemory()
         roundBaseline = .empty
         pendingSteepHandDropCount = nil
@@ -702,6 +708,15 @@ final class AutoFramePipeline: ObservableObject {
             currentRecommendation = nil
         }
         pendingSelfHandHeals = (runtime.pendingSelfHandHeals ?? []).filter { $0.roundId == tracker.roundId }
+        confirmedSelfTablePlayedMap = CardRank.emptyCountMap()
+        if let savedBaseline = runtime.baseline, !savedBaseline.validSelfHand.isEmpty {
+            initialRoundSelfHand = savedBaseline.decodedSelfHandMap()
+        } else if tracker.hasSelfHand {
+            initialRoundSelfHand = tracker.knownHand
+        } else {
+            initialRoundSelfHand.removeAll()
+        }
+        pendingCliffDropProbationBySeat.removeAll()
     }
 
     private func performAtomicNewRoundReset(
@@ -731,6 +746,9 @@ final class AutoFramePipeline: ObservableObject {
         pipRightPlayConfirmationText = nil
         lastPrecomputedLeftSeq = nil
         pendingSelfHandHeals.removeAll()
+        initialRoundSelfHand.removeAll()
+        confirmedSelfTablePlayedMap.removeAll()
+        pendingCliffDropProbationBySeat.removeAll()
         voiceAdvisor.resetTurnMemory()
         roundBaseline = .empty
         pendingSteepHandDropCount = nil
@@ -1738,7 +1756,10 @@ final class AutoFramePipeline: ObservableObject {
             minObservedLeftCount: priorMinLeftCount,
             minObservedRightCount: priorMinRightCount,
             baseline: roundBaseline,
-            handMinConfidence: handMinConf
+            handMinConfidence: handMinConf,
+            initialRoundSelfHand: initialRoundSelfHand.isEmpty ? nil : initialRoundSelfHand,
+            maxLegalLeftCount: exclusionEngine.maxLegalRemainingCount(for: .left),
+            maxLegalRightCount: exclusionEngine.maxLegalRemainingCount(for: .right)
         )
         if preReboundDecision.shouldReset, let rule = preReboundDecision.rule {
             let detail = preReboundDecision.detail ?? rule.rawValue
@@ -1906,8 +1927,13 @@ final class AutoFramePipeline: ObservableObject {
            !report.confirmedHandCards.isEmpty,
            (handMinConf ?? 1.0) >= tracker.confidenceThreshold {
             let currCountsForRollback = countMap(report.confirmedHandCards)
+            let fitsInitialLessConfirmedSelfPlays: Bool = {
+                guard !initialRoundSelfHand.isEmpty else { return true }
+                let ceiling = countMap(diffCards(from: initialRoundSelfHand, minus: confirmedSelfTablePlayedMap))
+                return isSuperset(ceiling, of: currCountsForRollback)
+            }()
             let recoveredCards = diffCards(from: currCountsForRollback, minus: tracker.knownHand)
-            if !recoveredCards.isEmpty {
+            if fitsInitialLessConfirmedSelfPlays, !recoveredCards.isEmpty {
                 let neededRollbackMap = countMap(recoveredCards)
                 var poolMap = CardRank.emptyCountMap()
                 var candidateHeals: [PendingSelfHandHeal] = []
@@ -1947,7 +1973,10 @@ final class AutoFramePipeline: ObservableObject {
                 priorRightCount: priorRightCount,
                 minObservedLeftCount: priorMinLeftCount,
                 minObservedRightCount: priorMinRightCount,
-                baseline: roundBaseline
+                baseline: roundBaseline,
+                initialRoundSelfHand: initialRoundSelfHand.isEmpty ? nil : initialRoundSelfHand,
+                maxLegalLeftCount: exclusionEngine.maxLegalRemainingCount(for: .left),
+                maxLegalRightCount: exclusionEngine.maxLegalRemainingCount(for: .right)
             )
             if !resetDecision.shouldReset, let midGameConflict = resetDecision.midGameConflictDetail {
                 return finalize(
@@ -2065,6 +2094,8 @@ final class AutoFramePipeline: ObservableObject {
             if tracker.setSelfHand(report.confirmedHandCards) {
                 mutated = true
                 shouldForceRelockLedger = true
+                initialRoundSelfHand = tracker.knownHand
+                confirmedSelfTablePlayedMap = CardRank.emptyCountMap()
                 notes.append("第 \(tracker.roundSequence) 局同步手牌 \(report.confirmedHandCards.count) 张")
                 recordedDeductions.append("开局扣己手牌(\(report.confirmedHandCards.count)张):\(report.confirmedHandCards.map(\.displayTitle).joined(separator: " "))[setSelfHand]")
             } else {
@@ -2094,6 +2125,7 @@ final class AutoFramePipeline: ObservableObject {
                 && !tracker.isKittyMerged {
                 if tracker.mergeLandlordKittyFromHandGrowth(addedKitty: addedFromTracked) {
                     mutated = true
+                    initialRoundSelfHand = tracker.knownHand
                     notes.append("合并地主底牌 3 张（外边未知牌 37→34）")
                     recordedDeductions.append("并入底牌(3张):\(addedFromTracked.map(\.displayTitle).joined(separator: " "))[mergeLandlordKitty]")
                 } else {
@@ -2114,6 +2146,7 @@ final class AutoFramePipeline: ObservableObject {
                 && tracker.knownHandTotal + addedFromTracked.count <= 20 {
                 if tracker.mergeOpeningHandGrowth(addedCards: addedFromTracked) {
                     mutated = true
+                    initialRoundSelfHand = tracker.knownHand
                     notes.append("平滑补齐开局手牌 +\(addedFromTracked.count) 张（当前 \(tracker.knownHandTotal) 张）")
                 } else {
                     let detail = tracker.anomalies.last?.detail ?? "开局手牌补齐与牌库冲突"
@@ -2144,6 +2177,7 @@ final class AutoFramePipeline: ObservableObject {
                 let mergeEid = "kitty-sync:\(tracker.roundId):\(seqCounter)"
                 if tracker.mergeKittyAndSelfHandReduction(addedKitty: addedFromTracked, removed: toHealAfterKitty, eventId: mergeEid) {
                     mutated = true
+                    for c in addedFromTracked { initialRoundSelfHand[c, default: 0] += 1 }
                     selfHealedCountThisFrame += toHealAfterKitty.count
                     selfHealedCardsThisFrame = toHealAfterKitty
                     notes.append("合并地主底牌并原子转入己方已出 \(toHealAfterKitty.count) 张")
@@ -2252,7 +2286,7 @@ final class AutoFramePipeline: ObservableObject {
                             mutated = true
                             selfHealedCountThisFrame += toHeal.count
                             selfHealedCardsThisFrame = toHeal
-                            let isUnverifiedHeal = forcePendingHeal || (visibleSelfPlayCards == nil && !hasActionableOpponentSignal)
+                            let isUnverifiedHeal = forcePendingHeal || (visibleSelfPlayCards == nil)
                             if isUnverifiedHeal {
                                 pendingSelfHandHeals.append(
                                     PendingSelfHandHeal(
@@ -2400,6 +2434,98 @@ final class AutoFramePipeline: ObservableObject {
         var sawOpponentShowdownTable = false
         var ledgerHandledSeats: Set<PlayerSeat> = []
 
+        // v1.2.2 防自锁闭环 2 & 4: 可见出牌十位'1'自动补全 + 无牌单帧暴跌1帧缓刑 + 合法回弹同步账本
+        let prevBadgeLeft = exclusionEngine.lastValidLeftCount ?? activeLedger?.leftCount ?? previousReport?.leftRemainingCount
+        let prevBadgeRight = exclusionEngine.lastValidRightCount ?? activeLedger?.rightCount ?? previousReport?.rightRemainingCount
+        let isFormalForProbation = exclusionEngine.isFormalStageLatched || activeLedger != nil || tracker.playedCardsTotal > 0
+
+        func visibleNewPlayCount(for seat: PlayerSeat, prevCount: Int?) -> Int? {
+            for play in candidates where play.seat == seat && play.status == "visible" && !play.cards.isEmpty {
+                let conf = play.minConfidence ?? minConf ?? 1.0
+                guard conf >= tracker.confidenceThreshold, DoudizhuRules.classify(play.cards) != nil else { continue }
+                if let fp = play.fingerprint, fp == fingerprintsBeforeFrame[seat] { continue }
+                if isStaleLingeringOpponentPlay(seat: seat, cards: play.cards, currentBadge: prevCount) { continue }
+                return play.cards.count
+            }
+            return nil
+        }
+
+        let visCountLeft = visibleNewPlayCount(for: .left, prevCount: prevBadgeLeft)
+        let visCountRight = visibleNewPlayCount(for: .right, prevCount: prevBadgeRight)
+        let rawLeftCliff = isFormalForProbation && visCountLeft == nil
+            && prevBadgeLeft.map { (11...20).contains($0) } == true
+            && report.leftRemainingCount.map { (0...9).contains($0) } == true
+            && (prevBadgeLeft! - report.leftRemainingCount!) >= 6
+        let rawRightCliff = isFormalForProbation && visCountRight == nil
+            && prevBadgeRight.map { (11...20).contains($0) } == true
+            && report.rightRemainingCount.map { (0...9).contains($0) } == true
+            && (prevBadgeRight! - report.rightRemainingCount!) >= 6
+        let bothSidesCliffDropped = rawLeftCliff && rawRightCliff
+
+        func resolveEffectiveCount(
+            seat: PlayerSeat,
+            raw: Int?,
+            prev: Int?,
+            visibleK: Int?,
+            isSingleSideCliff: Bool
+        ) -> Int? {
+            let sName = seatDisplayName(seat)
+            guard let rawVal = raw else {
+                return nil
+            }
+            if let p = prev, (11...20).contains(p),
+               let k = visibleK, (1...6).contains(k),
+               (0...9).contains(rawVal),
+               (p - k) == (rawVal + 10) {
+                pendingCliffDropProbationBySeat[seat] = nil
+                notes.append("角标十位遮挡自动补全(\(sName):误读\(rawVal)→\(p - k))")
+                return p - k
+            }
+            if isSingleSideCliff, !bothSidesCliffDropped, let p = prev {
+                if pendingCliffDropProbationBySeat[seat] == nil {
+                    pendingCliffDropProbationBySeat[seat] = rawVal
+                    notes.append("无桌面牌断崖掉牌1帧缓刑(\(sName):\(p)→疑\(rawVal)，暂维持\(p))")
+                    return p
+                } else {
+                    pendingCliffDropProbationBySeat[seat] = nil
+                    notes.append("无桌面牌连续第2帧确认(\(sName):\(p)→\(rawVal))")
+                    return rawVal
+                }
+            }
+            pendingCliffDropProbationBySeat[seat] = nil
+            return rawVal
+        }
+
+        let effectiveLeftCount = resolveEffectiveCount(
+            seat: .left,
+            raw: report.leftRemainingCount,
+            prev: prevBadgeLeft,
+            visibleK: visCountLeft,
+            isSingleSideCliff: rawLeftCliff
+        )
+        let effectiveRightCount = resolveEffectiveCount(
+            seat: .right,
+            raw: report.rightRemainingCount,
+            prev: prevBadgeRight,
+            visibleK: visCountRight,
+            isSingleSideCliff: rawRightCliff
+        )
+
+        if let ledger = activeLedger {
+            if let effL = effectiveLeftCount,
+               effL > ledger.leftCount,
+               let maxL = exclusionEngine.maxLegalRemainingCount(for: .left),
+               effL <= maxL {
+                ledger.healReboundCount(seat: .left, to: effL)
+            }
+            if let effR = effectiveRightCount,
+               effR > ledger.rightCount,
+               let maxR = exclusionEngine.maxLegalRemainingCount(for: .right),
+               effR <= maxR {
+                ledger.healReboundCount(seat: .right, to: effR)
+            }
+        }
+
         struct PendingCommitPlay {
             let seat: PlayerSeat
             let cards: [CardRank]
@@ -2413,7 +2539,7 @@ final class AutoFramePipeline: ObservableObject {
         var pendingCommitPlays: [PendingCommitPlay] = []
 
         if let ledger = activeLedger,
-           report.leftRemainingCount != nil || report.rightRemainingCount != nil || !selfHealedCardsThisFrame.isEmpty || candidates.contains(where: { $0.seat == .selfSeat && $0.status == "visible" && !$0.cards.isEmpty }) {
+           effectiveLeftCount != nil || effectiveRightCount != nil || !selfHealedCardsThisFrame.isEmpty || candidates.contains(where: { $0.seat == .selfSeat && $0.status == "visible" && !$0.cards.isEmpty }) {
             var leftVec: [Int]? = nil
             var rightVec: [Int]? = nil
             var leftConf = minConf ?? 1.0
@@ -2427,7 +2553,7 @@ final class AutoFramePipeline: ObservableObject {
                     continue
                 }
                 if play.seat == .left || play.seat == .right {
-                    let seatBadge = (play.seat == .left) ? report.leftRemainingCount : report.rightRemainingCount
+                    let seatBadge = (play.seat == .left) ? effectiveLeftCount : effectiveRightCount
                     if isStaleLingeringOpponentPlay(seat: play.seat, cards: play.cards, currentBadge: seatBadge) {
                         continue
                     }
@@ -2452,8 +2578,8 @@ final class AutoFramePipeline: ObservableObject {
 
             let ledgerOutcome = ledger.observeFrame(
                 ts: report.recognizedAt.timeIntervalSince1970,
-                cLeft: report.leftRemainingCount,
-                cRight: report.rightRemainingCount,
+                cLeft: effectiveLeftCount,
+                cRight: effectiveRightCount,
                 tableLeft: leftVec,
                 tableRight: rightVec,
                 myPlayedSig: mySig,
@@ -2498,7 +2624,7 @@ final class AutoFramePipeline: ObservableObject {
             }
 
             if play.seat == .left || play.seat == .right {
-                let seatBadge = (play.seat == .left) ? report.leftRemainingCount : report.rightRemainingCount
+                let seatBadge = (play.seat == .left) ? effectiveLeftCount : effectiveRightCount
                 if isStaleLingeringOpponentPlay(seat: play.seat, cards: play.cards, currentBadge: seatBadge) {
                     lastCommittedTablePlayBySeat[play.seat]?.stillVisibleOnTable = true
                     if let fp = play.fingerprint {
@@ -2515,7 +2641,7 @@ final class AutoFramePipeline: ObservableObject {
             if (play.seat == .left || play.seat == .right),
                let fp = play.fingerprint,
                fp == fingerprintsBeforeFrame[play.seat] {
-                let seatCount = (play.seat == .left) ? report.leftRemainingCount : report.rightRemainingCount
+                let seatCount = (play.seat == .left) ? effectiveLeftCount : effectiveRightCount
                 let lastCount = (play.seat == .left) ? exclusionEngine.lastValidLeftCount : exclusionEngine.lastValidRightCount
                 let countNotDropped: Bool = {
                     guard let curr = seatCount, let prev = lastCount else { return true }
@@ -2532,7 +2658,7 @@ final class AutoFramePipeline: ObservableObject {
             var isMysteryReclaimForPlay = false
             if let ledger = activeLedger,
                (play.seat == .left || play.seat == .right),
-               let seatCount = (play.seat == .left ? report.leftRemainingCount : report.rightRemainingCount) {
+               let seatCount = (play.seat == .left ? effectiveLeftCount : effectiveRightCount) {
                 if let tx = ledger.hasActivePendingTx(for: play.seat) {
                     let isMultiHandJumpWithValidTable = play.cards.count < tx.size
                         && (play.minConfidence ?? minConf ?? 1.0) >= tracker.confidenceThreshold
@@ -2550,7 +2676,7 @@ final class AutoFramePipeline: ObservableObject {
                         ledger.unresolvedMissingCount(for: play.seat)
                     )
                     let globalPendingDelta: Int = {
-                        if let l = report.leftRemainingCount, let r = report.rightRemainingCount {
+                        if let l = effectiveLeftCount, let r = effectiveRightCount {
                             return max(0, tracker.unknownOutsideHandTotal - (l + r))
                         }
                         return max(0, ledger.audit().missingDelta)
@@ -2610,7 +2736,7 @@ final class AutoFramePipeline: ObservableObject {
 
             // Layer 3 safety arbitration for CoreML-rescued plays: verify badge drop count matches rescued card count when valid.
             if play.isCoreMLRescued && (play.seat == .left || play.seat == .right) {
-                let currBadge = (play.seat == .left) ? report.leftRemainingCount : report.rightRemainingCount
+                let currBadge = (play.seat == .left) ? effectiveLeftCount : effectiveRightCount
                 let prevBadge = (play.seat == .left)
                     ? (activeLedger?.leftCount ?? exclusionEngine.lastValidLeftCount)
                     : (activeLedger?.rightCount ?? exclusionEngine.lastValidRightCount)
@@ -2698,16 +2824,21 @@ final class AutoFramePipeline: ObservableObject {
             if ok && tracker.verifyFiveViewConservation() {
                 mutated = true
                 autoRegisteredEventCount += 1
+                if item.seat == .selfSeat {
+                    for c in item.cards {
+                        confirmedSelfTablePlayedMap[c, default: 0] += 1
+                    }
+                }
                 let committedBadgeCount: Int? = {
                     switch item.seat {
                     case .left:
-                        if let c = report.leftRemainingCount { return c }
+                        if let c = effectiveLeftCount { return c }
                         if let base = activeLedger?.leftCount ?? exclusionEngine.lastValidLeftCount {
                             return max(0, base - item.cards.count)
                         }
                         return nil
                     case .right:
-                        if let c = report.rightRemainingCount { return c }
+                        if let c = effectiveRightCount { return c }
                         if let base = activeLedger?.rightCount ?? exclusionEngine.lastValidRightCount {
                             return max(0, base - item.cards.count)
                         }
@@ -2740,7 +2871,7 @@ final class AutoFramePipeline: ObservableObject {
                     recordedDeductions.append("悬案补认领(\(sName)):\(cardsText)[MysteryReclaim]")
                 } else {
                     if item.ledgerKey == nil && (item.seat == .left || item.seat == .right) {
-                        let seatBadgeWasNil = (item.seat == .left ? report.leftRemainingCount : report.rightRemainingCount) == nil
+                        let seatBadgeWasNil = (item.seat == .left ? effectiveLeftCount : effectiveRightCount) == nil
                         if seatBadgeWasNil {
                             _ = activeLedger?.recordExternalTablePlay(seat: item.seat, cards: item.cards)
                         } else {
@@ -2782,8 +2913,8 @@ final class AutoFramePipeline: ObservableObject {
             selfHandCount: tracker.knownHandTotal,
             hasOpeningSelfHand: tracker.hasSelfHand,
             playedTotal: tracker.playedCardsTotal,
-            leftCount: report.leftRemainingCount,
-            rightCount: report.rightRemainingCount,
+            leftCount: effectiveLeftCount,
+            rightCount: effectiveRightCount,
             leftTableCount: leftTblCnt,
             rightTableCount: rightTblCnt,
             publicKittyVisible: !report.publicKittyDetected.isEmpty,
@@ -2818,12 +2949,12 @@ final class AutoFramePipeline: ObservableObject {
             ($0.seat == .left || $0.seat == .right) && $0.status == "visible" && !$0.cards.isEmpty
         }
         let isThreeSeventeenDeal = (tracker.knownHandTotal == 17)
-            && (report.leftRemainingCount == 17)
-            && (report.rightRemainingCount == 17)
+            && (effectiveLeftCount == 17)
+            && (effectiveRightCount == 17)
         let isBiddingZeroPlay = report.isBiddingOrDoublingStage
             && tracker.knownHandTotal == 17
-            && report.leftRemainingCount != 20
-            && report.rightRemainingCount != 20
+            && effectiveLeftCount != 20
+            && effectiveRightCount != 20
         let shouldEnterKittyPending = tracker.playedCardsTotal == 0
             && !hasVisibleOpponentPlay
             && (isThreeSeventeenDeal || isBiddingZeroPlay)
@@ -2831,15 +2962,15 @@ final class AutoFramePipeline: ObservableObject {
         if shouldEnterKittyPending {
             isKittyPending = true
             tracker.markKittyPending()
-            let screenOpp = (report.leftRemainingCount != nil && report.rightRemainingCount != nil)
-                ? (report.leftRemainingCount! + report.rightRemainingCount!)
+            let screenOpp = (effectiveLeftCount != nil && effectiveRightCount != nil)
+                ? (effectiveLeftCount! + effectiveRightCount!)
                 : nil
             reconciliationSummary = ReconciliationSummary(
                 isFormalPlayStage: false,
                 bookUnknownTotal: tracker.unknownOutsideHandTotal,
                 screenOpponentTotal: screenOpp,
-                leftCount: report.leftRemainingCount,
-                rightCount: report.rightRemainingCount,
+                leftCount: effectiveLeftCount,
+                rightCount: effectiveRightCount,
                 delta: 0,
                 activeMysteriesCount: 0,
                 alertLevel: .normal,
@@ -2856,7 +2987,7 @@ final class AutoFramePipeline: ObservableObject {
             landlordGuaranteedKitty = []
             currentExclusionHits = reconciliationSummary.exclusionRuleHits
             notes.append("待落底牌状态（余37，免报漏3张）")
-        } else if !hadBlockingError || (report.leftRemainingCount != nil && report.rightRemainingCount != nil) {
+        } else if !hadBlockingError || (effectiveLeftCount != nil && effectiveRightCount != nil) {
             if isKittyPending {
                 isKittyPending = false
                 syncOrInitializeLedgerIfNeeded(tracker: tracker, report: report, forceRelock: true)
@@ -2875,8 +3006,8 @@ final class AutoFramePipeline: ObservableObject {
             let reconResult = exclusionEngine.reconcileAndResolve(
                 tracker: tracker,
                 roundHistory: tracker.roundHistory,
-                screenLeftCount: report.leftRemainingCount,
-                screenRightCount: report.rightRemainingCount,
+                screenLeftCount: effectiveLeftCount,
+                screenRightCount: effectiveRightCount,
                 leftRejectionReason: report.leftCountRejectionReason,
                 rightRejectionReason: report.rightCountRejectionReason,
                 registeredPlaysThisFrame: registeredPlaysThisFrame,
@@ -2982,7 +3113,7 @@ final class AutoFramePipeline: ObservableObject {
             if sawOpponentShowdownTable { return true }
             for play in report.tablePlays where (play.seat == .left || play.seat == .right) && play.status == "visible" && !play.cards.isEmpty {
                 let prior = (play.seat == .left) ? priorLeftCount : priorRightCount
-                let curr = (play.seat == .left) ? report.leftRemainingCount : report.rightRemainingCount
+                let curr = (play.seat == .left) ? effectiveLeftCount : effectiveRightCount
                 let isNewPlay = (play.fingerprint == nil) || (play.fingerprint != fingerprintsBeforeFrame[play.seat])
                 let countConsistentWithFinish = (curr == nil) || (curr == 0) || (prior.map { curr! < $0 } ?? false)
                 if isNewPlay, countConsistentWithFinish, let p = prior, p > 0, p <= play.cards.count {
@@ -3025,12 +3156,12 @@ final class AutoFramePipeline: ObservableObject {
         }
         if let safeLeft = exclusionEngine.lastValidLeftCount ?? activeLedger?.leftCount {
             roundBaseline.validLeftCount = safeLeft
-        } else if let obsL = report.leftRemainingCount, (report.leftCountConfidence ?? 1.0) >= 0.80, !hadBlockingError {
+        } else if let obsL = effectiveLeftCount, (report.leftCountConfidence ?? 1.0) >= 0.80, !hadBlockingError {
             roundBaseline.validLeftCount = obsL
         }
         if let safeRight = exclusionEngine.lastValidRightCount ?? activeLedger?.rightCount {
             roundBaseline.validRightCount = safeRight
-        } else if let obsR = report.rightRemainingCount, (report.rightCountConfidence ?? 1.0) >= 0.80, !hadBlockingError {
+        } else if let obsR = effectiveRightCount, (report.rightCountConfidence ?? 1.0) >= 0.80, !hadBlockingError {
             roundBaseline.validRightCount = obsR
         }
 
@@ -3040,9 +3171,9 @@ final class AutoFramePipeline: ObservableObject {
         let landlordKnownCount: Int? = {
             switch landlordSeat {
             case .leftOpponent:
-                return report.leftRemainingCount ?? activeLedger?.leftCount ?? exclusionEngine.lastValidLeftCount
+                return effectiveLeftCount ?? activeLedger?.leftCount ?? exclusionEngine.lastValidLeftCount
             case .rightOpponent:
-                return report.rightRemainingCount ?? activeLedger?.rightCount ?? exclusionEngine.lastValidRightCount
+                return effectiveRightCount ?? activeLedger?.rightCount ?? exclusionEngine.lastValidRightCount
             default:
                 return nil
             }

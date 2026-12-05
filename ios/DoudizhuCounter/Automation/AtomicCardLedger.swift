@@ -396,6 +396,62 @@ final class AtomicCardLedger {
         committedKeys.contains { $0.player == seat && $0.cAfter == count }
     }
 
+    /// Reversibly heals a seat's remaining count upward when subsequent clear frames recover from a
+    /// temporary low/occluded badge misread, shrinking matching unresolved false-missing transactions.
+    func healReboundCount(seat: PlayerSeat, to reboundCount: Int) {
+        guard seat == .left || seat == .right else { return }
+        let oldC = currentCount(for: seat)
+        guard reboundCount > oldC, reboundCount <= 20 else { return }
+        var remainingGain = reboundCount - oldC
+        setCurrentCount(reboundCount, for: seat)
+
+        if let tx = activeTx(for: seat), tx.resolvedVec == nil {
+            if tx.size <= remainingGain {
+                remainingGain -= tx.size
+                setActiveTx(nil, for: seat)
+            } else {
+                let shrunk = AtomicPendingTx(
+                    player: tx.player,
+                    cBefore: tx.cBefore,
+                    cAfter: min(20, tx.cAfter + remainingGain),
+                    size: tx.size - remainingGain,
+                    singleTurnGuaranteed: false,
+                    prevMove: tx.prevMove,
+                    resolvedVec: nil
+                )
+                setActiveTx(shrunk, for: seat)
+                remainingGain = 0
+            }
+        }
+
+        if remainingGain > 0 {
+            var nextTxs: [AtomicPendingTx] = []
+            nextTxs.reserveCapacity(unresolvedTxs.count)
+            for tx in unresolvedTxs.reversed() {
+                if remainingGain > 0, tx.player == seat, tx.resolvedVec == nil {
+                    if tx.size <= remainingGain {
+                        remainingGain -= tx.size
+                        continue
+                    } else {
+                        nextTxs.append(AtomicPendingTx(
+                            player: tx.player,
+                            cBefore: tx.cBefore,
+                            cAfter: min(20, tx.cAfter + remainingGain),
+                            size: tx.size - remainingGain,
+                            singleTurnGuaranteed: false,
+                            prevMove: nil,
+                            resolvedVec: nil
+                        ))
+                        remainingGain = 0
+                        continue
+                    }
+                }
+                nextTxs.append(tx)
+            }
+            unresolvedTxs = nextTxs.reversed()
+        }
+    }
+
     func unresolvedMissingCount(for seat: PlayerSeat) -> Int {
         unresolvedTxs
             .filter { $0.player == seat && $0.resolvedVec == nil }

@@ -170,6 +170,8 @@ final class MissingPlayExclusionEngine {
     private(set) var recordedRightPlaysCount: Int = 0
     private(set) var leftConfirmedPlayedMap: [CardRank: Int] = [:]
     private(set) var rightConfirmedPlayedMap: [CardRank: Int] = [:]
+    private(set) var leftInitialBaseline: Int? = nil
+    private(set) var rightInitialBaseline: Int? = nil
     private(set) var lockedPublicKittyCards: [CardRank] = []
     private(set) var seqCounter: Int = 0
 
@@ -189,8 +191,23 @@ final class MissingPlayExclusionEngine {
         recordedRightPlaysCount = 0
         leftConfirmedPlayedMap.removeAll()
         rightConfirmedPlayedMap.removeAll()
+        leftInitialBaseline = nil
+        rightInitialBaseline = nil
         lockedPublicKittyCards.removeAll()
         seqCounter = 0
+    }
+
+    func maxLegalRemainingCount(for seat: PlayerSeat) -> Int? {
+        switch seat {
+        case .left:
+            guard let base = leftInitialBaseline else { return nil }
+            return max(0, base - recordedLeftPlaysCount)
+        case .right:
+            guard let base = rightInitialBaseline else { return nil }
+            return max(0, base - recordedRightPlaysCount)
+        case .selfSeat:
+            return nil
+        }
     }
 
     func registerExternalConfirmedPlay(seat: PlayerSeat, cards: [CardRank]) {
@@ -361,14 +378,30 @@ final class MissingPlayExclusionEngine {
                 && priorLeft == 17
                 && rawL == 20
                 && (screenRightCount ?? priorRight ?? 17) == 17)
+            if isLegitimateLeftKittyPickup {
+                leftInitialBaseline = 20
+            } else if leftInitialBaseline == nil {
+                leftInitialBaseline = priorLeft ?? rawL
+            }
             if isFormalStageLatched, let prevL = priorLeft, rawL > prevL, !isLegitimateLeftKittyPickup {
-                skippedReason = appendNote(skippedReason, "左家张数异常跳升(\(prevL)→\(rawL))，判定视觉误读已忽略")
+                if let maxLegalL = maxLegalRemainingCount(for: .left), rawL <= maxLegalL {
+                    usableLeft = rawL
+                    lastValidLeftCount = rawL
+                    minObservedLeftCount = minObservedLeftCount.map { $0 < rawL ? rawL : $0 } ?? rawL
+                    rollbackReboundMysteries(for: .left, recoveredCount: rawL - prevL, ruleHits: &ruleHits)
+                    ruleHits.append("角标回弹自愈(左:\(prevL)→\(rawL))")
+                } else {
+                    skippedReason = appendNote(skippedReason, "左家张数异常跳升(\(prevL)→\(rawL))，判定视觉误读已忽略")
+                }
             } else {
                 usableLeft = rawL
                 lastValidLeftCount = rawL
                 minObservedLeftCount = minObservedLeftCount.map { min($0, rawL) } ?? rawL
             }
         } else {
+            if leftInitialBaseline == nil, let prevL = priorLeft {
+                leftInitialBaseline = prevL
+            }
             if regLeftCount > 0, let prevL = priorLeft {
                 let inferredL = max(0, prevL - regLeftCount)
                 lastValidLeftCount = inferredL
@@ -385,14 +418,30 @@ final class MissingPlayExclusionEngine {
                 && priorRight == 17
                 && rawR == 20
                 && (screenLeftCount ?? priorLeft ?? 17) == 17)
+            if isLegitimateRightKittyPickup {
+                rightInitialBaseline = 20
+            } else if rightInitialBaseline == nil {
+                rightInitialBaseline = priorRight ?? rawR
+            }
             if isFormalStageLatched, let prevR = priorRight, rawR > prevR, !isLegitimateRightKittyPickup {
-                skippedReason = appendNote(skippedReason, "右家张数异常跳升(\(prevR)→\(rawR))，判定视觉误读已忽略")
+                if let maxLegalR = maxLegalRemainingCount(for: .right), rawR <= maxLegalR {
+                    usableRight = rawR
+                    lastValidRightCount = rawR
+                    minObservedRightCount = minObservedRightCount.map { $0 < rawR ? rawR : $0 } ?? rawR
+                    rollbackReboundMysteries(for: .right, recoveredCount: rawR - prevR, ruleHits: &ruleHits)
+                    ruleHits.append("角标回弹自愈(右:\(prevR)→\(rawR))")
+                } else {
+                    skippedReason = appendNote(skippedReason, "右家张数异常跳升(\(prevR)→\(rawR))，判定视觉误读已忽略")
+                }
             } else {
                 usableRight = rawR
                 lastValidRightCount = rawR
                 minObservedRightCount = minObservedRightCount.map { min($0, rawR) } ?? rawR
             }
         } else {
+            if rightInitialBaseline == nil, let prevR = priorRight {
+                rightInitialBaseline = prevR
+            }
             if regRightCount > 0, let prevR = priorRight {
                 let inferredR = max(0, prevR - regRightCount)
                 lastValidRightCount = inferredR
@@ -1161,24 +1210,74 @@ final class MissingPlayExclusionEngine {
 
     private func closePendingMysteriesOnManualClear() {
         for idx in mysteries.indices where mysteries[idx].status == .pending || mysteries[idx].status == .opaque || mysteries[idx].status == .conflict {
+            mysteries[idx].missingCount = 0
             mysteries[idx].status = .resolved
+            mysteries[idx].conflictReason = nil
             mysteries[idx].ruleHits.append("人工补记/对账差额归零结案")
+        }
+    }
+
+    private func rollbackReboundMysteries(for seat: PlayerSeat, recoveredCount: Int, ruleHits: inout [String]) {
+        guard recoveredCount > 0 else { return }
+        var remaining = recoveredCount
+        // Prioritize clearing/downgrading false conflict mysteries first, then opaque/pending mysteries for this seat.
+        let orderedIndices = mysteries.indices.reversed().sorted { lhs, rhs in
+            let lIsConflict = mysteries[lhs].status == .conflict
+            let rIsConflict = mysteries[rhs].status == .conflict
+            if lIsConflict != rIsConflict { return lIsConflict }
+            return lhs > rhs
+        }
+        for idx in orderedIndices where mysteries[idx].seat == seat
+            && (mysteries[idx].status == .conflict || mysteries[idx].status == .opaque || mysteries[idx].status == .pending) {
+            guard remaining > 0 else { break }
+            let reduce = min(mysteries[idx].missingCount, remaining)
+            mysteries[idx].missingCount -= reduce
+            remaining -= reduce
+            if mysteries[idx].missingCount == 0 {
+                mysteries[idx].status = .resolved
+                mysteries[idx].conflictReason = nil
+                mysteries[idx].ruleHits.append("角标回弹自愈销案")
+            } else {
+                if mysteries[idx].status == .conflict {
+                    mysteries[idx].status = .opaque
+                    mysteries[idx].conflictReason = nil
+                    mysteries[idx].ruleHits.append("角标回弹缩减熔断解除(-\(reduce)张)")
+                    ruleHits.append("角标回弹解封熔断")
+                } else {
+                    mysteries[idx].status = .opaque
+                }
+                mysteries[idx].candidates.removeAll()
+                mysteries[idx].singleHandVerified = false
+            }
         }
     }
 
     private func trimActiveMysteriesToMatch(targetMissingTotal: Int) {
         var tracked = activeMysteries.reduce(0) { $0 + $1.missingCount }
         guard tracked > targetMissingTotal else { return }
-        for idx in mysteries.indices.reversed() where mysteries[idx].status == .opaque || mysteries[idx].status == .pending {
+        let orderedIndices = mysteries.indices.reversed().sorted { lhs, rhs in
+            let lIsConflict = mysteries[lhs].status == .conflict
+            let rIsConflict = mysteries[rhs].status == .conflict
+            if lIsConflict != rIsConflict { return lIsConflict }
+            return lhs > rhs
+        }
+        for idx in orderedIndices where mysteries[idx].status == .conflict || mysteries[idx].status == .opaque || mysteries[idx].status == .pending {
             guard tracked > targetMissingTotal else { break }
             let reduce = min(mysteries[idx].missingCount, tracked - targetMissingTotal)
             mysteries[idx].missingCount -= reduce
             tracked -= reduce
             if mysteries[idx].missingCount == 0 {
                 mysteries[idx].status = .resolved
+                mysteries[idx].conflictReason = nil
                 mysteries[idx].ruleHits.append("差额缩减结案")
             } else {
-                mysteries[idx].status = .opaque
+                if mysteries[idx].status == .conflict {
+                    mysteries[idx].status = .opaque
+                    mysteries[idx].conflictReason = nil
+                    mysteries[idx].ruleHits.append("差额缩减解除熔断")
+                } else {
+                    mysteries[idx].status = .opaque
+                }
                 mysteries[idx].candidates.removeAll()
                 mysteries[idx].singleHandVerified = false
             }

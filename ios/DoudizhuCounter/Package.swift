@@ -80,6 +80,7 @@ let package = Package(
                 "V111HotfixRegressionTests.swift",
                 "BrainAuditTests.swift",
                 "EndgameExactSolverTests.swift",
+                "V122AntiSelfLockoutTests.swift",
             ],
             resources: [
                 .copy("Fixtures"),
