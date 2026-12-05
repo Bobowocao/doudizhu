@@ -1,0 +1,423 @@
+{
+  "bin_max_diffs": {
+    "landlord_up": 0.0004888176918029785,
+    "landlord": 6.502866744995117e-05,
+    "landlord_down": 0.0011112391948699951
+  },
+  "scenes": [
+    {
+      "scene_id": "R4_061004",
+      "title": "焦灼现场1(局4 06:10:04 典型重构): 右地出小王、左PASS、我方(上家农民)握大王",
+      "role": "landlord_up",
+      "num_actions": 2,
+      "official_xz_hash": "7e71ecca",
+      "resnet_xz_hash": "ed64aacc",
+      "resnet_top": [
+        {
+          "label": "不出",
+          "raw_q": -0.0928,
+          "win_prob": 0.2062
+        },
+        {
+          "label": "大",
+          "raw_q": -0.11004,
+          "win_prob": 0.1615
+        }
+      ],
+      "wp_top": [
+        {
+          "label": "不出",
+          "raw_q": -0.8258,
+          "win_prob": 0.0871
+        },
+        {
+          "label": "大",
+          "raw_q": -0.89683,
+          "win_prob": 0.0516
+        }
+      ],
+      "adp_top": [
+        {
+          "label": "不出",
+          "raw_q": -0.53969,
+          "win_prob": 0.4811
+        },
+        {
+          "label": "大",
+          "raw_q": -0.65521,
+          "win_prob": 0.4771
+        }
+      ]
+    },
+    {
+      "scene_id": "R1_PAIR_DUEL",
+      "title": "焦灼现场2(局1 对子选择典型重构): 右地出对6、我方握对8/对K+控制牌",
+      "role": "landlord_up",
+      "num_actions": 6,
+      "official_xz_hash": "9271f7a0",
+      "resnet_xz_hash": "bd471251",
+      "resnet_top": [
+        {
+          "label": "Q Q",
+          "raw_q": -0.01172,
+          "win_prob": 0.4825
+        },
+        {
+          "label": "K K",
+          "raw_q": -0.02324,
+          "win_prob": 0.4385
+        },
+        {
+          "label": "10 10",
+          "raw_q": -0.03168,
+          "win_prob": 0.4192
+        },
+        {
+          "label": "9 9",
+          "raw_q": -0.03634,
+          "win_prob": 0.4086
+        }
+      ],
+      "wp_top": [
+        {
+          "label": "Q Q",
+          "raw_q": -0.36362,
+          "win_prob": 0.3182
+        },
+        {
+          "label": "9 9",
+          "raw_q": -0.38307,
+          "win_prob": 0.3085
+        },
+        {
+          "label": "10 10",
+          "raw_q": -0.40763,
+          "win_prob": 0.2962
+        },
+        {
+          "label": "8 8",
+          "raw_q": -0.46245,
+          "win_prob": 0.2688
+        }
+      ],
+      "adp_top": [
+        {
+          "label": "9 9",
+          "raw_q": -0.53509,
+          "win_prob": 0.4813
+        },
+        {
+          "label": "10 10",
+          "raw_q": -0.54273,
+          "win_prob": 0.481
+        },
+        {
+          "label": "Q Q",
+          "raw_q": -0.54601,
+          "win_prob": 0.4809
+        },
+        {
+          "label": "8 8",
+          "raw_q": -0.5659,
+          "win_prob": 0.4802
+        }
+      ]
+    },
+    {
+      "scene_id": "T3_TOP_SINGLE_BLOCK",
+      "title": "焦灼现场3(实局截取): 地主残局<=2张，上家农民阻击",
+      "role": "landlord_up",
+      "num_actions": 4,
+      "official_xz_hash": "96f339c4",
+      "resnet_xz_hash": "4a5e0afe",
+      "resnet_top": [
+        {
+          "label": "A",
+          "raw_q": 0.154,
+          "win_prob": 0.965
+        },
+        {
+          "label": "小",
+          "raw_q": 0.15295,
+          "win_prob": 0.9648
+        },
+        {
+          "label": "2",
+          "raw_q": 0.15208,
+          "win_prob": 0.9647
+        },
+        {
+          "label": "不出",
+          "raw_q": -0.08671,
+          "win_prob": 0.222
+        }
+      ],
+      "wp_top": [
+        {
+          "label": "2",
+          "raw_q": 0.97111,
+          "win_prob": 0.9856
+        },
+        {
+          "label": "小",
+          "raw_q": 0.96745,
+          "win_prob": 0.9837
+        },
+        {
+          "label": "A",
+          "raw_q": 0.93646,
+          "win_prob": 0.9682
+        },
+        {
+          "label": "不出",
+          "raw_q": -0.65657,
+          "win_prob": 0.1717
+        }
+      ],
+      "adp_top": [
+        {
+          "label": "小",
+          "raw_q": 1.91144,
+          "win_prob": 0.5665
+        },
+        {
+          "label": "2",
+          "raw_q": 1.84023,
+          "win_prob": 0.5641
+        },
+        {
+          "label": "A",
+          "raw_q": 1.8294,
+          "win_prob": 0.5637
+        },
+        {
+          "label": "不出",
+          "raw_q": -1.70908,
+          "win_prob": 0.4405
+        }
+      ]
+    },
+    {
+      "scene_id": "T4_LANDLORD_CTL",
+      "title": "焦灼现场4(实局截取): 含炸弹局地主中残盘控牌",
+      "role": "landlord",
+      "num_actions": 6,
+      "official_xz_hash": "4a47e741",
+      "resnet_xz_hash": "5e4258a5",
+      "resnet_top": [
+        {
+          "label": "10",
+          "raw_q": -0.15445,
+          "win_prob": 0.01
+        },
+        {
+          "label": "不出",
+          "raw_q": -0.15674,
+          "win_prob": 0.01
+        },
+        {
+          "label": "Q",
+          "raw_q": -0.15709,
+          "win_prob": 0.01
+        },
+        {
+          "label": "J",
+          "raw_q": -0.1576,
+          "win_prob": 0.01
+        }
+      ],
+      "wp_top": [
+        {
+          "label": "不出",
+          "raw_q": -0.98707,
+          "win_prob": 0.01
+        },
+        {
+          "label": "K",
+          "raw_q": -0.98836,
+          "win_prob": 0.01
+        },
+        {
+          "label": "10",
+          "raw_q": -0.98908,
+          "win_prob": 0.01
+        },
+        {
+          "label": "Q",
+          "raw_q": -0.99168,
+          "win_prob": 0.01
+        }
+      ],
+      "adp_top": [
+        {
+          "label": "J",
+          "raw_q": -2.37129,
+          "win_prob": 0.4178
+        },
+        {
+          "label": "10",
+          "raw_q": -2.42559,
+          "win_prob": 0.4159
+        },
+        {
+          "label": "不出",
+          "raw_q": -2.43859,
+          "win_prob": 0.4155
+        },
+        {
+          "label": "Q",
+          "raw_q": -2.45764,
+          "win_prob": 0.4148
+        }
+      ]
+    },
+    {
+      "scene_id": "T5_FEED_TEAMMATE",
+      "title": "焦灼现场5(实局截取): 队友报单1张，自由先手喂牌",
+      "role": "landlord_down",
+      "num_actions": 8,
+      "official_xz_hash": "bbfa3170",
+      "resnet_xz_hash": "273c9057",
+      "resnet_top": [
+        {
+          "label": "4",
+          "raw_q": 0.11717,
+          "win_prob": 0.9311
+        },
+        {
+          "label": "A",
+          "raw_q": 0.1102,
+          "win_prob": 0.9153
+        },
+        {
+          "label": "K",
+          "raw_q": 0.1085,
+          "win_prob": 0.9113
+        },
+        {
+          "label": "9",
+          "raw_q": 0.10696,
+          "win_prob": 0.9076
+        }
+      ],
+      "wp_top": [
+        {
+          "label": "4",
+          "raw_q": 0.57712,
+          "win_prob": 0.7886
+        },
+        {
+          "label": "8 8",
+          "raw_q": 0.52044,
+          "win_prob": 0.7602
+        },
+        {
+          "label": "6",
+          "raw_q": 0.50245,
+          "win_prob": 0.7512
+        },
+        {
+          "label": "5",
+          "raw_q": 0.4415,
+          "win_prob": 0.7208
+        }
+      ],
+      "adp_top": [
+        {
+          "label": "K",
+          "raw_q": 0.95658,
+          "win_prob": 0.5334
+        },
+        {
+          "label": "4",
+          "raw_q": 0.95292,
+          "win_prob": 0.5333
+        },
+        {
+          "label": "5",
+          "raw_q": 0.91499,
+          "win_prob": 0.532
+        },
+        {
+          "label": "6",
+          "raw_q": 0.89709,
+          "win_prob": 0.5314
+        }
+      ]
+    },
+    {
+      "scene_id": "STRESS_33_TURNS_BOMB",
+      "title": "压力现场6(实局35步,bomb=1): >15/>32步截断倒序",
+      "role": "landlord_up",
+      "num_actions": 9,
+      "official_xz_hash": "779c43bd",
+      "resnet_xz_hash": "719320d7",
+      "resnet_top": [
+        {
+          "label": "J",
+          "raw_q": 0.15746,
+          "win_prob": 0.9655
+        },
+        {
+          "label": "9",
+          "raw_q": 0.15665,
+          "win_prob": 0.9654
+        },
+        {
+          "label": "2",
+          "raw_q": 0.15585,
+          "win_prob": 0.9653
+        },
+        {
+          "label": "小",
+          "raw_q": 0.15582,
+          "win_prob": 0.9653
+        }
+      ],
+      "wp_top": [
+        {
+          "label": "9",
+          "raw_q": 0.99176,
+          "win_prob": 0.99
+        },
+        {
+          "label": "J",
+          "raw_q": 0.98444,
+          "win_prob": 0.99
+        },
+        {
+          "label": "A",
+          "raw_q": 0.98331,
+          "win_prob": 0.99
+        },
+        {
+          "label": "3",
+          "raw_q": 0.98086,
+          "win_prob": 0.99
+        }
+      ],
+      "adp_top": [
+        {
+          "label": "3",
+          "raw_q": 1.74071,
+          "win_prob": 0.5606
+        },
+        {
+          "label": "J",
+          "raw_q": 1.73002,
+          "win_prob": 0.5603
+        },
+        {
+          "label": "9",
+          "raw_q": 1.70539,
+          "win_prob": 0.5594
+        },
+        {
+          "label": "小",
+          "raw_q": 1.69283,
+          "win_prob": 0.559
+        }
+      ]
+    }
+  ]
+}

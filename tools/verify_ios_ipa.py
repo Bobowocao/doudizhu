@@ -302,6 +302,36 @@ def verify_ipa_package(path: str | Path) -> dict[str, Any]:
             f"CardRankCNN.mlmodelc 完整 ({cnn_manifest_info})" if cnn_err is None else cnn_err,
         )
 
+        # Verify DouZero-WP (kwai) 3-role fp16 binary weights + manifest inside app bundle
+        wp_expected_files = {
+            "douzero_wp_landlord.bin": (2922820, "6b16cce449e0125a2a7108ceb121e26bed2f93eb2b9e1b9b7aec90de7db9f8c3"),
+            "douzero_wp_landlord_up.bin": (3036484, "0836dd57eb6fe9722a4788eb700ee9d0b7c8328ebb17bce44da33b7b9d2e76b4"),
+            "douzero_wp_landlord_down.bin": (3036484, "ad2e8929d28c6110adea26320a7ee5bf3b962455ae05223898040f342a6b9b59"),
+        }
+        wp_missing: list[str] = []
+        wp_invalid: list[str] = []
+        wp_total_bytes = 0
+        for fname, (exp_sz, exp_sha) in wp_expected_files.items():
+            matched = [n for n in names if n.startswith(app_prefix) and n.endswith(f"/{fname}")]
+            if not matched:
+                wp_missing.append(fname)
+                continue
+            raw_wp = zf.read(matched[0])
+            wp_total_bytes += len(raw_wp)
+            sha = hashlib.sha256(raw_wp).hexdigest()
+            if len(raw_wp) != exp_sz or sha != exp_sha:
+                wp_invalid.append(f"{fname}(sz={len(raw_wp)},sha={sha[:12]})")
+        wp_manifest_ok = any(n.startswith(app_prefix) and n.endswith("/douzero_weights_manifest.json") for n in names)
+        wp_ok = (len(wp_missing) == 0) and (len(wp_invalid) == 0) and wp_manifest_ok
+        add_check(
+            "douzero_wp_weights",
+            "DouZero-WP 3 角色 Accelerate fp16 强攻主脑权重",
+            wp_ok,
+            f"3 组 WP .bin 齐全 ({wp_total_bytes} 字节, manifest={'有' if wp_manifest_ok else '缺'})"
+            if wp_ok
+            else f"missing={wp_missing}, invalid={wp_invalid}, manifest={wp_manifest_ok}",
+        )
+
         # Verify free Apple ID signing compatibility
         appex_entries = [n for n in names if ".appex/" in n or n.endswith(".appex")]
         embedded_prov = [n for n in names if n.endswith("embedded.mobileprovision")]

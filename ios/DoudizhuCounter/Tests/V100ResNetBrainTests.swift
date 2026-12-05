@@ -446,19 +446,19 @@ final class V100ResNetBrainTests: XCTestCase {
         await pipeline.waitForPendingInferenceForTesting()
     }
 
-    // T_V100_4: 默认 DouZeroDecisionEngine 已切至 ResNet CoreML 大脑，保留 xz_hash 与一手清手 100% 硬规则短路
+    // T_V100_4: 默认 DouZeroDecisionEngine 在「稳健控倍(ADP)」走 ResNet CoreML 大脑，保留 xz_hash 与一手清手 100% 硬规则短路
     func testT_V100_4_ResNetDefaultBrainAuditAndFinishingShortCircuit() throws {
-        let engine = DouZeroDecisionEngine()
+        let engine = DouZeroDecisionEngine(endgameSolver: nil)
         XCTAssertTrue(engine.isUsingRealWeights)
-        XCTAssertTrue(engine.provider.providerName.contains("DouZero-ResNet(v5.7)"))
+        XCTAssertTrue(engine.provider.providerName.contains("ResNet"))
 
         let golden = try JSONDecoder().decode(V100ResNetGolden.self, from: Data(contentsOf: locateFixtureURL("v100_resnet_parity_golden")))
         let sceneA = try XCTUnwrap(golden.cases.first(where: { $0.scene_id == "A" }))
         let snapA = makeSnapshot(sceneA)
-        let recA = try XCTUnwrap(engine.recommendPlay(snapshot: snapA, targetToBeat: nil, style: .balanced))
+        let recA = try XCTUnwrap(engine.recommendPlay(snapshot: snapA, targetToBeat: nil, style: .aggressive))
         XCTAssertFalse(recA.usedFallbackBaseline)
         XCTAssertTrue(recA.engineBadge.hasPrefix("DouZero-ResNet(v5.7)"))
-        XCTAssertEqual(recA.decisionAudit?.modeLabel, "ResNet-ADP(v5.7)/校准胜率")
+        XCTAssertEqual(recA.decisionAudit?.modeLabel, "ResNet-ADP(v5.7)/稳健控倍")
         XCTAssertEqual(recA.decisionAudit?.xzHash, "89032241")
 
         // 一手清手必胜短路校验（10 10 3 3 3）
@@ -574,6 +574,7 @@ final class V100ResNetBrainTests: XCTestCase {
             voiceAdvisor: VoiceAdvisorEngine(routeInspector: V100MockRoute(), synthesizer: synth)
         )
         pipeline.setDouZeroEnabled(true)
+        pipeline.setDouZeroPlayStyle(.aggressive)
         pipeline.setAdvisorOutputMode(.visualAndEarpiece)
 
         let tracker = GameTrackerState(roundId: "v100-open20-precompute")
@@ -659,6 +660,7 @@ final class V100ResNetBrainTests: XCTestCase {
             voiceAdvisor: VoiceAdvisorEngine(routeInspector: V100MockRoute(), synthesizer: synth)
         )
         pipeline.setDouZeroEnabled(true)
+        pipeline.setDouZeroPlayStyle(.aggressive)
         pipeline.setAdvisorOutputMode(.visualAndEarpiece)
 
         let tracker = GameTrackerState(roundId: "v100-left-precompute")
@@ -790,6 +792,7 @@ final class V100ResNetBrainTests: XCTestCase {
             voiceAdvisor: VoiceAdvisorEngine(routeInspector: V100MockRoute(), synthesizer: synth)
         )
         pipeline.setDouZeroEnabled(true)
+        pipeline.setDouZeroPlayStyle(.aggressive)
         pipeline.setAdvisorOutputMode(.visualAndEarpiece)
 
         let tracker = GameTrackerState(roundId: "v100-clear-and-endgame")

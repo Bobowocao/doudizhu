@@ -17,31 +17,31 @@ enum DouZeroPlayStyle: String, CaseIterable, Identifiable, Codable, Sendable {
     var displayTitle: String {
         switch self {
         case .conservative: return "保守"
-        case .balanced: return "胜率优先"
-        case .aggressive: return "赢豆优先"
+        case .balanced: return "强攻夺胜"
+        case .aggressive: return "稳健控倍(ADP)"
         }
     }
 
     var pipStyleTag: String {
         switch self {
         case .conservative: return "保守"
-        case .balanced: return "胜率"
-        case .aggressive: return "赢豆"
+        case .balanced: return "强攻"
+        case .aggressive: return "稳健"
         }
     }
 
     var shortDescription: String {
         switch self {
         case .conservative: return "防炸保守门槛（兼容模式）"
-        case .balanced: return "原生 DouZero-WP · 纯胜率最大化，零人工干预"
-        case .aggressive: return "原生 DouZero-ADP · 炸弹计倍净胜分最大化，零人工干预"
+        case .balanced: return "WP+ResNet 强攻主脑 · 纯胜率最大化 + 残局算杀"
+        case .aggressive: return "ResNet-ADP(v5.7) · 控倍防炸 + 残局算杀"
         }
     }
 
     var targetModelFamily: String {
         switch self {
-        case .conservative, .balanced: return "douzero_WP"
-        case .aggressive: return "douzero_ADP"
+        case .conservative, .balanced: return "wp_resnet_fusion"
+        case .aggressive: return "resnet_adp"
         }
     }
 }
@@ -171,6 +171,14 @@ struct DouZeroCandidateAudit: Equatable, Codable, Sendable {
     let isPass: Bool
 }
 
+struct DouZeroEndgameAuditSummary: Equatable, Codable, Sendable {
+    let brainName: String
+    let sampleCount: Int
+    let elapsedMs: Double
+    let winPercent: Int
+    let isExactGuaranteedWin: Bool
+}
+
 struct DouZeroDecisionAudit: Equatable, Codable, Sendable {
     let modeLabel: String
     let landlordSeatLabel: String
@@ -184,6 +192,8 @@ struct DouZeroDecisionAudit: Equatable, Codable, Sendable {
     var xzHash: String? = nil
     /// 账本摘要 [己/左/右/外]。
     var ledgerCounts: String? = nil
+    /// v1.2.0 残局精确算杀摘要（触发 PIMC + Alpha-Beta 接管决策时非空）。
+    var endgameSummary: DouZeroEndgameAuditSummary? = nil
 }
 
 /// 蒙特卡洛叫牌摘要（只保留确定性字段，避免缓存命中耗时差异导致推荐对象抖动）。
@@ -299,8 +309,10 @@ struct DouZeroRecommendation: Equatable, Codable, Sendable {
     let usedFallbackBaseline: Bool
     var isGuaranteedWin: Bool = false
     var isCannotBeatShortCircuit: Bool = false
+    var isEndgameSolved: Bool = false
     var decisionAudit: DouZeroDecisionAudit? = nil
     var biddingSummary: DouZeroBiddingSummary? = nil
+    var endgameSummary: DouZeroEndgameAuditSummary? = nil
 
     init(
         kind: RecommendationKind,
@@ -315,8 +327,10 @@ struct DouZeroRecommendation: Equatable, Codable, Sendable {
         usedFallbackBaseline: Bool = false,
         isGuaranteedWin: Bool = false,
         isCannotBeatShortCircuit: Bool = false,
+        isEndgameSolved: Bool = false,
         decisionAudit: DouZeroDecisionAudit? = nil,
-        biddingSummary: DouZeroBiddingSummary? = nil
+        biddingSummary: DouZeroBiddingSummary? = nil,
+        endgameSummary: DouZeroEndgameAuditSummary? = nil
     ) {
         self.kind = kind
         self.primaryLabel = primaryLabel
@@ -330,8 +344,10 @@ struct DouZeroRecommendation: Equatable, Codable, Sendable {
         self.usedFallbackBaseline = usedFallbackBaseline
         self.isGuaranteedWin = isGuaranteedWin
         self.isCannotBeatShortCircuit = isCannotBeatShortCircuit
+        self.isEndgameSolved = isEndgameSolved
         self.decisionAudit = decisionAudit
         self.biddingSummary = biddingSummary
+        self.endgameSummary = endgameSummary
     }
 
     var winPercentInt: Int {
@@ -350,6 +366,9 @@ struct DouZeroRecommendation: Equatable, Codable, Sendable {
         }
         if isGuaranteedWin && kind == .playMove {
             return "必胜·\(primaryLabel)"
+        }
+        if isEndgameSolved {
+            return "算杀·\(primaryLabel)"
         }
         let prefix = missingCardWarningCount > 0 ? "参(漏\(missingCardWarningCount)):" : "荐:"
         switch kind {
@@ -821,9 +840,14 @@ struct DouZeroBaselinePolicyProvider: DouZeroPolicyProvider {
 
 struct DouZeroDecisionEngine: Sendable {
     let provider: any DouZeroPolicyProvider
+    let endgameSolver: EndgameExactSolver?
 
-    init(provider: any DouZeroPolicyProvider = DouZeroResNetPolicyProvider.shared) {
+    init(
+        provider: any DouZeroPolicyProvider = DouZeroHybridBrainPolicyProvider.shared,
+        endgameSolver: EndgameExactSolver? = EndgameExactSolver()
+    ) {
         self.provider = provider
+        self.endgameSolver = endgameSolver
     }
 
     var isUsingRealWeights: Bool {
@@ -852,6 +876,7 @@ struct DouZeroDecisionEngine: Sendable {
     ) -> DouZeroRecommendation? {
         guard selfHand.values.reduce(0, +) == 17 else { return nil }
         let base = provider.evaluateBidding(selfHand: selfHand, style: style)
+        let isHybrid = (provider is DouZeroHybridBrainPolicyProvider)
         let isResNet = (provider is DouZeroResNetPolicyProvider)
         let summary = base.biddingSummary
         var candidates: [DouZeroCandidateAudit] = [
@@ -871,6 +896,10 @@ struct DouZeroDecisionEngine: Sendable {
             return "叫牌阶段(\(s.samples)组模拟底牌,期望胜率=\(String(format: "%.1f", s.meanWinProbability * 100))%,seed=\(s.seedHex))"
         }()
         let modeLabel: String = {
+            if isHybrid {
+                let brain = (provider as? DouZeroHybridBrainPolicyProvider)?.activeBrainDisplayName(for: style) ?? "WP+ResNet"
+                return summary != nil ? "\(brain)/25组MC校准叫牌" : "\(brain)/叫牌基线回退"
+            }
             if isResNet {
                 return summary != nil ? "ResNet-ADP(v5.7)/25组MC校准叫牌" : "ResNet-ADP(v5.7)/叫牌基线回退"
             }
@@ -999,6 +1028,77 @@ struct DouZeroDecisionEngine: Sendable {
             return lhs.move.cards.count > rhs.move.cards.count
         }
 
+        // Stage 3 (v1.2.0): Constrained PIMC + Alpha-Beta Exact Endgame Search takeover when eligible.
+        if let solver = endgameSolver,
+           solver.shouldEngage(snapshot: snapshot, targetToBeat: targetToBeat, candidates: candidates),
+           let egResult = solver.solve(
+               snapshot: snapshot,
+               targetToBeat: targetToBeat,
+               candidates: candidates,
+               neuralScores: scored
+           ) {
+            let brainName: String = {
+                if let hybrid = provider as? DouZeroHybridBrainPolicyProvider {
+                    return hybrid.activeBrainDisplayName(for: style)
+                }
+                if provider is DouZeroResNetPolicyProvider { return "ResNet-ADP(v5.7)" }
+                return (style == .aggressive) ? "DouZero-ADP" : "DouZero-WP"
+            }()
+            let bestEg = egResult.chosen
+            if LegalMoveGenerator.isStrictlyLegal(move: bestEg.move, handCounts: snapshot.selfHand, targetToBeat: targetToBeat),
+               !(targetToBeat == nil && bestEg.move.isPass) {
+                let orderedEvals = [bestEg] + egResult.alternatives
+                let egScored: [DouZeroCandidateScore] = orderedEvals.map { item in
+                    let p = item.isExactGuaranteedWin ? 1.0 : min(0.99, max(0.01, item.weightedWinRate))
+                    return DouZeroCandidateScore(
+                        move: item.move,
+                        rankScore: item.weightedWinRate,
+                        displayWinProbability: p,
+                        usedFallbackBaseline: false,
+                        engineLabel: "\(brainName)+EndgameSolver"
+                    )
+                }
+                let winPct = egResult.isExactGuaranteedWin
+                    ? 100
+                    : Int((min(0.99, max(0.01, bestEg.weightedWinRate)) * 100.0).rounded())
+                let egSummary = DouZeroEndgameAuditSummary(
+                    brainName: brainName,
+                    sampleCount: egResult.completedWorlds,
+                    elapsedMs: egResult.elapsedMs,
+                    winPercent: winPct,
+                    isExactGuaranteedWin: egResult.isExactGuaranteedWin
+                )
+                let chosenPrefix = egResult.isExactGuaranteedWin ? "必胜·" : "算杀·"
+                let alt = egScored.count > 1 ? egScored[1].move.compactLabel : nil
+                let audit = buildReadOnlyAudit(
+                    snapshot: snapshot,
+                    style: style,
+                    scored: egScored,
+                    chosenLabel: "\(chosenPrefix)\(bestEg.move.compactLabel)",
+                    modeSuffix: "/残局算杀",
+                    winPercentOverride: egResult.isExactGuaranteedWin ? 100 : nil,
+                    candidatesFedToModel: candidates,
+                    endgameSummary: egSummary
+                )
+                return DouZeroRecommendation(
+                    kind: bestEg.move.isPass ? .pass : .playMove,
+                    primaryLabel: bestEg.move.compactLabel,
+                    winProbability: egResult.isExactGuaranteedWin ? 1.0 : min(0.99, max(0.01, bestEg.weightedWinRate)),
+                    style: style,
+                    engineBadge: "\(brainName)+EndgameSolver(\(egResult.completedWorlds)w)",
+                    candidateMovesCount: candidates.count,
+                    recommendedCards: bestEg.move.cards,
+                    alternativeLabel: alt,
+                    missingCardWarningCount: safety.mildMissingCount,
+                    usedFallbackBaseline: false,
+                    isGuaranteedWin: egResult.isExactGuaranteedWin,
+                    isEndgameSolved: true,
+                    decisionAudit: audit,
+                    endgameSummary: egSummary
+                )
+            }
+        }
+
         guard let best = scored.first,
               LegalMoveGenerator.isStrictlyLegal(move: best.move, handCounts: snapshot.selfHand, targetToBeat: targetToBeat) else {
             return nil
@@ -1038,13 +1138,23 @@ struct DouZeroDecisionEngine: Sendable {
         chosenLabel: String,
         modeSuffix: String = "",
         winPercentOverride: Int? = nil,
-        candidatesFedToModel: [DouZeroCandidateMove]? = nil
+        candidatesFedToModel: [DouZeroCandidateMove]? = nil,
+        endgameSummary: DouZeroEndgameAuditSummary? = nil
     ) -> DouZeroDecisionAudit {
         let modelRole = DouZeroModelRole.from(selfRole: snapshot.selfRole)
+        let isHybrid = (provider is DouZeroHybridBrainPolicyProvider)
         let isResNet = (provider is DouZeroResNetPolicyProvider)
-        let modeLabel: String = isResNet
-            ? ("ResNet-ADP(v5.7)/校准胜率" + modeSuffix)
-            : (((style == .aggressive) ? "ADP(赢豆优先)" : "WP(胜率优先)") + modeSuffix)
+        let modeLabel: String = {
+            if isHybrid {
+                let hybrid = provider as? DouZeroHybridBrainPolicyProvider
+                let brain = hybrid?.activeBrainDisplayName(for: style) ?? "WP+ResNet"
+                return brain + (style == .aggressive ? "/稳健控倍" : "/强攻夺胜") + modeSuffix
+            }
+            if isResNet {
+                return "ResNet-ADP(v5.7)/校准胜率" + modeSuffix
+            }
+            return ((style == .aggressive) ? "ADP(赢豆优先)" : "WP(胜率优先)") + modeSuffix
+        }()
         let landlordLabel = snapshot.landlordSeat.shortPiPBadge ?? "身份待定"
 
         func seatRoleTag(_ seat: PlayerSeat) -> String {
@@ -1107,7 +1217,14 @@ struct DouZeroDecisionEngine: Sendable {
             guard let fed = candidatesFedToModel, !fed.isEmpty, !provider.isBaselineHeuristic else {
                 return winPercentOverride != nil ? "短路未推理" : "-"
             }
-            if isResNet {
+            let useResNetHash: Bool = {
+                if isResNet { return true }
+                if let hybrid = provider as? DouZeroHybridBrainPolicyProvider {
+                    return (style == .aggressive && hybrid.isResNetAvailable) || !hybrid.isWPRawAvailable
+                }
+                return false
+            }()
+            if useResNetHash {
                 let built = DouZeroResNetFeatureBuilder.buildBatchInputs(snapshot: snapshot, candidates: fed)
                 return DouZeroResNetFeatureBuilder.xzHash(
                     zBatch: built.zBatch,
@@ -1131,7 +1248,8 @@ struct DouZeroDecisionEngine: Sendable {
             topCandidates: top3,
             chosenLabel: chosenLabel,
             xzHash: xzHash,
-            ledgerCounts: ledgerCounts
+            ledgerCounts: ledgerCounts,
+            endgameSummary: endgameSummary
         )
     }
 

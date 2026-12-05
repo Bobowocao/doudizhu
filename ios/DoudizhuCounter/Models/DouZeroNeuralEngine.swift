@@ -378,6 +378,21 @@ final class DouZeroWeightRepository: @unchecked Sendable {
         return loaded
     }
 
+    func verifyWPThreeModelsAvailable() -> (loadedCount: Int, totalBytes: Int, errorMessage: String?) {
+        var total = 0
+        var count = 0
+        for role in DouZeroModelRole.allCases {
+            do {
+                let m = try model(family: .wp, role: role)
+                count += 1
+                total += m.fileSizeBytes
+            } catch {
+                return (count, total, error.localizedDescription)
+            }
+        }
+        return (count, total, nil)
+    }
+
     func verifyAllSixModelsAvailable() -> (loadedCount: Int, totalBytes: Int, errorMessage: String?) {
         var total = 0
         var count = 0

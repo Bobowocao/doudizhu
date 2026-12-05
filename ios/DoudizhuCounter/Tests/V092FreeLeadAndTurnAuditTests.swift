@@ -391,8 +391,8 @@ final class V092FreeLeadAndTurnAuditTests: XCTestCase {
         let engine = DouZeroDecisionEngine(provider: DouZeroRealNeuralPolicyProvider.shared)
         XCTAssertTrue(engine.isUsingRealWeights)
         XCTAssertEqual(DouZeroPlayStyle.userSelectableStyles, [.balanced, .aggressive])
-        XCTAssertEqual(DouZeroPlayStyle.balanced.displayTitle, "胜率优先")
-        XCTAssertEqual(DouZeroPlayStyle.aggressive.displayTitle, "赢豆优先")
+        XCTAssertEqual(DouZeroPlayStyle.balanced.displayTitle, "强攻夺胜")
+        XCTAssertEqual(DouZeroPlayStyle.aggressive.displayTitle, "稳健控倍(ADP)")
 
         // 1. 弱牌：无王、仅 1 张 2、多散牌 -> 全部模式一律 不叫
         let weak17: [CardRank] = [

@@ -1,0 +1,276 @@
+{
+  "seed": 20261205,
+  "deals": 200,
+  "results": [
+    {
+      "matchup": "ResNet-ADP(v5.7) vs GreedyHint",
+      "deals": 200,
+      "games": 400,
+      "elapsed_s": 31.41,
+      "agent_a": {
+        "name": "ResNet-ADP(v5.7)",
+        "ll_wins": 176,
+        "ll_wp": 0.88,
+        "ll_avg_score": 2.46,
+        "fm_wins": 188,
+        "fm_wp": 0.94,
+        "fm_avg_score": 2.67,
+        "total_wins": 364,
+        "total_wp": 0.91,
+        "total_avg_score": 2.565,
+        "ms_per_step": 3.969
+      },
+      "agent_b": {
+        "name": "GreedyHint",
+        "ll_wins": 12,
+        "ll_wp": 0.06,
+        "fm_wins": 24,
+        "fm_wp": 0.12,
+        "total_wins": 36,
+        "total_wp": 0.09,
+        "total_avg_score": -2.565,
+        "ms_per_step": 0.007
+      }
+    },
+    {
+      "matchup": "DouZero-WP vs GreedyHint",
+      "deals": 200,
+      "games": 400,
+      "elapsed_s": 7.79,
+      "agent_a": {
+        "name": "DouZero-WP",
+        "ll_wins": 177,
+        "ll_wp": 0.885,
+        "ll_avg_score": 2.36,
+        "fm_wins": 184,
+        "fm_wp": 0.92,
+        "fm_avg_score": 2.3,
+        "total_wins": 361,
+        "total_wp": 0.9025,
+        "total_avg_score": 2.33,
+        "ms_per_step": 0.775
+      },
+      "agent_b": {
+        "name": "GreedyHint",
+        "ll_wins": 16,
+        "ll_wp": 0.08,
+        "fm_wins": 23,
+        "fm_wp": 0.115,
+        "total_wins": 39,
+        "total_wp": 0.0975,
+        "total_avg_score": -2.33,
+        "ms_per_step": 0.006
+      }
+    },
+    {
+      "matchup": "DouZero-WP vs DouZero-ADP",
+      "deals": 200,
+      "games": 400,
+      "elapsed_s": 11.99,
+      "agent_a": {
+        "name": "DouZero-WP",
+        "ll_wins": 111,
+        "ll_wp": 0.555,
+        "ll_avg_score": -0.07,
+        "fm_wins": 119,
+        "fm_wp": 0.595,
+        "fm_avg_score": 0.01,
+        "total_wins": 230,
+        "total_wp": 0.575,
+        "total_avg_score": -0.03,
+        "ms_per_step": 0.773
+      },
+      "agent_b": {
+        "name": "DouZero-ADP",
+        "ll_wins": 81,
+        "ll_wp": 0.405,
+        "fm_wins": 89,
+        "fm_wp": 0.445,
+        "total_wins": 170,
+        "total_wp": 0.425,
+        "total_avg_score": 0.03,
+        "ms_per_step": 0.767
+      }
+    },
+    {
+      "matchup": "DouZero-WP vs ResNet-ADP(v5.7)",
+      "deals": 200,
+      "games": 400,
+      "elapsed_s": 33.85,
+      "agent_a": {
+        "name": "DouZero-WP",
+        "ll_wins": 87,
+        "ll_wp": 0.435,
+        "ll_avg_score": -0.48,
+        "fm_wins": 109,
+        "fm_wp": 0.545,
+        "fm_avg_score": -0.14,
+        "total_wins": 196,
+        "total_wp": 0.49,
+        "total_avg_score": -0.31,
+        "ms_per_step": 0.868
+      },
+      "agent_b": {
+        "name": "ResNet-ADP(v5.7)",
+        "ll_wins": 91,
+        "ll_wp": 0.455,
+        "fm_wins": 113,
+        "fm_wp": 0.565,
+        "total_wins": 204,
+        "total_wp": 0.51,
+        "total_avg_score": 0.31,
+        "ms_per_step": 4.114
+      }
+    },
+    {
+      "matchup": "WP+ResNet(0.35) vs ResNet-ADP(v5.7)",
+      "deals": 200,
+      "games": 400,
+      "elapsed_s": 62.36,
+      "agent_a": {
+        "name": "WP+ResNet(0.35)",
+        "ll_wins": 80,
+        "ll_wp": 0.4,
+        "ll_avg_score": -0.71,
+        "fm_wins": 121,
+        "fm_wp": 0.605,
+        "fm_avg_score": 0.38,
+        "total_wins": 201,
+        "total_wp": 0.5025,
+        "total_avg_score": -0.165,
+        "ms_per_step": 5.184
+      },
+      "agent_b": {
+        "name": "ResNet-ADP(v5.7)",
+        "ll_wins": 79,
+        "ll_wp": 0.395,
+        "fm_wins": 120,
+        "fm_wp": 0.6,
+        "total_wins": 199,
+        "total_wp": 0.4975,
+        "total_avg_score": 0.165,
+        "ms_per_step": 4.15
+      }
+    },
+    {
+      "matchup": "WP+ResNet(0.35) vs DouZero-WP",
+      "deals": 200,
+      "games": 400,
+      "elapsed_s": 39.94,
+      "agent_a": {
+        "name": "WP+ResNet(0.35)",
+        "ll_wins": 92,
+        "ll_wp": 0.46,
+        "ll_avg_score": -0.07,
+        "fm_wins": 114,
+        "fm_wp": 0.57,
+        "fm_avg_score": 0.2,
+        "total_wins": 206,
+        "total_wp": 0.515,
+        "total_avg_score": 0.065,
+        "ms_per_step": 5.025
+      },
+      "agent_b": {
+        "name": "DouZero-WP",
+        "ll_wins": 86,
+        "ll_wp": 0.43,
+        "fm_wins": 108,
+        "fm_wp": 0.54,
+        "total_wins": 194,
+        "total_wp": 0.485,
+        "total_avg_score": -0.065,
+        "ms_per_step": 0.852
+      }
+    },
+    {
+      "matchup": "WP+ResNet(0.50) vs ResNet-ADP(v5.7)",
+      "deals": 200,
+      "games": 400,
+      "elapsed_s": 61.16,
+      "agent_a": {
+        "name": "WP+ResNet(0.50)",
+        "ll_wins": 83,
+        "ll_wp": 0.415,
+        "ll_avg_score": -0.66,
+        "fm_wins": 118,
+        "fm_wp": 0.59,
+        "fm_avg_score": 0.38,
+        "total_wins": 201,
+        "total_wp": 0.5025,
+        "total_avg_score": -0.14,
+        "ms_per_step": 5.156
+      },
+      "agent_b": {
+        "name": "ResNet-ADP(v5.7)",
+        "ll_wins": 82,
+        "ll_wp": 0.41,
+        "fm_wins": 117,
+        "fm_wp": 0.585,
+        "total_wins": 199,
+        "total_wp": 0.4975,
+        "total_avg_score": 0.14,
+        "ms_per_step": 4.127
+      }
+    },
+    {
+      "matchup": "WP+ResNet(0.50) vs DouZero-WP",
+      "deals": 200,
+      "games": 400,
+      "elapsed_s": 40.01,
+      "agent_a": {
+        "name": "WP+ResNet(0.50)",
+        "ll_wins": 91,
+        "ll_wp": 0.455,
+        "ll_avg_score": -0.07,
+        "fm_wins": 117,
+        "fm_wp": 0.585,
+        "fm_avg_score": 0.33,
+        "total_wins": 208,
+        "total_wp": 0.52,
+        "total_avg_score": 0.13,
+        "ms_per_step": 5.011
+      },
+      "agent_b": {
+        "name": "DouZero-WP",
+        "ll_wins": 83,
+        "ll_wp": 0.415,
+        "fm_wins": 109,
+        "fm_wp": 0.545,
+        "total_wins": 192,
+        "total_wp": 0.48,
+        "total_avg_score": -0.13,
+        "ms_per_step": 0.856
+      }
+    },
+    {
+      "matchup": "WP+ResNet(0.50) vs GreedyHint",
+      "deals": 200,
+      "games": 400,
+      "elapsed_s": 39.73,
+      "agent_a": {
+        "name": "WP+ResNet(0.50)",
+        "ll_wins": 177,
+        "ll_wp": 0.885,
+        "ll_avg_score": 2.46,
+        "fm_wins": 189,
+        "fm_wp": 0.945,
+        "fm_avg_score": 2.47,
+        "total_wins": 366,
+        "total_wp": 0.915,
+        "total_avg_score": 2.465,
+        "ms_per_step": 4.962
+      },
+      "agent_b": {
+        "name": "GreedyHint",
+        "ll_wins": 11,
+        "ll_wp": 0.055,
+        "fm_wins": 23,
+        "fm_wp": 0.115,
+        "total_wins": 34,
+        "total_wp": 0.085,
+        "total_avg_score": -2.465,
+        "ms_per_step": 0.007
+      }
+    }
+  ]
+}

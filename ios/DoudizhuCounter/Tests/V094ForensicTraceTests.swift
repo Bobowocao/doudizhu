@@ -242,7 +242,7 @@ final class V094ForensicTraceTests: XCTestCase {
         XCTAssertTrue(text.contains("本帧扣牌="))
         XCTAssertTrue(text.contains("外边总余牌=35张(对账=正常"))
         XCTAssertTrue(text.contains("阵营=左家(地主)->模型landlord_down"))
-        XCTAssertTrue(text.contains("模式=ResNet-ADP(v5.7)/校准胜率,地主=左地->landlord_down"))
+        XCTAssertTrue(text.contains("模式=WP+ResNet/强攻夺胜,地主=左地->landlord_down"))
         XCTAssertTrue(text.contains("last_move=右(队友):Q"))
         XCTAssertTrue(text.contains("己:PASS"))
         XCTAssertTrue(text.contains("z_batch6=["))

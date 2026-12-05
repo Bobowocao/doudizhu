@@ -268,7 +268,10 @@ enum DouZeroRightPanelFormatter {
             microTag = mildCount > 0 ? "参·漏\(mildCount)" : "要不起·0ms"
             microColor = mildCount > 0 ? orange : amber
         } else if rec.isGuaranteedWin {
-            microTag = "必胜·100%"
+            microTag = rec.isEndgameSolved ? "必胜·算杀" : "必胜·100%"
+            microColor = goldMain
+        } else if rec.isEndgameSolved {
+            microTag = "算杀·\(rec.winPercentInt)%"
             microColor = goldMain
         } else if mildCount > 0 {
             microTag = "参·漏\(mildCount)"

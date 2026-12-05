@@ -239,9 +239,9 @@ struct ContentView: View {
                 Text(isMildWarning ? "参·漏\(rec.missingCardWarningCount)" : "斗零 · \(rec.kind.rawValue)")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(isMildWarning ? Color.orange : Color(red: 0.72, green: 0.88, blue: 0.98))
-                Text(rec.isGuaranteedWin ? "必胜 · \(rec.primaryLabel)" : rec.primaryLabel)
+                Text(rec.isGuaranteedWin ? "必胜 · \(rec.primaryLabel)" : (rec.isEndgameSolved ? "算杀 · \(rec.primaryLabel)" : rec.primaryLabel))
                     .font(.system(size: 13, weight: .bold, design: .rounded))
-                    .foregroundStyle(rec.isGuaranteedWin ? Color(red: 1.0, green: 0.86, blue: 0.24) : .white)
+                    .foregroundStyle((rec.isGuaranteedWin || rec.isEndgameSolved) ? Color(red: 1.0, green: 0.86, blue: 0.24) : .white)
                 if rec.kind != .pass && rec.primaryLabel != "不叫" {
                     Text("\(rec.winPercentInt)%")
                         .font(.system(size: 12, weight: .bold, design: .rounded))
@@ -777,7 +777,7 @@ struct ContentView: View {
     // 隐蔽排错后门：页面最底部版本号连续轻点 5 次弹出 SettingsView
     @ViewBuilder
     private var hiddenVersionTrigger: some View {
-        Text("v1.1.1")
+        Text("v1.2.0")
             .font(.system(size: 11, weight: .regular, design: .monospaced))
             .foregroundStyle(Color.white.opacity(0.18))
             .padding(.top, 6)

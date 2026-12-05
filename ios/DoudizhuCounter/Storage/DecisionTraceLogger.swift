@@ -196,7 +196,11 @@ enum DecisionTraceLogger {
                 }.joined(separator: "; ")
                 let elapsed = dz.elapsedMs.map { String(format: "%.1fms", $0) } ?? "-"
                 let xzPart = ",xz_hash=\(dz.xzHash ?? "-"),ledger_counts=\(dz.ledgerCounts ?? "-")"
-                return " | 斗零[模式=\(dz.modeLabel),地主=\(dz.landlordSeatLabel)->\(dz.modelRoleName),耗时=\(elapsed)\(xzPart)] | last_move=\(dz.lastMoveDescription) | z_batch6=[\(z6)] | Top3=[\(top3)] | 最终推荐=\(dz.chosenLabel)"
+                let endgamePart: String = {
+                    guard let eg = dz.endgameSummary else { return "" }
+                    return " | [大脑=\(eg.brainName) + 残局算杀, 采样=\(eg.sampleCount)组, 耗时=\(String(format: "%.1f", eg.elapsedMs))ms, 算杀胜率=\(eg.winPercent)%]"
+                }()
+                return " | 斗零[模式=\(dz.modeLabel),地主=\(dz.landlordSeatLabel)->\(dz.modelRoleName),耗时=\(elapsed)\(xzPart)]\(endgamePart) | last_move=\(dz.lastMoveDescription) | z_batch6=[\(z6)] | Top3=[\(top3)] | 最终推荐=\(dz.chosenLabel)"
             }()
             let deltaPart = rec.reconciliationDelta.map { " | 差额=\($0)(悬案\(rec.activeMysteriesCount))" } ?? ""
             let deducedPart = rec.autoDeducedPlay.map { " | 唯一解补扣=\($0)" } ?? ""

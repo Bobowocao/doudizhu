@@ -1,0 +1,16 @@
+{
+  "deals": 150,
+  "games": 300,
+  "solver_total_wins": 152,
+  "solver_win_rate": 0.5067,
+  "solver_ll_win_rate": 0.36,
+  "solver_fm_win_rate": 0.6533,
+  "wp_win_rate": 0.4933,
+  "avg_solve_ms": 89.75,
+  "p99_solve_ms": 141.87,
+  "stats": {
+    "overrides": 24,
+    "solved_turns": 422,
+    "fallback_turns": 264
+  }
+}
