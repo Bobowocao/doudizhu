@@ -572,4 +572,104 @@ final class EndgameExactSolverTests: XCTestCase {
         XCTAssertLessThanOrEqual(avgMs, 150.0, "Mean endgame solve latency must stay <= 150ms (actual \(avgMs)ms)")
         XCTAssertLessThanOrEqual(p99Ms, 250.0, "P99 endgame solve latency must stay <= 250ms (actual \(p99Ms)ms)")
     }
+
+    // MARK: - T_V121_E3: 真实局 6 (15:26:46.0) 选优无倒挂 + <=22外牌门控 + 少牌冲刺对手顶张加权
+
+    func testT_V121_E3_Round6_152646_StrictWinRateOrderAndRushingThreat() throws {
+        let selfHand: [CardRank] = [.smallJoker, .two, .two, .two, .queen, .queen, .queen, .jack]
+        let outsideCards: [CardRank] = [
+            .bigJoker, .two, .king, .jack, .ten, .ten, .ten, .eight,
+            .four, .four, .four, .three, .three, .three, .three,
+        ]
+        let play9 = DouZeroPlayRecord(
+            seq: 1,
+            seat: .left,
+            cards: [.nine],
+            timestamp: Date(timeIntervalSince1970: 1_764_940_000)
+        )
+        let round6Snap = DouZeroStateSnapshot(
+            roundSequence: 6,
+            roundId: "v121-r6-152646",
+            selfHand: LegalMoveGenerator.countMap(from: selfHand),
+            selfHandCards: selfHand,
+            landlordSeat: .selfPlayer,
+            selfRole: .landlord,
+            publicKittyCards: [],
+            landlordGuaranteedKitty: [],
+            unknownOutsideHand: LegalMoveGenerator.countMap(from: outsideCards),
+            leftRemainingCount: 4,
+            rightRemainingCount: 11,
+            playHistory: [play9],
+            lastValidPlay: play9,
+            isLedgerClean: true,
+            isFreeLead: false
+        )
+
+        let solver = EndgameExactSolver()
+        let target9 = try XCTUnwrap(DoudizhuRules.classify([.nine]))
+        let engine = DouZeroDecisionEngine(provider: DouZeroHybridBrainPolicyProvider.shared, endgameSolver: solver)
+
+        let rec = try XCTUnwrap(engine.recommendPlay(snapshot: round6Snap, targetToBeat: target9, style: .balanced))
+        XCTAssertTrue(rec.isEndgameSolved, "15 张外牌 + 地主 8 张必须激活残局算杀")
+        XCTAssertEqual(rec.recommendedCards, [.two], "算杀引擎必须在 91.7% 单2 与 83.3% 单J 之间严格选中单2，严禁被主脑排序篡位")
+        XCTAssertTrue(rec.pipCompactText == "算杀·单2" || rec.pipCompactText == "必胜·单2", "got=\(rec.pipCompactText)")
+
+        let audit = try XCTUnwrap(rec.decisionAudit)
+        XCTAssertGreaterThanOrEqual(audit.topCandidates.count, 2)
+        XCTAssertEqual(audit.topCandidates[0].label, "单2")
+        for idx in 0..<(audit.topCandidates.count - 1) {
+            XCTAssertGreaterThanOrEqual(
+                audit.topCandidates[idx].rawScore,
+                audit.topCandidates[idx + 1].rawScore - 1e-6,
+                "Top3 不允许出现后项胜率反超前项的倒挂现象: \(audit.topCandidates)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                audit.topCandidates[idx].winPercent,
+                audit.topCandidates[idx + 1].winPercent,
+                "Top3 展示百分比必须严格降序: \(audit.topCandidates)"
+            )
+        }
+
+        // 验证 PIMC 采样权重确实对 4 张领出冲刺左家持顶张(大/小/2)的世界赋予显著更高权重
+        let worlds = solver.sampleConstrainedWorlds(
+            snapshot: round6Snap,
+            selfHand: CompactHand(cards: selfHand),
+            selfRoleIndex: 0,
+            leftCount: 4,
+            rightCount: 11,
+            sampleCount: 24
+        )
+        let boostedWeights = worlds.filter { Int($0.upHand[CardRank.bigJoker.power]) + Int($0.upHand[CardRank.two.power]) >= 1 }.map(\.weight)
+        let plainWeights = worlds.filter { Int($0.upHand[CardRank.bigJoker.power]) + Int($0.upHand[CardRank.two.power]) == 0 }.map(\.weight)
+        if let maxBoost = boostedWeights.max(), let minPlain = plainWeights.min(), minPlain > 0 {
+            XCTAssertGreaterThanOrEqual(maxBoost / minPlain, 1.8, "少牌冲刺对手持有顶张控制牌的采样权重必须显著上调")
+        }
+
+        // 验证局 4 15:24:20（8/17/15 共 32 张外牌）被门控拦截，不白跑 227ms 超时
+        let r4Outside: [CardRank] = [
+            .bigJoker, .smallJoker, .two, .two, .two,
+            .ace, .ace, .ace, .ace, .king, .king, .king, .king,
+            .queen, .queen, .queen, .queen, .jack, .jack, .jack, .jack,
+            .ten, .ten, .ten, .ten, .nine, .nine, .eight, .eight, .seven, .six, .five,
+        ]
+        let r4Snap = DouZeroStateSnapshot(
+            roundSequence: 4,
+            roundId: "v121-r4-152420",
+            selfHand: LegalMoveGenerator.countMap(from: [.eight, .seven, .six, .five, .four, .four, .three, .three]),
+            selfHandCards: [.eight, .seven, .six, .five, .four, .four, .three, .three],
+            landlordSeat: .leftOpponent,
+            selfRole: .landlordDownriver,
+            publicKittyCards: [],
+            landlordGuaranteedKitty: [],
+            unknownOutsideHand: LegalMoveGenerator.countMap(from: r4Outside),
+            leftRemainingCount: 17,
+            rightRemainingCount: 15,
+            playHistory: [],
+            lastValidPlay: nil,
+            isLedgerClean: true,
+            isFreeLead: true
+        )
+        let r4Cands = LegalMoveGenerator.generate(handCounts: r4Snap.selfHand, targetToBeat: nil)
+        XCTAssertFalse(solver.shouldEngage(snapshot: r4Snap, targetToBeat: nil, candidates: r4Cands), "外边未知余牌 > 22 张时严禁触发残局算杀")
+    }
 }

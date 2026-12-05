@@ -342,7 +342,9 @@ final class CoreMLCardVisionEngine: @unchecked Sendable {
         }
 
         let hits = evaluateSlidingWindows(model: model, calibrated: calibrated, windows: windows)
-        let kept = apply1DNMS(hits: hits, minDistX: Self.handNmsDistX)
+        let kept = Self.enforceSingleDeckHandLimits(
+            apply1DNMS(hits: hits, minDistX: Self.handNmsDistX)
+        )
         guard !kept.isEmpty else { return nil }
 
         let elapsed = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
@@ -352,6 +354,39 @@ final class CoreMLCardVisionEngine: @unchecked Sendable {
         _ = calibrated
         return nil
         #endif
+    }
+
+    /// Enforces physical single-deck card multiplicity limits per hand:
+    /// BJ / SJ at most 1 copy, 3..2 at most 4 copies, keeping highest-confidence boxes.
+    internal static func enforceSingleDeckHandLimits(_ detections: [RawGlyphDetection]) -> [RawGlyphDetection] {
+        guard detections.count > 1 else { return detections }
+        var grouped: [CardRank: [RawGlyphDetection]] = [:]
+        var unrecognized: [RawGlyphDetection] = []
+        for det in detections {
+            if let rank = det.rank {
+                grouped[rank, default: []].append(det)
+            } else {
+                unrecognized.append(det)
+            }
+        }
+        var kept: [RawGlyphDetection] = []
+        kept.reserveCapacity(detections.count)
+        for (rank, items) in grouped {
+            let cap = rank.initialCount
+            if items.count <= cap {
+                kept.append(contentsOf: items)
+            } else {
+                let top = items.sorted { lhs, rhs in
+                    if lhs.score != rhs.score { return lhs.score > rhs.score }
+                    if lhs.margin != rhs.margin { return lhs.margin > rhs.margin }
+                    return lhs.box.x < rhs.box.x
+                }.prefix(cap)
+                kept.append(contentsOf: top)
+            }
+        }
+        kept.append(contentsOf: unrecognized)
+        kept.sort { $0.box.x < $1.box.x }
+        return kept
     }
 
     // MARK: - Private Batch Inference & 1D NMS

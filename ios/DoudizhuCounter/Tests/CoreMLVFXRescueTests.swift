@@ -341,4 +341,84 @@ final class CoreMLVFXRescueTests: XCTestCase {
         throw XCTSkip("ImageIO/CoreGraphics/CoreML required")
         #endif
     }
+
+    // T_V121_V1: 修复手牌 CoreML-Rescue 大王/小王双框重影与残留低区分度待核对标记
+    func testT_V121_V1_HandSingleDeckCapAndStaleNilCleanup() {
+        func makeDet(x: Int, rank: CardRank?, score: Double = 0.96, margin: Double = 0.45) -> RawGlyphDetection {
+            RawGlyphDetection(
+                box: IntRect(x: x, y: 710, width: 64, height: 112),
+                rank: rank,
+                bestCode: rank?.rawValue,
+                score: score,
+                margin: margin
+            )
+        }
+
+        // 1. 单副牌物理上限去重：大王/小王最多保留置信度最高 1 张，普通牌最多保留置信度最高 4 张
+        let dupInput: [RawGlyphDetection] = [
+            makeDet(x: 150, rank: .bigJoker, score: 0.91),
+            makeDet(x: 240, rank: .bigJoker, score: 0.98),
+            makeDet(x: 330, rank: .smallJoker, score: 0.89),
+            makeDet(x: 420, rank: .smallJoker, score: 0.95),
+            makeDet(x: 510, rank: .two, score: 0.86),
+            makeDet(x: 600, rank: .two, score: 0.97),
+            makeDet(x: 690, rank: .two, score: 0.95),
+            makeDet(x: 780, rank: .two, score: 0.93),
+            makeDet(x: 870, rank: .two, score: 0.92),
+        ]
+        let capped = CoreMLCardVisionEngine.enforceSingleDeckHandLimits(dupInput)
+        XCTAssertEqual(capped.filter { $0.rank == .bigJoker }.count, 1)
+        XCTAssertEqual(capped.first(where: { $0.rank == .bigJoker })?.box.x, 240)
+        XCTAssertEqual(capped.filter { $0.rank == .smallJoker }.count, 1)
+        XCTAssertEqual(capped.first(where: { $0.rank == .smallJoker })?.box.x, 420)
+        XCTAssertEqual(capped.filter { $0.rank == .two }.count, 4)
+        XCTAssertFalse(capped.contains(where: { $0.box.x == 510 }))
+
+        // 2. 模拟局 4 (15:23:27 ~ 15:23:43)：模板含大王+残余nil框，CoreML救出第17张牌且在80px外重影出第二张大王
+        let seventeenRanks: [CardRank] = [
+            .bigJoker, .two, .two, .ace, .king, .queen, .jack, .ten,
+            .ten, .nine, .eight, .seven, .six, .five, .four, .four, .three,
+        ]
+        var tplHand: [RawGlyphDetection] = []
+        for (i, r) in seventeenRanks.enumerated() {
+            if i == 5 {
+                // 低区分度待核对 nil 框（位于第 5 张牌偏左 30px 的伪重影位，且未命中 56px 直接替换或已被补全）
+                tplHand.append(makeDet(x: 140 + i * 95, rank: nil, score: 0.42, margin: 0.03))
+            } else {
+                tplHand.append(makeDet(x: 140 + i * 95, rank: r, score: 0.96, margin: 0.45))
+            }
+        }
+        var rescued = seventeenRanks.enumerated().map { idx, r in
+            makeDet(x: 140 + idx * 95, rank: r, score: 0.97, margin: 0.50)
+        }
+        // 额外在 x=220（距离模板大王 140 有 80px >= 72px）注入一个 CoreML 重影大王框
+        rescued.append(makeDet(x: 220, rank: .bigJoker, score: 0.88, margin: 0.30))
+
+        let merged = KnownLayoutCardRecognizer.mergeHandDetections(tplHand: tplHand, rescuedDetections: rescued)
+        XCTAssertTrue(merged.rescued)
+        XCTAssertEqual(merged.hand.count, 17, "合并后严禁出现18张重影手牌")
+        XCTAssertEqual(merged.hand.filter { $0.rank == .bigJoker }.count, 1, "大王必须去重仅保留1张")
+        XCTAssertEqual(merged.hand.filter { $0.rank == nil }.count, 0, "CoreML 补全合法 17 张后必须清除残留待核对 nil 标记")
+
+        // 3. 17 张均已在模板确认 + 1 个多余低对比伪 nil 框 + CoreML 全高置信确认 17 张 -> 清除残留 nil
+        let tpl17PlusFakeNil = seventeenRanks.enumerated().map { idx, r in
+            makeDet(x: 140 + idx * 95, rank: r, score: 0.96, margin: 0.45)
+        } + [makeDet(x: 140 + 17 * 95 - 20, rank: nil, score: 0.40, margin: 0.02)]
+        let cleanRescued17 = seventeenRanks.enumerated().map { idx, r in
+            makeDet(x: 140 + idx * 95, rank: r, score: 0.95, margin: 0.48)
+        }
+        let cleaned = KnownLayoutCardRecognizer.mergeHandDetections(tplHand: tpl17PlusFakeNil, rescuedDetections: cleanRescued17)
+        XCTAssertEqual(cleaned.hand.filter { $0.rank == nil }.count, 0, "完整 17 张确认后应清除多余伪 nil")
+        XCTAssertEqual(cleaned.hand.compactMap(\.rank).count, 17)
+
+        // 4. 真实遮挡场景（仅 14 张 + 远端真遮挡 nil，CoreML 未能补齐且离确认牌 > 96px）-> 保留 nil 安全拦截
+        let realOccludedTpl = Array(seventeenRanks.prefix(14)).enumerated().map { idx, r in
+            makeDet(x: 140 + idx * 95, rank: r, score: 0.96, margin: 0.45)
+        } + [makeDet(x: 2100, rank: nil, score: 0.35, margin: 0.01)]
+        let partialRescued14 = Array(seventeenRanks.prefix(14)).enumerated().map { idx, r in
+            makeDet(x: 140 + idx * 95, rank: r, score: 0.94, margin: 0.40)
+        }
+        let preserved = KnownLayoutCardRecognizer.mergeHandDetections(tplHand: realOccludedTpl, rescuedDetections: partialRescued14)
+        XCTAssertEqual(preserved.hand.filter { $0.rank == nil }.count, 1, "未救回的真实远端遮挡必须继续保留 nil 拦截")
+    }
 }

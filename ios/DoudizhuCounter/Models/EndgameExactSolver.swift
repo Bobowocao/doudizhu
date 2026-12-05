@@ -602,8 +602,8 @@ final class EndgameExactSolver: @unchecked Sendable {
         }
 
         if outsideTotal <= 20 { return true }
-        if min(leftCount, rightCount) <= 6 && selfTotal <= 12 { return true }
-        if selfTotal <= 8 && (targetToBeat == nil || candidates.count >= 2) { return true }
+        if min(leftCount, rightCount) <= 6 && selfTotal <= 12 && outsideTotal <= 22 { return true }
+        if selfTotal <= 8 && outsideTotal <= 22 && (targetToBeat == nil || candidates.count >= 2) { return true }
         return false
     }
 
@@ -797,13 +797,13 @@ final class EndgameExactSolver: @unchecked Sendable {
         }
 
         evals.sort { lhs, rhs in
-            if abs(lhs.weightedWinRate - rhs.weightedWinRate) > 0.0001 {
+            if abs(lhs.weightedWinRate - rhs.weightedWinRate) > 1e-6 {
                 return lhs.weightedWinRate > rhs.weightedWinRate
             }
             if lhs.isExactGuaranteedWin != rhs.isExactGuaranteedWin {
                 return lhs.isExactGuaranteedWin
             }
-            if abs(lhs.neuralRankScore - rhs.neuralRankScore) > 0.0001 {
+            if abs(lhs.neuralRankScore - rhs.neuralRankScore) > 1e-6 {
                 return lhs.neuralRankScore > rhs.neuralRankScore
             }
             if lhs.move.isPass != rhs.move.isPass {
@@ -812,23 +812,8 @@ final class EndgameExactSolver: @unchecked Sendable {
             return lhs.move.cards.count > rhs.move.cards.count
         }
 
-        guard let best = evals.first else { return nil }
-
-        // Prevent single-world Monte Carlo noise in uncertain >12-card states from overriding a nearly-tied neural top-1:
-        // Always trust solver when (a) 100% clean sweep across all worlds, (b) top neural move is not provided,
-        // or (c) minimax shows a decisive win-rate margin (>= 8% when <=12 unknown cards, >= 14% when >12).
-        let finalChosen: EndgameCandidateEval = {
-            if let neuralTop = evals.max(by: { $0.neuralRankScore < $1.neuralRankScore }),
-               neuralTop.move != best.move {
-                let minEdge = outsideTotal <= 12 ? 0.08 : 0.14
-                let margin = best.weightedWinRate - neuralTop.weightedWinRate
-                if !best.isExactGuaranteedWin && margin < minEdge {
-                    return neuralTop
-                }
-            }
-            return best
-        }()
-        let finalAlternatives = evals.filter { $0.move != finalChosen.move }
+        guard let finalChosen = evals.first else { return nil }
+        let finalAlternatives = Array(evals.dropFirst())
 
         return EndgameSolveResult(
             chosen: finalChosen,
@@ -1043,9 +1028,11 @@ final class EndgameExactSolver: @unchecked Sendable {
             return []
         }
 
-        // Extract soft pass evidence per opponent seat
+        // Extract soft pass evidence & aggressive power-play signals per opponent seat
         var leftPassEv = EndgameOpponentPassEvidence()
         var rightPassEv = EndgameOpponentPassEvidence()
+        var leftHadPowerPlay = false
+        var rightHadPowerPlay = false
         var currentActiveSeat: PlayerSeat? = nil
         var currentActivePlay: HandPlay? = nil
         var estRemaining: [PlayerSeat: Int] = [
@@ -1083,8 +1070,26 @@ final class EndgameExactSolver: @unchecked Sendable {
                 currentActiveSeat = step.seat
                 currentActivePlay = classified
                 estRemaining[step.seat] = max(0, (estRemaining[step.seat] ?? 0) - step.cards.count)
+                let isPowerPlay: Bool = {
+                    switch classified.handType {
+                    case .bomb, .rocket, .airplane, .airplaneWithSingles, .airplaneWithPairs:
+                        return true
+                    case .straight:
+                        return classified.length >= 5
+                    case .straightPairs:
+                        return classified.length >= 6
+                    default:
+                        return false
+                    }
+                }()
+                if isPowerPlay {
+                    if step.seat == .left { leftHadPowerPlay = true }
+                    else if step.seat == .right { rightHadPowerPlay = true }
+                }
             }
         }
+        let leftIsRushingThreat = (leftCount <= 5) && (snapshot.lastValidPlay?.seat == .left || leftHadPowerPlay)
+        let rightIsRushingThreat = (rightCount <= 5) && (snapshot.lastValidPlay?.seat == .right || rightHadPowerPlay)
 
         // Deterministic reproducible FNV-1a seed from hand + counts + history len
         var seed: UInt64 = 0xCBF2_9CE4_8422_2325
@@ -1134,6 +1139,16 @@ final class EndgameExactSolver: @unchecked Sendable {
             return max(0.05, w)
         }
 
+        func rushingThreatBoost(hand: CompactHand, isRushingThreat: Bool) -> Double {
+            guard isRushingThreat else { return 1.0 }
+            let topControls = Int(hand[CardRank.bigJoker.power])
+                + Int(hand[CardRank.smallJoker.power])
+                + Int(hand[CardRank.two.power])
+            if topControls >= 2 { return 2.4 }
+            if topControls == 1 { return 1.9 }
+            return 1.0
+        }
+
         var worlds: [EndgameSampledWorld] = []
         worlds.reserveCapacity(sampleCount)
 
@@ -1147,7 +1162,10 @@ final class EndgameExactSolver: @unchecked Sendable {
             }
             let lHand = CompactHand(cards: forcedLeft + Array(deck.prefix(needLeft)))
             let rHand = CompactHand(cards: forcedRight + Array(deck.dropFirst(needLeft)))
-            let weight = softWeight(hand: lHand, evidence: leftPassEv) * softWeight(hand: rHand, evidence: rightPassEv)
+            let weight = softWeight(hand: lHand, evidence: leftPassEv)
+                * softWeight(hand: rHand, evidence: rightPassEv)
+                * rushingThreatBoost(hand: lHand, isRushingThreat: leftIsRushingThreat)
+                * rushingThreatBoost(hand: rHand, isRushingThreat: rightIsRushingThreat)
 
             var hands = (CompactHand(), CompactHand(), CompactHand())
             Self.setHand(&hands, index: selfRoleIndex, to: selfHand)

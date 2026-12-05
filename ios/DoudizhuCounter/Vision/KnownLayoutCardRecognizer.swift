@@ -806,23 +806,33 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             return (tplHand, false, 0.0, nil, 1, scanMs)
         }
 
-        var merged: [RawGlyphDetection] = []
-        merged.reserveCapacity(max(tplHand.count, rescued.detections.count))
+        let outcome = Self.mergeHandDetections(tplHand: tplHand, rescuedDetections: rescued.detections)
+        return (outcome.hand, outcome.rescued, rescued.elapsedMs, outcome.minConf, 1, scanMs)
+    }
+
+    internal static func mergeHandDetections(
+        tplHand: [RawGlyphDetection],
+        rescuedDetections: [RawGlyphDetection]
+    ) -> (hand: [RawGlyphDetection], rescued: Bool, minConf: Double?) {
+        let sanitizedRescued = CoreMLCardVisionEngine.enforceSingleDeckHandLimits(rescuedDetections)
+        var recognized: [RawGlyphDetection] = []
+        recognized.reserveCapacity(max(tplHand.count, sanitizedRescued.count))
+        var unresolvedNilItems: [RawGlyphDetection] = []
         var upgradedConfs: [Double] = []
         var didRescue = false
 
         for item in tplHand {
             if item.rank != nil {
-                merged.append(item)
+                recognized.append(item)
                 continue
             }
             let itemCx = Double(item.box.x) + Double(item.box.width) * 0.5
-            if let match = rescued.detections.min(by: {
+            if let match = sanitizedRescued.min(by: {
                 let cx0 = Double($0.box.x) + Double($0.box.width) * 0.5
                 let cx1 = Double($1.box.x) + Double($1.box.width) * 0.5
                 return abs(cx0 - itemCx) < abs(cx1 - itemCx)
             }), abs((Double(match.box.x) + Double(match.box.width) * 0.5) - itemCx) <= 56.0 {
-                merged.append(RawGlyphDetection(
+                recognized.append(RawGlyphDetection(
                     box: item.box,
                     rank: match.rank,
                     bestCode: match.bestCode,
@@ -832,26 +842,58 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
                 upgradedConfs.append(match.score)
                 didRescue = true
             } else {
-                merged.append(item)
+                unresolvedNilItems.append(item)
             }
         }
 
         // Recover any extra hand cards whose ink/backing contour was shattered by VFX
-        for det in rescued.detections {
+        for det in sanitizedRescued {
             let detCx = Double(det.box.x) + Double(det.box.width) * 0.5
-            let covered = merged.contains { existing in
+            let covered = recognized.contains { existing in
                 let exCx = Double(existing.box.x) + Double(existing.box.width) * 0.5
                 return abs(exCx - detCx) < 72.0
             }
             if !covered {
-                merged.append(det)
+                recognized.append(det)
                 upgradedConfs.append(det.score)
                 didRescue = true
             }
         }
 
-        merged.sort { $0.box.x < $1.box.x }
-        return (merged, didRescue, rescued.elapsedMs, upgradedConfs.min(), 1, scanMs)
+        // Enforce single-deck physical limits across combined template + CoreML detections (stops BJ/SJ ghost duplicates)
+        recognized = CoreMLCardVisionEngine.enforceSingleDeckHandLimits(recognized)
+
+        // Drop stale template low-contrast nil placeholders once CoreML rescue has cleanly verified the hand
+        var keptNils: [RawGlyphDetection] = []
+        if !unresolvedNilItems.isEmpty {
+            let allRescuedConfident = !sanitizedRescued.isEmpty && sanitizedRescued.allSatisfy {
+                $0.score >= CoreMLCardVisionEngine.minTop1Confidence
+            }
+            let validHandCount = (1...20).contains(recognized.count)
+            let isCleanFullHand = recognized.count == sanitizedRescued.count && (recognized.count == 17 || recognized.count == 20)
+            let rescueCoveredHand = didRescue && recognized.count >= tplHand.count
+
+            for nilItem in unresolvedNilItems {
+                let nilCx = Double(nilItem.box.x) + Double(nilItem.box.width) * 0.5
+                let nearConfirmed = recognized.contains { existing in
+                    let exCx = Double(existing.box.x) + Double(existing.box.width) * 0.5
+                    return abs(exCx - nilCx) <= 96.0
+                }
+                let shouldDropStaleNil = allRescuedConfident && validHandCount && (
+                    rescueCoveredHand || isCleanFullHand || (didRescue && nearConfirmed)
+                )
+                if shouldDropStaleNil {
+                    didRescue = true
+                } else {
+                    keptNils.append(nilItem)
+                }
+            }
+        }
+
+        var finalMerged = recognized + keptNils
+        finalMerged.sort { $0.box.x < $1.box.x }
+        let effectiveMinConf: Double? = upgradedConfs.min() ?? (didRescue ? sanitizedRescued.map(\.score).min() : nil)
+        return (finalMerged, didRescue, effectiveMinConf)
     }
 
     /// Multi-feature parallel turn-state detector calibrated on 2556x1179 iPhone 15 screenshots across 4 turn states

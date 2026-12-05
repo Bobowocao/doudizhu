@@ -777,7 +777,7 @@ struct ContentView: View {
     // 隐蔽排错后门：页面最底部版本号连续轻点 5 次弹出 SettingsView
     @ViewBuilder
     private var hiddenVersionTrigger: some View {
-        Text("v1.2.0")
+        Text("v1.2.1")
             .font(.system(size: 11, weight: .regular, design: .monospaced))
             .foregroundStyle(Color.white.opacity(0.18))
             .padding(.top, 6)
