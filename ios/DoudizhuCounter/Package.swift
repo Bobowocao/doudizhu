@@ -82,6 +82,7 @@ let package = Package(
                 "EndgameExactSolverTests.swift",
                 "V122AntiSelfLockoutTests.swift",
                 "V200GoldenReplayTests.swift",
+                "V201CleanupAuditTests.swift",
             ],
             resources: [
                 .copy("Fixtures"),

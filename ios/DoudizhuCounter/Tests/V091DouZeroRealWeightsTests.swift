@@ -369,13 +369,16 @@ final class V091DouZeroRealWeightsTests: XCTestCase {
         XCTAssertEqual(rec3.missingCardWarningCount, 3)
         XCTAssertEqual(DouZeroRightPanelFormatter.format(recommendation: rec3, style: .balanced, alertBanner: "漏3张", isHardFuse: false).microTag, "参·漏3")
 
+        // v2.0.1 策略：对账多扣/异常仅标记状态并在算杀层门控跳过，WP+ResNet 主脑保持 100% 在线不断流。
         let overDeduct = makeSnap(isClean: false, delta: -1, conflict: false, alert: "多扣1张")
         XCTAssertTrue(overDeduct.ledgerSafetyState.isHardFuse)
-        XCTAssertNil(engine.recommendPlay(snapshot: overDeduct, targetToBeat: nil, style: .balanced))
+        XCTAssertTrue(overDeduct.ledgerSafetyState.allowsRecommendation)
+        XCTAssertNotNil(engine.recommendPlay(snapshot: overDeduct, targetToBeat: nil, style: .balanced))
 
         let conflict = makeSnap(isClean: false, delta: 1, conflict: true, alert: "账本矛盾")
         XCTAssertTrue(conflict.ledgerSafetyState.isHardFuse)
-        XCTAssertNil(engine.recommendPlay(snapshot: conflict, targetToBeat: nil, style: .balanced))
+        XCTAssertTrue(conflict.ledgerSafetyState.allowsRecommendation)
+        XCTAssertNotNil(engine.recommendPlay(snapshot: conflict, targetToBeat: nil, style: .balanced))
     }
 
     // T_V091_4: 画中画关停防复活生命周期测试（stop 与 手动点 × 均彻底撤防且退后台零推帧、零弹起）

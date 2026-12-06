@@ -241,16 +241,8 @@ final class AutoFramePipeline: ObservableObject {
     }
 
     var isHardLedgerFuseForAI: Bool {
-        if reconciliationSummary.conflictReason != nil
-            || reconciliationSummary.alertLevel == .conflictAlert
-            || reconciliationSummary.alertLevel == .overDeductWarning {
-            return true
-        }
-        if reconciliationSummary.alertLevel != .normal {
-            let d = reconciliationSummary.delta
-            return d < 0
-        }
-        return false
+        // v2.0.1 连根拔除一切账本矛盾熔断拦截，极端异常下自动回退 WP+ResNet 直觉主脑，斗零保持 100% 在线
+        false
     }
 
     /// Read-only state contract reserved for DouZero inference without mutating tracker/ledger state.
@@ -456,7 +448,8 @@ final class AutoFramePipeline: ObservableObject {
         turnToken: String? = nil,
         forceNotify: Bool = false,
         opening20FingerprintToCache: String? = nil,
-        biddingUI: BiddingUIMode = .grabMode
+        biddingUI: BiddingUIMode = .grabMode,
+        allowVoiceBroadcast: Bool = true
     ) {
         guard isDouZeroEnabled, snapshot.ledgerSafetyState.allowsRecommendation else {
             cancelPendingInferenceAndClearRecommendation()
@@ -490,11 +483,13 @@ final class AutoFramePipeline: ObservableObject {
             }
 
             let modeLabel = self.advisorOutputMode.rawValue
-            let speechOutcome = self.voiceAdvisor.handleRecommendation(
-                rec,
-                turnToken: effectiveTurnToken,
-                mode: self.advisorOutputMode
-            )
+            let speechOutcome: VoiceSpeechOutcome = allowVoiceBroadcast
+                ? self.voiceAdvisor.handleRecommendation(
+                    rec,
+                    turnToken: effectiveTurnToken,
+                    mode: self.advisorOutputMode
+                )
+                : .skippedVisualOnly
             let voiceSummary = speechOutcome.logSummary
 
             if var audit = rec?.decisionAudit, let fid = triggerRecordId {
@@ -3256,6 +3251,20 @@ final class AutoFramePipeline: ObservableObject {
             effectiveIsFreeLeadTurn = false
         }
 
+        // v2.0.1 叫牌阶段激活按钮联动：检出四键叫分制或双键抢地主制（非等待态）时，置 isSelfTurn = true 触发语音播报
+        let isActiveBiddingDecisionTurn = (landlordSeat == .unknown)
+            && (tracker.playedCardsTotal == 0)
+            && (tracker.knownHandTotal == 17)
+            && (report.biddingUIMode != .waitingPreview)
+        if isActiveBiddingDecisionTurn {
+            effectiveIsSelfActionTurn = true
+            effectiveIsFreeLeadTurn = false
+            let bidTag = "我方叫分/叫牌[\(report.biddingUIMode.logDescription)]"
+            if !effectiveTurnHitFeatures.contains(bidTag) {
+                effectiveTurnHitFeatures.append(bidTag)
+            }
+        }
+
         currentIsSelfTurn = effectiveIsSelfActionTurn || effectiveIsFreeLeadTurn
         turnEnteredSelfAction = !priorWasSelfTurn && currentIsSelfTurn
         if turnEnteredSelfAction {
@@ -3474,7 +3483,8 @@ final class AutoFramePipeline: ObservableObject {
             pipRightPlayConfirmationText = nil
             let resolvedBiddingUI = report.biddingUIMode
             lastRoundBiddingMode = resolvedBiddingUI
-            let turnToken = "\(tracker.roundId):seq\(latestSeq):turn\(selfTurnSequenceId):\(resolvedBiddingUI.token)"
+            let turnToken = "\(tracker.roundId):bidding:\(resolvedBiddingUI.token)"
+            let allowBiddingVoice = (resolvedBiddingUI != .waitingPreview)
             lastDecisionContext = (snap, nil, true)
             launchAsyncInference(
                 snapshot: snap,
@@ -3483,7 +3493,8 @@ final class AutoFramePipeline: ObservableObject {
                 triggerRecordId: triggerRecordId,
                 turnToken: turnToken,
                 forceNotify: forceNotifyOnTurnTransition,
-                biddingUI: resolvedBiddingUI
+                biddingUI: resolvedBiddingUI,
+                allowVoiceBroadcast: allowBiddingVoice
             )
             return true
         }

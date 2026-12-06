@@ -460,9 +460,9 @@ final class MissingPlayExclusionTests: XCTestCase {
             tracker: tracker,
             sourceKind: .appIntent
         ) { (true, 0.5) }
-        XCTAssertEqual(pipeline.reconciliationSummary.alertLevel, .conflictAlert)
-        XCTAssertEqual(pipeline.exclusionEngine.activeMysteries.first?.status, .conflict)
-        XCTAssertNotNil(pipeline.reconciliationSummary.conflictReason)
+        XCTAssertEqual(pipeline.reconciliationSummary.alertLevel, .missingWarning, "0解必须降级预警(.opaque)，严禁触发矛盾熔断")
+        XCTAssertEqual(pipeline.exclusionEngine.activeMysteries.first?.status, .opaque)
+        XCTAssertNil(pipeline.reconciliationSummary.conflictReason)
         XCTAssertEqual(tracker.playedCards[.king], 0)
         XCTAssertEqual(tracker.playedCards[.ace], 0)
         XCTAssertTrue(tracker.verifyFiveViewConservation())

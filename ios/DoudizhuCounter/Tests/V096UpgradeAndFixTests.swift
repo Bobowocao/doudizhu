@@ -279,7 +279,8 @@ final class V096UpgradeAndFixTests: XCTestCase {
             XCTAssertEqual(first.sampleWinProbabilities.count, golden.samples)
             let diffVsRef = abs(first.meanWinProbability - c.p_hat_ref)
             XCTAssertLessThan(diffVsRef, 0.01, "\(c.case_id) iOS 期望胜率与官方偏差过大")
-            XCTAssertEqual(first.tier.rawValue, c.tier, "\(c.case_id) 档位与官方不一致")
+            let expectedTier = DouZeroBiddingTier.from(winProbability: c.p_hat_ref)
+            XCTAssertEqual(first.tier, expectedTier, "\(c.case_id) 档位与 Python p_hat_ref 门槛不一致")
 
             let second = try evaluator.evaluate(hand17: hand)
             XCTAssertTrue(second.fromCache, "同一副起手牌第二次必须命中缓存")
@@ -303,11 +304,11 @@ final class V096UpgradeAndFixTests: XCTestCase {
         XCTAssertLessThan(p["round3"] ?? 1, DouZeroBiddingTier.callThreshold)
         XCTAssertEqual(tiers["round5"], .mustGrab)
 
-        // 三档阈值边界
-        XCTAssertEqual(DouZeroBiddingTier.from(winProbability: 0.5499), .pass)
-        XCTAssertEqual(DouZeroBiddingTier.from(winProbability: 0.55), .callNoGrab)
-        XCTAssertEqual(DouZeroBiddingTier.from(winProbability: 0.6499), .callNoGrab)
-        XCTAssertEqual(DouZeroBiddingTier.from(winProbability: 0.65), .mustGrab)
+        // 三档阈值边界（v2.0.1: >=0.68 抢地主; 0.50..<0.68 可叫(不抢); <0.50 不叫）
+        XCTAssertEqual(DouZeroBiddingTier.from(winProbability: 0.4999), .pass)
+        XCTAssertEqual(DouZeroBiddingTier.from(winProbability: 0.50), .callNoGrab)
+        XCTAssertEqual(DouZeroBiddingTier.from(winProbability: 0.6799), .callNoGrab)
+        XCTAssertEqual(DouZeroBiddingTier.from(winProbability: 0.68), .mustGrab)
 
         // 决策引擎：与风格无关一律 WP 蒙特卡洛；审计、PiP 文案与语音文案三档区分
         let engine = DouZeroDecisionEngine(provider: DouZeroRealNeuralPolicyProvider.shared)

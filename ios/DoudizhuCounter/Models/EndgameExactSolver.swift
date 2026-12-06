@@ -597,6 +597,17 @@ struct EndgameSolveResult: Equatable, Sendable {
     var isExhaustive: Bool = false
     var unaccountedDiff: Int = 0
     var distinctWorlds: Int = 0
+    var isPartialEnumeration: Bool = false
+
+    var samplingStatusLogText: String {
+        if isExhaustive && distinctWorlds > 0 {
+            return "穷举完成=\(completedWorlds)/\(distinctWorlds)组"
+        }
+        if isPartialEnumeration && distinctWorlds > 0 {
+            return "部分枚举=\(completedWorlds)/\(distinctWorlds)组"
+        }
+        return "采样=\(completedWorlds)组"
+    }
 }
 
 // MARK: - Exact Alpha-Beta Solver with Single-World Zobrist TT
@@ -619,11 +630,13 @@ final class EndgameExactSolver: @unchecked Sendable {
         self.maxRootMoves = maxRootMoves
     }
 
-    /// v2.0.0 统一残局/中后盘边界：`0...4` 张未归档漏牌下，只要外边总余牌 `<= 24` 或 己方 `<= 9` 或 任一对手 `<= 6` 即无缝接管。
+    /// v2.0.1 统一残局/中后盘边界：`0...4` 张未归档漏牌下，只要外边总余牌 `<= 24` 或 己方 `<= 9` 或 任一对手 `<= 6` 即无缝接管；
+    /// 中盘在场总牌数 `>= 33` 且己方 `>= 11` 且双对手均 `>= 6`（如 12/6/17）时保留 `WP+ResNet` 全局传牌灵性，禁止浅搜覆盖。
     func shouldEngage(
         snapshot: DouZeroStateSnapshot,
         targetToBeat: HandPlay?,
-        candidates: [DouZeroCandidateMove]
+        candidates: [DouZeroCandidateMove],
+        bypassMidGameGuard: Bool = false
     ) -> Bool {
         _ = targetToBeat
         guard !snapshot.hasLedgerConflict,
@@ -638,6 +651,12 @@ final class EndgameExactSolver: @unchecked Sendable {
               leftCount >= 1,
               rightCount >= 1 else {
             return false
+        }
+        if !bypassMidGameGuard {
+            let totalInPlay = selfTotal + leftCount + rightCount
+            if totalInPlay >= 33 && selfTotal >= 11 && min(leftCount, rightCount) >= 6 {
+                return false
+            }
         }
         let outsideTotal = snapshot.unknownOutsideHand.values.reduce(0, +)
         let diff = outsideTotal - (leftCount + rightCount)
@@ -660,9 +679,15 @@ final class EndgameExactSolver: @unchecked Sendable {
         candidates: [DouZeroCandidateMove],
         neuralScores: [DouZeroCandidateScore],
         timeBudgetMs: Double? = nil,
-        targetSamplesOverride: Int? = nil
+        targetSamplesOverride: Int? = nil,
+        bypassMidGameGuard: Bool = false
     ) -> EndgameSolveResult? {
-        guard shouldEngage(snapshot: snapshot, targetToBeat: targetToBeat, candidates: candidates) else {
+        guard shouldEngage(
+            snapshot: snapshot,
+            targetToBeat: targetToBeat,
+            candidates: candidates,
+            bypassMidGameGuard: bypassMidGameGuard
+        ) else {
             return nil
         }
         guard let leftCount = snapshot.leftRemainingCount,
@@ -677,10 +702,7 @@ final class EndgameExactSolver: @unchecked Sendable {
         let outsideTotal = leftCount + rightCount
         let selfHandCompact = CompactHand(rankMap: snapshot.selfHand)
         let totalCardsInGame = selfHandCompact.total + outsideTotal
-        let useExactNullWindow = (totalCardsInGame <= 28) && (
-            outsideTotal <= 20
-            || (outsideTotal <= 22 && (selfHandCompact.total <= 8 || (min(leftCount, rightCount) <= 6 && selfHandCompact.total <= 12)))
-        )
+        let useExactNullWindow = (totalCardsInGame <= 22)
         let defaultRequested = useExactNullWindow
             ? (outsideTotal <= 14 ? max(defaultTargetSamples, 32) : defaultTargetSamples)
             : min(defaultTargetSamples, 128)
@@ -742,8 +764,8 @@ final class EndgameExactSolver: @unchecked Sendable {
         var timedOut = false
 
         let exactNodeLimit = totalCardsInGame <= 16 ? 120_000 : (totalCardsInGame <= 22 ? 55_000 : 28_000)
-        let boundedMaxPlies = totalCardsInGame <= 28 ? 4 : 3
-        let boundedNodeLimit = 220
+        let boundedMaxPlies = totalCardsInGame <= 24 ? 10 : 8
+        let boundedNodeLimit = totalCardsInGame <= 24 ? 1_200 : (totalCardsInGame <= 28 ? 360 : 220)
 
         var exactTT = [ExactTTKey: ExactTTEntry](minimumCapacity: useExactNullWindow ? 1024 : 16)
         var boundedTT = [BoundedTTKey: BoundedTTEntry](minimumCapacity: useExactNullWindow ? 16 : 512)
@@ -763,7 +785,7 @@ final class EndgameExactSolver: @unchecked Sendable {
             }
 
             var worldAborted = false
-            var worldWins = [Bool](repeating: false, count: rootCandidates.count)
+            var worldWinProbs = [Double](repeating: 0.0, count: rootCandidates.count)
             var worldEVs = [Double](repeating: 0.0, count: rootCandidates.count)
             var worldExacts = [Bool](repeating: useExactNullWindow, count: rootCandidates.count)
 
@@ -791,7 +813,7 @@ final class EndgameExactSolver: @unchecked Sendable {
 
                 // Immediate self emptying win (multiplier = 2 if bomb/rocket)
                 if selfAfter.total == 0 {
-                    worldWins[idx] = true
+                    worldWinProbs[idx] = 1.0
                     worldEVs[idx] = rootBombCount > 0 ? 2.0 : 1.0
                     worldExacts[idx] = true
                     continue
@@ -841,7 +863,7 @@ final class EndgameExactSolver: @unchecked Sendable {
                         }
                         return -1.0
                     }()
-                    worldWins[idx] = selfWon
+                    worldWinProbs[idx] = selfWon ? 1.0 : 0.0
                     worldEVs[idx] = selfEV
                     worldExacts[idx] = !ctx.truncatedByNodes
                 } else {
@@ -863,15 +885,29 @@ final class EndgameExactSolver: @unchecked Sendable {
                         worldAborted = true
                         break
                     }
+                    let isTerminalLeaf = abs(score) >= 100
                     let selfWon: Bool = (roleOfSelf == 0) ? (score > 0) : (score < 0)
-                    var selfEV: Double = (roleOfSelf == 0 ? Double(score) : Double(-score)) / 100.0
-                    // 防盲目 4+2 / 非收官炸弹失血校正（对手仍大把牌且外边藏炸时）
-                    if !selfWon && (cm.handType == .bomb || cm.handType == .fourWithTwoSingles || cm.handType == .fourWithTwoPairs) {
+                    let selfSignedLeafScore: Double = (roleOfSelf == 0 ? Double(score) : Double(-score))
+                    var winProb: Double = isTerminalLeaf
+                        ? (selfWon ? 1.0 : 0.0)
+                        : min(0.95, max(0.05, 0.5 + selfSignedLeafScore / 200.0))
+                    var selfEV: Double = selfSignedLeafScore / 100.0
+
+                    // 防炸队友硬校准：队友刚出牌且己方炸完仍需 >= 3 手才能清手时，禁止高估「炸队友抢临时牌权」
+                    let bombedTeammate = (roleOfSelf != 0)
+                        && (tableCompactMove != nil)
+                        && (lastActorIndex != 0)
+                        && (lastActorIndex != roleOfSelf)
+                        && rootBombCount > 0
+                    if bombedTeammate && !isTerminalLeaf && Self.estimateMinHands(selfAfter) >= 3 {
+                        winProb = min(winProb, 0.16)
+                        selfEV = min(selfEV, -1.2)
+                    } else if !selfWon && (cm.handType == .bomb || cm.handType == .fourWithTwoSingles || cm.handType == .fourWithTwoPairs) {
                         selfEV -= 0.45
                     }
-                    worldWins[idx] = selfWon
+                    worldWinProbs[idx] = winProb
                     worldEVs[idx] = selfEV
-                    worldExacts[idx] = !ctx.truncatedByNodes && abs(score) >= 100
+                    worldExacts[idx] = !ctx.truncatedByNodes && isTerminalLeaf
                 }
             }
 
@@ -883,8 +919,8 @@ final class EndgameExactSolver: @unchecked Sendable {
             for idx in 0..<rootCandidates.count {
                 accs[idx].totalWeight += world.weight
                 accs[idx].weightedEVSum += world.weight * worldEVs[idx]
-                if worldWins[idx] {
-                    accs[idx].weightedWins += world.weight
+                accs[idx].weightedWins += world.weight * worldWinProbs[idx]
+                if worldWinProbs[idx] > 0.5 {
                     accs[idx].winWorlds += 1
                     if worldExacts[idx] {
                         accs[idx].exactWinWorlds += 1
@@ -907,60 +943,95 @@ final class EndgameExactSolver: @unchecked Sendable {
         exactTT.removeAll(keepingCapacity: false)
         boundedTT.removeAll(keepingCapacity: false)
         let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
-        let effectiveMinSamples = useExactNullWindow ? min(minValidSamples, 6) : minValidSamples
-        let requiredCompleted = min(worlds.count, effectiveMinSamples)
+        // 焊死真完结门控：唯有完整跑完全部去重枚举（如 6/6），或完成世界数 >= minValidSamples（生产默认 24）才允许接管
+        let isCompleteEnumeration = plan.isExhaustive && (plan.distinctWorlds > 0) && (completedWorlds == plan.distinctWorlds)
+        let isPartialEnumeration = plan.isExhaustive && (plan.distinctWorlds > 0) && (completedWorlds < plan.distinctWorlds)
+        let requiredCompleted = isCompleteEnumeration ? plan.distinctWorlds : minValidSamples
         guard completedWorlds >= requiredCompleted else {
             return nil
         }
 
-        var evals: [EndgameCandidateEval] = []
-        evals.reserveCapacity(rootCandidates.count)
+        var rawResults: [(item: RootCandidateItem, rate: Double, ev: Double, acc: Acc, exactGuaranteed: Bool)] = []
+        rawResults.reserveCapacity(rootCandidates.count)
         for (idx, item) in rootCandidates.enumerated() {
             let a = accs[idx]
             let rate = a.totalWeight > 0 ? min(1.0, max(0.0, a.weightedWins / a.totalWeight)) : 0.0
             let ev = a.totalWeight > 0 ? (a.weightedEVSum / a.totalWeight) : 0.0
-            let scaledEV = tanh(ev / 2.0) * 0.5 + 0.5
-            let composite = useExactNullWindow
-                ? rate
-                : (0.70 * rate + 0.30 * scaledEV)
-
             let exactGuaranteed = (plan.unaccountedDiff == 0)
                 && !item.compact.isPass
                 && (a.exactWinWorlds == completedWorlds)
                 && (a.exactCompletedWorlds == completedWorlds)
                 && (plan.isExhaustive ? (completedWorlds == plan.distinctWorlds) : !plan.hasHiddenBombOrRocketInPool)
+            rawResults.append((item: item, rate: rate, ev: ev, acc: a, exactGuaranteed: exactGuaranteed))
+        }
+
+        @inline(__always)
+        func baseRankScore(rate: Double, ev: Double, neuralScore: Double) -> Double {
+            rate + 0.002 * tanh(ev / 2.0) + 0.0005 * tanh(neuralScore)
+        }
+
+        let passEntry = rawResults.first(where: { $0.item.compact.isPass })
+        let passFinalScore = passEntry.map { baseRankScore(rate: $0.rate, ev: $0.ev, neuralScore: $0.item.neuralScore) } ?? -0.50
+
+        let nonBombNonPassEntries = rawResults.filter {
+            !$0.item.compact.isPass
+                && $0.item.compact.handType != .bomb
+                && $0.item.compact.handType != .rocket
+        }
+        let bestNonBombEntry = nonBombNonPassEntries.max { lhs, rhs in
+            if abs(lhs.rate - rhs.rate) > 1e-6 { return lhs.rate < rhs.rate }
+            return baseRankScore(rate: lhs.rate, ev: lhs.ev, neuralScore: lhs.item.neuralScore)
+                < baseRankScore(rate: rhs.rate, ev: rhs.ev, neuralScore: rhs.item.neuralScore)
+        }
+
+        var evals: [EndgameCandidateEval] = []
+        evals.reserveCapacity(rawResults.count)
+        for entry in rawResults {
+            let cm = entry.item.compact
+            let isFinishingMove = (selfHandCompact.subtracting(cm).total == 0)
+            let isActiveBomb = !isFinishingMove && (cm.handType == .bomb || cm.handType == .rocket)
+
+            var finalRankScore = baseRankScore(
+                rate: entry.rate,
+                ev: entry.ev,
+                neuralScore: entry.item.neuralScore
+            )
+            if isActiveBomb {
+                if entry.rate < 0.22 {
+                    // 25% 盈亏平衡开炸铁律：胜率 < 22% 开炸纯属送翻倍，强制压至 不要 (PASS) 之后止损
+                    finalRankScore = passFinalScore - 0.15 + 0.01 * entry.rate
+                } else if let bestNonBomb = bestNonBombEntry, entry.rate < bestNonBomb.rate + 0.06 {
+                    // 非必要不开炸：存在非炸出牌且开炸未领先 >= 6% 时，留炸控场排在 bestNonBomb 之后
+                    let nonBombScore = baseRankScore(
+                        rate: bestNonBomb.rate,
+                        ev: bestNonBomb.ev,
+                        neuralScore: bestNonBomb.item.neuralScore
+                    )
+                    finalRankScore = nonBombScore - 0.05 + 0.01 * entry.rate
+                }
+            }
 
             evals.append(EndgameCandidateEval(
-                move: item.candidate,
-                neuralRankScore: item.neuralScore,
-                weightedWinRate: rate,
-                winWorlds: a.winWorlds,
-                exactWinWorlds: a.exactWinWorlds,
+                move: entry.item.candidate,
+                neuralRankScore: entry.item.neuralScore,
+                weightedWinRate: entry.rate,
+                winWorlds: entry.acc.winWorlds,
+                exactWinWorlds: entry.acc.exactWinWorlds,
                 completedWorlds: completedWorlds,
-                isExactGuaranteedWin: exactGuaranteed,
-                expectedEV: ev,
-                compositeScore: composite,
-                exactCompletedWorlds: a.exactCompletedWorlds
+                isExactGuaranteedWin: entry.exactGuaranteed,
+                expectedEV: entry.ev,
+                compositeScore: finalRankScore,
+                exactCompletedWorlds: entry.acc.exactCompletedWorlds
             ))
         }
 
+        // 原地严格降序重排：compositeScore 与展示排序完全一致，物理杜绝 #2 分数高于 #1 的倒挂
         evals.sort { lhs, rhs in
-            if useExactNullWindow {
-                if abs(lhs.weightedWinRate - rhs.weightedWinRate) > 1e-6 {
-                    return lhs.weightedWinRate > rhs.weightedWinRate
-                }
-                let bothHopeless = (lhs.weightedWinRate <= 0.05 && rhs.weightedWinRate <= 0.05)
-                let bothExactWin = plan.isExhaustive && (completedWorlds == plan.distinctWorlds) && lhs.isExactGuaranteedWin && rhs.isExactGuaranteedWin
-                if (bothHopeless || bothExactWin), abs(lhs.expectedEV - rhs.expectedEV) > 0.05 {
-                    return lhs.expectedEV > rhs.expectedEV
-                }
-            } else {
-                if abs(lhs.compositeScore - rhs.compositeScore) > 1e-6 {
-                    return lhs.compositeScore > rhs.compositeScore
-                }
-                if abs(lhs.weightedWinRate - rhs.weightedWinRate) > 1e-6 {
-                    return lhs.weightedWinRate > rhs.weightedWinRate
-                }
+            if abs(lhs.compositeScore - rhs.compositeScore) > 1e-6 {
+                return lhs.compositeScore > rhs.compositeScore
+            }
+            if abs(lhs.weightedWinRate - rhs.weightedWinRate) > 1e-6 {
+                return lhs.weightedWinRate > rhs.weightedWinRate
             }
             if lhs.isExactGuaranteedWin != rhs.isExactGuaranteedWin {
                 return lhs.isExactGuaranteedWin
@@ -974,39 +1045,6 @@ final class EndgameExactSolver: @unchecked Sendable {
             return lhs.move.cards.count > rhs.move.cards.count
         }
 
-        // 1) 非精确 3-ply 浅层有界模式下，仅在真实算到短程必胜或拦截自由先手盲炸/四带二时篡改 WP 主脑，其余退让主脑避免 3-ply 启发误杀
-        if !useExactNullWindow,
-           let topEval = evals.first,
-           let brainBestIdx = evals.indices.max(by: { evals[$0].neuralRankScore < evals[$1].neuralRankScore }),
-           brainBestIdx != 0,
-           evals[brainBestIdx].neuralRankScore > topEval.neuralRankScore + 1e-9 {
-            let brainCandidate = evals[brainBestIdx]
-            let bType = brainCandidate.move.handPlay?.handType
-            let isFreeLeadLandlordRiskyBombOrQuad = (roleOfSelf == 0)
-                && snapshot.isFreeLead
-                && (bType == .bomb || bType == .rocket || bType == .fourWithTwoSingles || bType == .fourWithTwoPairs)
-            let hasProvenShortTermWin = (topEval.exactWinWorlds > brainCandidate.exactWinWorlds)
-                && (topEval.exactWinWorlds * 2 >= completedWorlds)
-            if !hasProvenShortTermWin && !isFreeLeadLandlordRiskyBombOrQuad {
-                evals.swapAt(0, brainBestIdx)
-            }
-        }
-
-        // 2) 精确零窗模式下，若全量世界节点截断（exactCompletedWorlds == 0）或大残局(>=25张)过半世界节点截断，
-        //    且非双双绝望止损避炸场景，退让主脑避免 3 行牌数差兜底噪音误篡（E1/E3/G04/G08-A/G10-A 均 <=23 张不受影响）
-        if useExactNullWindow,
-           let topEval = evals.first,
-           (topEval.exactCompletedWorlds == 0 || (totalCardsInGame >= 25 && topEval.exactCompletedWorlds * 2 < completedWorlds)),
-           let brainBestIdx = evals.indices.max(by: { evals[$0].neuralRankScore < evals[$1].neuralRankScore }),
-           brainBestIdx != 0,
-           evals[brainBestIdx].neuralRankScore > topEval.neuralRankScore + 1e-9 {
-            let brainCandidate = evals[brainBestIdx]
-            let bothHopeless = (topEval.weightedWinRate <= 0.05 && brainCandidate.weightedWinRate <= 0.05)
-            if !bothHopeless {
-                evals.swapAt(0, brainBestIdx)
-            }
-        }
-
         guard let finalChosen = evals.first else { return nil }
         let finalAlternatives = Array(evals.dropFirst())
 
@@ -1018,9 +1056,10 @@ final class EndgameExactSolver: @unchecked Sendable {
             elapsedMs: elapsedMs,
             isExactGuaranteedWin: finalChosen.isExactGuaranteedWin,
             timedOut: timedOut,
-            isExhaustive: plan.isExhaustive && completedWorlds == plan.distinctWorlds,
+            isExhaustive: isCompleteEnumeration,
             unaccountedDiff: plan.unaccountedDiff,
-            distinctWorlds: plan.distinctWorlds
+            distinctWorlds: plan.distinctWorlds,
+            isPartialEnumeration: isPartialEnumeration
         )
     }
 
@@ -1120,6 +1159,8 @@ final class EndgameExactSolver: @unchecked Sendable {
         add(sortedByBrain.filter { $0.compact.handType == .single }.max { $0.compact.mainPower < $1.compact.mainPower })
         add(sortedByBrain.filter { $0.compact.handType == .pair }.min { $0.compact.mainPower < $1.compact.mainPower })
         add(sortedByBrain.filter { $0.compact.handType == .pair }.max { $0.compact.mainPower < $1.compact.mainPower })
+        add(sortedByBrain.filter { $0.compact.handType == .doubleStraight }.max { $0.compact.length < $1.compact.length })
+        add(sortedByBrain.filter { $0.compact.handType == .straight }.max { $0.compact.length < $1.compact.length })
         for item in sortedByBrain {
             add(item)
             if chosen.count >= limit { break }
@@ -1547,84 +1588,192 @@ final class EndgameExactSolver: @unchecked Sendable {
         return nil
     }
 
-    /// 有界搜索叶子 micro-evaluator（O(15) SIMD 结构评估，严格落在 `(-100*mult, +100*mult)` 内）。
+    /// O(15) 零堆分配最小出牌手数估算（支持火箭、炸弹、飞机、连对、顺子、三带吸单/对）
+    @inline(__always)
+    static func estimateMinHands(_ h: CompactHand) -> Int {
+        guard h.total > 0 else { return 0 }
+        var c = h
+        var hands = 0
+        var kickersCapacity = 0
+
+        if c[13] >= 1 && c[14] >= 1 {
+            hands += 1
+            c.counts[13] = 0
+            c.counts[14] = 0
+        } else {
+            if c[13] > 0 { hands += 1; c.counts[13] = 0 }
+            if c[14] > 0 { hands += 1; c.counts[14] = 0 }
+        }
+
+        for p in 0..<13 where c[p] == 4 {
+            hands += 1
+            c.counts[p] = 0
+            kickersCapacity += 2
+        }
+
+        // 连续三张（飞机 / 单三张）
+        var p = 0
+        while p < 12 {
+            if c[p] == 3 {
+                var run = 1
+                while p + run < 12 && c[p + run] == 3 {
+                    run += 1
+                }
+                for q in p..<(p + run) { c.counts[q] = 0 }
+                hands += 1
+                kickersCapacity += run
+                p += run
+            } else {
+                p += 1
+            }
+        }
+        if c[12] == 3 {
+            c.counts[12] = 0
+            hands += 1
+            kickersCapacity += 1
+        }
+
+        // 连对（>= 3 连对）
+        var dp = 0
+        while dp < 12 {
+            if c[dp] >= 2 {
+                var run = 1
+                while dp + run < 12 && c[dp + run] >= 2 {
+                    run += 1
+                }
+                if run >= 3 {
+                    for q in dp..<(dp + run) { c.counts[q] &-= 2 }
+                    hands += 1
+                    dp += run
+                    continue
+                }
+            }
+            dp += 1
+        }
+
+        // 顺子（>= 5 连单）
+        var sp = 0
+        while sp <= 7 {
+            if c[sp] >= 1 {
+                var run = 1
+                while sp + run < 12 && c[sp + run] >= 1 {
+                    run += 1
+                }
+                if run >= 5 {
+                    for q in sp..<(sp + run) { c.counts[q] &-= 1 }
+                    hands += 1
+                    continue
+                }
+            }
+            sp += 1
+        }
+
+        var remPairs = 0
+        var remSingles = 0
+        for q in 0..<13 {
+            if c[q] == 3 {
+                hands += 1
+                kickersCapacity += 1
+            } else if c[q] == 2 {
+                remPairs += 1
+            } else if c[q] == 1 {
+                remSingles += 1
+            }
+        }
+
+        let absorbedSingles = min(remSingles, kickersCapacity)
+        remSingles -= absorbedSingles
+        let leftKickers = kickersCapacity - absorbedSingles
+        remPairs = max(0, remPairs - leftKickers)
+
+        return max(1, hands + remPairs + remSingles)
+    }
+
+    /// 有界搜索叶子 micro-evaluator（O(15) 阵营手数差 + 顶牌控制评估，严格落在 `[-90, +90]` 即胜率 `[0.05, 0.95]`）。
     private func evaluateBoundedLeaf(
         hands: (CompactHand, CompactHand, CompactHand),
         turn: Int,
         effLastPlay: CompactMove?,
         bombCount: UInt8
     ) -> Int {
-        func hasTwoStepBombPlusCombo(_ h: CompactHand) -> Bool {
-            for p in 0..<13 where h[p] == 4 && h.total > 4 {
-                var rem = h
-                rem.counts[p] = 0; rem.counts[15] &-= 4
-                if EndgameMoveCodec.classifyWholeHand(rem) != nil { return true }
-            }
-            if h[13] >= 1 && h[14] >= 1 && h.total > 2 {
-                var rem = h
-                rem.counts[13] &-= 1; rem.counts[14] &-= 1; rem.counts[15] &-= 2
-                if EndgameMoveCodec.classifyWholeHand(rem) != nil { return true }
-            }
-            return false
-        }
-
         func maxRankInHand(_ h: CompactHand) -> Int {
             for p in stride(from: 14, through: 0, by: -1) where h[p] > 0 { return p }
             return -1
         }
 
-        let max0 = maxRankInHand(hands.0)
-        let max1 = maxRankInHand(hands.1)
-        let max2 = maxRankInHand(hands.2)
+        func maxBombPower(_ h: CompactHand) -> Int {
+            var best = -1
+            for p in 0..<13 where h[p] == 4 { best = max(best, p) }
+            return best
+        }
 
-        func scoreHand(_ h: CompactHand, hasFreeLead: Bool, maxEnemyRank: Int, oppMinCount: Int) -> Double {
-            var s = -7.5 * Double(h.total)
-            if h[13] >= 1 && h[14] >= 1 { s += 24.0 }
-            for p in 0..<13 where h[p] == 4 { s += 18.0 }
-            s += 11.0 * Double(h[14]) + 8.5 * Double(h[13]) + 7.0 * Double(h[12])
-            s += 3.5 * Double(h[11]) + 1.8 * Double(h[10])
+        func hasRocket(_ h: CompactHand) -> Bool {
+            h[13] >= 1 && h[14] >= 1
+        }
 
-            var isolatedSingles = 0
-            for p in 0..<10 { // 3..Q
-                let cnt = h[p]
-                if cnt == 1 {
-                    let prevHas = p > 0 && h[p - 1] >= 1
-                    let nextHas = h[p + 1] >= 1
-                    if !prevHas && !nextHas {
-                        isolatedSingles += 1
-                    }
-                } else if cnt == 2 {
-                    s -= 1.2
-                } else if cnt == 3 {
-                    s += 3.0
-                }
-            }
-            s -= 6.5 * Double(isolatedSingles)
-            if h.total <= 3 { s += 12.0 }
-            if hasFreeLead { s += 9.0 }
-            if hasTwoStepBombPlusCombo(h) { s += 26.0 }
-            if EndgameMoveCodec.classifyWholeHand(h) != nil { s += 32.0 }
-
-            // 孤立残单受困惩罚：己方仅余 1~2 张无大牌控制且未握主动权，对手握更高牌压制
-            if !hasFreeLead && h.total <= 2 && maxRankInHand(h) < maxEnemyRank && oppMinCount >= 2 {
-                s -= 38.0
-            }
+        func controlScore(_ h: CompactHand) -> Double {
+            var s = 0.0
+            if hasRocket(h) { s += 16.0 }
+            for p in 0..<13 where h[p] == 4 { s += 13.0 }
+            s += 7.0 * Double(h[14]) + 5.0 * Double(h[13]) + 4.0 * Double(h[12]) + 1.5 * Double(h[11])
             return s
         }
 
-        let s0 = scoreHand(hands.0, hasFreeLead: turn == 0 && effLastPlay == nil, maxEnemyRank: max(max1, max2), oppMinCount: min(hands.1.total, hands.2.total))
-        let s1 = scoreHand(hands.1, hasFreeLead: turn == 1 && effLastPlay == nil, maxEnemyRank: max0, oppMinCount: hands.0.total)
-        let s2 = scoreHand(hands.2, hasFreeLead: turn == 2 && effLastPlay == nil, maxEnemyRank: max0, oppMinCount: hands.0.total)
-        let farmerTeam = 0.65 * max(s1, s2) + 0.35 * min(s1, s2)
-        var adv = s0 - farmerTeam
-        if bombCount > 0 && hands.0.total >= 2 && min(hands.1.total, hands.2.total) >= 10 {
-            // 提前空甩炸弹未清手而对手仍大把牌，额外扣除结构浪费分
-            adv -= 28.0
+        let h0 = Self.estimateMinHands(hands.0)
+        let h1 = Self.estimateMinHands(hands.1)
+        let h2 = Self.estimateMinHands(hands.2)
+        let fBestHands = min(h1, h2)
+
+        let llControl = controlScore(hands.0)
+        let c1 = controlScore(hands.1)
+        let c2 = controlScore(hands.2)
+        let farmerBestControl = (h1 <= h2) ? (0.75 * c1 + 0.25 * c2) : (0.75 * c2 + 0.25 * c1)
+
+        var adv = 16.0 * Double(fBestHands - h0)
+        adv += 0.7 * (llControl - farmerBestControl)
+        adv += 1.5 * Double(min(hands.1.total, hands.2.total) - hands.0.total)
+
+        if effLastPlay == nil {
+            if turn == 0 {
+                adv += 10.0
+            } else {
+                let activeFarmerHands = (turn == 1) ? h1 : h2
+                adv -= (activeFarmerHands <= fBestHands ? 10.0 : 5.0)
+            }
         }
-        let clampedBase = max(-95, min(95, Int((adv * 0.75).rounded())))
-        let resolvedBase = clampedBase == 0 ? (turn == 0 ? 1 : -1) : clampedBase
-        let mult = 1 << min(3, Int(bombCount))
-        // 非终局启发叶仅对负分劣势乘以倍率（避险扩损），正分启发严禁未胜先翻倍
-        return resolvedBase < 0 ? (resolvedBase * mult) : resolvedBase
+
+        // 绝杀手数差强约束：一方已 <= 2 手且敌方均 >= 4 手、又无火箭/更高炸锁死控制时，禁止虚估劣势方高胜率
+        let fHasRocket = hasRocket(hands.1) || hasRocket(hands.2)
+        let llHasRocket = hasRocket(hands.0)
+        let fMaxBomb = max(maxBombPower(hands.1), maxBombPower(hands.2))
+        let llMaxBomb = maxBombPower(hands.0)
+        let fUnbeatableLock = (fHasRocket && !llHasRocket) || (fMaxBomb > llMaxBomb && !llHasRocket)
+        let llUnbeatableLock = (llHasRocket && !fHasRocket) || (llMaxBomb > fMaxBomb && !fHasRocket)
+
+        if (h0 <= 2 || hands.0.total <= 6) && h1 >= 4 && h2 >= 4 && !fUnbeatableLock {
+            adv = max(adv, 54.0)
+        } else if fBestHands <= 2 && h0 >= 4 && !llUnbeatableLock {
+            adv = min(adv, -54.0)
+        }
+
+        if turn == 0 && EndgameMoveCodec.classifyWholeHand(hands.0) != nil && effLastPlay == nil {
+            adv = max(adv, 78.0)
+        } else if turn != 0 && effLastPlay == nil {
+            let activeH = (turn == 1) ? hands.1 : hands.2
+            if EndgameMoveCodec.classifyWholeHand(activeH) != nil {
+                adv = min(adv, -78.0)
+            }
+        }
+
+        if turn != 0 && effLastPlay == nil {
+            let activeH = (turn == 1) ? hands.1 : hands.2
+            if activeH.total <= 2 && maxRankInHand(activeH) < maxRankInHand(hands.0) && hands.0.total >= 2 {
+                adv += 12.0
+            }
+        }
+        _ = bombCount
+
+        let clampedBase = max(-90, min(90, Int(adv.rounded())))
+        return clampedBase == 0 ? (turn == 0 ? 1 : -1) : clampedBase
     }
 }

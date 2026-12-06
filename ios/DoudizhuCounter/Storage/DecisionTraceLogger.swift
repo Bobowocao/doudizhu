@@ -183,7 +183,10 @@ enum DecisionTraceLogger {
             let outerRemain = rec.bookUnknownTotal.map(String.init) ?? "\(rec.remainingTotalAfter)"
             let turnHitPart: String = {
                 guard rec.isSelfActionTurn != nil || !(rec.turnStateHitFeatures?.isEmpty ?? true) else { return "" }
-                let turnLabel = (rec.isSelfActionTurn ?? false) ? ((rec.isFreeLeadTurn ?? false) ? "自由先手" : "我方出牌") : "非出牌轮"
+                let isBiddingTurn = rec.turnStateHitFeatures?.contains(where: { $0.contains("我方叫分/叫牌") }) ?? false
+                let turnLabel = isBiddingTurn
+                    ? "我方叫分/叫牌"
+                    : ((rec.isSelfActionTurn ?? false) ? ((rec.isFreeLeadTurn ?? false) ? "自由先手" : "我方出牌") : "非出牌轮")
                 let hits = (rec.turnStateHitFeatures?.isEmpty ?? true) ? "-" : rec.turnStateHitFeatures!.joined(separator: ",")
                 return " | 回合(isSelfTurn=\(rec.isSelfActionTurn ?? false),isFreeLead=\(rec.isFreeLeadTurn ?? false))=\(turnLabel)[\(hits)]"
             }()
@@ -198,7 +201,17 @@ enum DecisionTraceLogger {
                 let xzPart = ",xz_hash=\(dz.xzHash ?? "-"),ledger_counts=\(dz.ledgerCounts ?? "-")"
                 let endgamePart: String = {
                     guard let eg = dz.endgameSummary else { return "" }
-                    return " | [大脑=\(eg.brainName) + 残局算杀, 采样=\(eg.sampleCount)组, 耗时=\(String(format: "%.1f", eg.elapsedMs))ms, 算杀胜率=\(eg.winPercent)%]"
+                    let enumTag: String = {
+                        guard let total = eg.totalDistinctWorlds, total > 0 else { return "" }
+                        if eg.isExhaustive == true {
+                            return " | 穷举完成=\(eg.sampleCount)/\(total)组"
+                        }
+                        if eg.isPartialEnumeration == true {
+                            return " | 部分枚举=\(eg.sampleCount)/\(total)组"
+                        }
+                        return ""
+                    }()
+                    return " | [大脑=\(eg.brainName) + 残局算杀, 采样=\(eg.sampleCount)组, 耗时=\(String(format: "%.1f", eg.elapsedMs))ms, 算杀胜率=\(eg.winPercent)%]\(enumTag)"
                 }()
                 return " | 斗零[模式=\(dz.modeLabel),地主=\(dz.landlordSeatLabel)->\(dz.modelRoleName),耗时=\(elapsed)\(xzPart)]\(endgamePart) | last_move=\(dz.lastMoveDescription) | z_batch6=[\(z6)] | Top3=[\(top3)] | 最终推荐=\(dz.chosenLabel)"
             }()

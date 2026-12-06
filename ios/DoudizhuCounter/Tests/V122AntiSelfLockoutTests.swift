@@ -407,18 +407,18 @@ final class V122AntiSelfLockoutTests: XCTestCase {
             tracker: tracker, sourceKind: .appIntent, receivedAt: t0.addingTimeInterval(6)
         )
 
-        // 假角标下降：右家误读 19 -> 18（无人能单张大过已出大王，1 张悬案规则 2 候选归零 -> 立即触发 .conflictAlert 熔断）
+        // 假角标下降：右家误读 19 -> 18（无人能单张大过已出大王，1 张悬案规则 2 候选归零 -> 安全降级 .opaque 不熔断，斗零持续在线不罢工）
         let fConflict = pipeline.processReport(
             makeReport(label: "fake_r18_conflict", hand: self16.map { Optional($0) }, tablePlays: [], leftCount: 17, rightCount: 18, kitty: [.ace, .king, .ten], isSelfTurn: true, isFreeLead: true, recognizedAt: t0.addingTimeInterval(9)),
             tracker: tracker, sourceKind: .appIntent, receivedAt: t0.addingTimeInterval(9)
         )
         XCTAssertNotEqual(fConflict.decision, .anomalyRejected)
-        XCTAssertEqual(pipeline.reconciliationSummary.alertLevel, .conflictAlert)
-        XCTAssertNotNil(pipeline.reconciliationSummary.conflictReason)
-        XCTAssertTrue(pipeline.isHardLedgerFuseForAI, "熔断期间 AI 门控必须锁定")
-        let blockedSnap = pipeline.makeDouZeroStateSnapshot(tracker: tracker, isFreeLead: true)
-        XCTAssertFalse(blockedSnap.ledgerSafetyState.allowsRecommendation)
-        XCTAssertNil(pipeline.decisionEngine.recommendPlay(snapshot: blockedSnap, targetToBeat: nil, style: .balanced))
+        XCTAssertEqual(pipeline.reconciliationSummary.alertLevel, .missingWarning)
+        XCTAssertNil(pipeline.reconciliationSummary.conflictReason)
+        XCTAssertFalse(pipeline.isHardLedgerFuseForAI, "v2.0.1 永久禁止矛盾熔断锁死斗零")
+        let degradedSnap = pipeline.makeDouZeroStateSnapshot(tracker: tracker, isFreeLead: true)
+        XCTAssertTrue(degradedSnap.ledgerSafetyState.allowsRecommendation)
+        XCTAssertNotNil(pipeline.decisionEngine.recommendPlay(snapshot: degradedSnap, targetToBeat: nil, style: .balanced))
 
         // 次帧清晰恢复：右家角标回弹至真实 19 -> 当帧解除熔断，delta == 0，斗零立即复活输出合法出牌
         let fHealed = pipeline.processReport(

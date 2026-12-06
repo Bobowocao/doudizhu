@@ -535,19 +535,16 @@ final class MissingPlayExclusionEngine {
             if totalDelta < 0 {
                 overDeductedDelta = -totalDelta
             } else if totalDelta > 37 {
-                // Global physical hard bound (Defect 3): missing cards can never exceed 37.
-                if !activeMysteries.contains(where: { $0.status == .conflict }) {
-                    var overflowConflict = makeOpaqueMystery(
+                // Global bound guard: exceed 37 -> degrade safely to opaque without tripping any conflict fuse.
+                if activeMysteries.isEmpty {
+                    mysteries.append(makeOpaqueMystery(
                         seat: .left,
                         missingCount: totalDelta,
                         tracker: tracker,
-                        reason: "全局对账差额越界"
-                    )
-                    overflowConflict.status = .conflict
-                    overflowConflict.conflictReason = "全局漏记数 \(totalDelta) 超过物理上限 37 张，已安全熔断禁止归属"
-                    mysteries.append(overflowConflict)
+                        reason: "安全降级(opaque): 差额越界不熔断"
+                    ))
                 }
-                ruleHits.append("物理上限熔断(delta=\(totalDelta)>37)")
+                ruleHits.append("安全降级(opaque): 差额越界不熔断")
             } else if totalDelta == 0 {
                 // Close any lingering open mysteries if user manually reconciled the deck to match screen.
                 closePendingMysteriesOnManualClear()
@@ -695,16 +692,13 @@ final class MissingPlayExclusionEngine {
         let assignFirst = min(newMissing, firstCap)
         let assignSecond = min(newMissing - assignFirst, secondCap)
         if assignFirst + assignSecond < newMissing {
-            var conflictMystery = makeOpaqueMystery(
+            mysteries.append(makeOpaqueMystery(
                 seat: firstSeat,
                 missingCount: newMissing,
                 tracker: tracker,
-                reason: "单家归属超物理上限，安全熔断"
-            )
-            conflictMystery.status = .conflict
-            conflictMystery.conflictReason = "漏记 \(newMissing) 张超过两家物理余量上限(左≤\(leftPhysicalRoom),右≤\(rightPhysicalRoom))，已安全熔断"
-            mysteries.append(conflictMystery)
-            ruleHits.append("单家物理上限熔断")
+                reason: "安全降级(opaque): 物理余量越界不熔断"
+            ))
+            ruleHits.append("安全降级(opaque): 物理余量越界不熔断")
             return
         }
         if assignFirst > 0 {
@@ -732,13 +726,20 @@ final class MissingPlayExclusionEngine {
         if registeredPlaysThisFrame.count == 1,
            let reg = registeredPlaysThisFrame.first,
            reg.seat != seat,
-           let classifiedUpper = DoudizhuRules.classify(reg.cards) {
+           let classifiedUpper = DoudizhuRules.classify(reg.cards),
+           classifiedUpper.handType != .bomb,
+           classifiedUpper.handType != .rocket,
+           classifiedUpper.length == missingCount {
             upperBound = classifiedUpper
         }
 
-        if let prevPlay = priorPlay, let prevSeat = priorPlaySeat, prevSeat != seat {
-            // If an upper bound already exists in the same frame and is compatible with beating priorPlay
-            // OR priorPlay is recent active play without reset:
+        if let prevPlay = priorPlay,
+           let prevSeat = priorPlaySeat,
+           prevSeat != seat,
+           prevPlay.handType != .bomb,
+           prevPlay.handType != .rocket,
+           prevPlay.length == missingCount {
+            // Only bracket same-card-count non-bomb plays to prevent cross-hand-type false clamping.
             lowerBound = prevPlay
         }
 
@@ -813,13 +814,18 @@ final class MissingPlayExclusionEngine {
         selfHealedCountThisFrame: Int,
         selfInferredPlay: HandPlay? = nil
     ) {
-        // Attach immediate counter-play as Rule 2 upper bound only when a single explicit mystery is still open,
-        // no unclear self-healing gap happened, and a different seat played a valid play that could plausibly follow it.
-        guard (selfHealedCountThisFrame == 0 || selfInferredPlay != nil),
+        // Only tighten upper bound when there is strictly 1 pending mystery, the follow-up is a non-bomb play
+        // with the exact same card count, and it can plausibly beat at least one candidate.
+        let pendingMysteries = mysteries.filter { $0.status == .pending }
+        guard pendingMysteries.count == 1,
+              (selfHealedCountThisFrame == 0 || selfInferredPlay != nil),
               registeredPlaysThisFrame.count == 1,
               let reg = registeredPlaysThisFrame.first,
               let nextPlay = DoudizhuRules.classify(reg.cards),
-              let idx = mysteries.lastIndex(where: { $0.status == .pending && $0.singleHandVerified && $0.upperBoundBeatenBy == nil }) else {
+              nextPlay.handType != .bomb,
+              nextPlay.handType != .rocket,
+              let idx = mysteries.lastIndex(where: { $0.status == .pending && $0.singleHandVerified && $0.upperBoundBeatenBy == nil }),
+              nextPlay.length == mysteries[idx].missingCount else {
             return
         }
         guard mysteries[idx].seat != reg.seat else { return }
@@ -995,27 +1001,22 @@ final class MissingPlayExclusionEngine {
                 }
             }
 
-            // Step D: Three-state resolution (0 -> conflict circuit-breaker; 1 -> atomic deduct with undo; >=2 -> hold).
+            // Step D: Resolution (0 -> safe opaque downgrade without fuse; 1 -> atomic deduct with undo; >=2 -> hold).
             for idx in mysteries.indices where mysteries[idx].status == .pending {
                 let cands = mysteries[idx].candidates
                 if cands.isEmpty {
                     let missingCnt = mysteries[idx].missingCount
-                    let shouldDegradeToOpaque = missingCnt >= 3 || (missingCnt >= 2 && mysteries[idx].hadNonEmptyCandidates)
-                    if shouldDegradeToOpaque {
-                        mysteries[idx].status = .opaque
-                        mysteries[idx].singleHandVerified = false
-                        mysteries[idx].conflictReason = nil
-                        if !mysteries[idx].ruleHits.contains("安全降级(opaque): 多张漏牌0解不熔断") {
-                            mysteries[idx].ruleHits.append("安全降级(opaque): 多张漏牌0解不熔断")
-                        }
-                        changed = true
-                        ruleHits.append("安全降级(opaque): 多张漏牌0解不熔断")
-                    } else {
-                        mysteries[idx].status = .conflict
-                        mysteries[idx].conflictReason = "\(seatLabel(mysteries[idx].seat))漏 \(missingCnt) 张悬案候选归零（疑为角标/手牌/规则冲突），已熔断交人工核查"
-                        changed = true
-                        ruleHits.append("三态C(0解矛盾熔断)")
+                    let msg = missingCnt >= 2
+                        ? "安全降级(opaque): 多张漏牌0解不熔断"
+                        : "安全降级(opaque): 单张漏牌0解不熔断"
+                    mysteries[idx].status = .opaque
+                    mysteries[idx].singleHandVerified = false
+                    mysteries[idx].conflictReason = nil
+                    if !mysteries[idx].ruleHits.contains(msg) {
+                        mysteries[idx].ruleHits.append(msg)
                     }
+                    changed = true
+                    ruleHits.append(msg)
                     continue
                 }
                 if cands.count == 1, let unique = cands.first {
@@ -1064,16 +1065,10 @@ final class MissingPlayExclusionEngine {
                         didMutate = true
                         changed = true
                     } else {
-                        if mysteries[idx].missingCount >= 2 {
-                            mysteries[idx].status = .opaque
-                            mysteries[idx].singleHandVerified = false
-                            mysteries[idx].conflictReason = nil
-                            ruleHits.append("安全降级(opaque): 守恒拦截多张漏牌不熔断")
-                        } else {
-                            mysteries[idx].status = .conflict
-                            mysteries[idx].conflictReason = tracker.anomalies.last?.detail ?? "唯一解扣牌触发54张守恒拦截，已安全熔断"
-                            ruleHits.append("三态C(守恒熔断)")
-                        }
+                        mysteries[idx].status = .opaque
+                        mysteries[idx].singleHandVerified = false
+                        mysteries[idx].conflictReason = nil
+                        ruleHits.append("安全降级(opaque): 守恒拦截不熔断")
                         changed = true
                     }
                 }

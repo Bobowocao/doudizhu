@@ -184,9 +184,19 @@ enum EvidencePosteriorSampler {
             )
         }
 
-        // 提取历史 PASS / 抢跑证据
+        struct ActionRevealedBelief {
+            var playedSingleBigJokerWhileMultiCards: Bool = false
+            var passedEnemySmallJoker: Bool = false
+            var passedRushingAceSingle: Bool = false
+            var passedRushingKingPair: Bool = false
+            var passedRushingAcePair: Bool = false
+        }
+
+        // 提取历史 PASS / 抢跑 / 出牌行为反推读牌证据
         var leftPassEv = EndgameOpponentPassEvidence()
         var rightPassEv = EndgameOpponentPassEvidence()
+        var leftBelief = ActionRevealedBelief()
+        var rightBelief = ActionRevealedBelief()
         var leftHadPowerPlay = false
         var rightHadPowerPlay = false
         var currentActiveSeat: PlayerSeat? = nil
@@ -204,27 +214,41 @@ enum EvidencePosteriorSampler {
                     let sRole = DouZeroResNetFeatureBuilder.roleOfSeat(step.seat, selfRole: snapshot.selfRole)
                     let aRole = DouZeroResNetFeatureBuilder.roleOfSeat(activeSeat, selfRole: snapshot.selfRole)
                     if (sRole == .landlord) != (aRole == .landlord) {
+                        let activeRem = estRemaining[activeSeat] ?? 9
                         if activePlay.handType == .single {
                             if step.seat == .left {
                                 leftPassEv.maxEnemySinglePassedPower = max(leftPassEv.maxEnemySinglePassedPower, activePlay.mainPower)
-                                if (estRemaining[activeSeat] ?? 9) <= 4 { leftPassEv.enemySingleBombPassedCount += 1 }
+                                if activeRem <= 4 { leftPassEv.enemySingleBombPassedCount += 1 }
+                                if activePlay.mainRank == .smallJoker { leftBelief.passedEnemySmallJoker = true }
+                                if activeRem <= 5 && activePlay.mainRank == .ace { leftBelief.passedRushingAceSingle = true }
                             } else if step.seat == .right {
                                 rightPassEv.maxEnemySinglePassedPower = max(rightPassEv.maxEnemySinglePassedPower, activePlay.mainPower)
-                                if (estRemaining[activeSeat] ?? 9) <= 4 { rightPassEv.enemySingleBombPassedCount += 1 }
+                                if activeRem <= 4 { rightPassEv.enemySingleBombPassedCount += 1 }
+                                if activePlay.mainRank == .smallJoker { rightBelief.passedEnemySmallJoker = true }
+                                if activeRem <= 5 && activePlay.mainRank == .ace { rightBelief.passedRushingAceSingle = true }
                             }
                         } else if activePlay.handType == .pair {
                             if step.seat == .left {
                                 leftPassEv.maxEnemyPairPassedPower = max(leftPassEv.maxEnemyPairPassedPower, activePlay.mainPower)
+                                if activeRem <= 5 && activePlay.mainRank == .king { leftBelief.passedRushingKingPair = true }
+                                if activeRem <= 5 && activePlay.mainRank == .ace { leftBelief.passedRushingAcePair = true }
                             } else if step.seat == .right {
                                 rightPassEv.maxEnemyPairPassedPower = max(rightPassEv.maxEnemyPairPassedPower, activePlay.mainPower)
+                                if activeRem <= 5 && activePlay.mainRank == .king { rightBelief.passedRushingKingPair = true }
+                                if activeRem <= 5 && activePlay.mainRank == .ace { rightBelief.passedRushingAcePair = true }
                             }
                         }
                     }
                 }
             } else if let classified = DoudizhuRules.classify(step.cards) {
+                let seatRemBefore = estRemaining[step.seat] ?? 17
+                if classified.handType == .single && classified.mainRank == .bigJoker && seatRemBefore >= 2 {
+                    if step.seat == .left { leftBelief.playedSingleBigJokerWhileMultiCards = true }
+                    else if step.seat == .right { rightBelief.playedSingleBigJokerWhileMultiCards = true }
+                }
                 currentActiveSeat = step.seat
                 currentActivePlay = classified
-                estRemaining[step.seat] = max(0, (estRemaining[step.seat] ?? 0) - step.cards.count)
+                estRemaining[step.seat] = max(0, seatRemBefore - step.cards.count)
                 let isPowerPlay: Bool = {
                     switch classified.handType {
                     case .bomb, .rocket, .airplane, .airplaneWithSingles, .airplaneWithPairs:
@@ -255,7 +279,12 @@ enum EvidencePosteriorSampler {
             outsideTotal: leftCount + rightCount
         )
 
-        func softEvidenceWeight(hand: CompactHand, evidence: EndgameOpponentPassEvidence, isRushing: Bool) -> Double {
+        func softEvidenceWeight(
+            hand: CompactHand,
+            evidence: EndgameOpponentPassEvidence,
+            belief: ActionRevealedBelief,
+            isRushing: Bool
+        ) -> Double {
             var w = 1.0
             if evidence.maxEnemySinglePassedPower >= 0 {
                 let passedP = evidence.maxEnemySinglePassedPower
@@ -286,7 +315,23 @@ enum EvidencePosteriorSampler {
                 if topControls >= 2 { w *= 2.4 }
                 else if topControls == 1 { w *= 1.9 }
             }
-            return w
+            // Action-Revealed Belief 强似然因子（严禁被 0.05 下限截断抵消）
+            if belief.playedSingleBigJokerWhileMultiCards && hand[CardRank.smallJoker.power] >= 1 {
+                w *= 0.005
+            }
+            if belief.passedEnemySmallJoker && hand[CardRank.bigJoker.power] >= 1 {
+                w *= 0.08
+            }
+            if belief.passedRushingAceSingle && (hand[CardRank.two.power] >= 1 || hand[CardRank.smallJoker.power] >= 1 || hand[CardRank.bigJoker.power] >= 1) {
+                w *= 0.25
+            }
+            if belief.passedRushingKingPair && ((hand[CardRank.ace.power] >= 2 && hand[CardRank.ace.power] < 4) || (hand[CardRank.two.power] >= 2 && hand[CardRank.two.power] < 4)) {
+                w *= 0.20
+            }
+            if belief.passedRushingAcePair && (hand[CardRank.two.power] >= 2 && hand[CardRank.two.power] < 4) {
+                w *= 0.15
+            }
+            return max(1e-6, w)
         }
 
         let totalCardsInGame = selfHand.total + leftCount + rightCount
@@ -294,14 +339,14 @@ enum EvidencePosteriorSampler {
             if sampleCount <= 32 {
                 return totalCardsInGame <= 20 ? min(32, sampleCount) : 16
             }
-            return totalCardsInGame <= 20 ? 1000 : 64
+            return totalCardsInGame <= 28 ? 1000 : 64
         }()
 
-        // 1. 仅对真小残局且 0 漏牌时执行 100% 精确穷举（大残局走高速无偏随机采样避免时间截断偏斜）
+        // 1. 仅对 0 漏牌且 <= 28 张局执行 100% 去重枚举（<= 1000 独立世界），超过预算走高速无偏随机采样
         let distinctCount = unaccountedDiff == 0
             ? countDistinctWorlds(freeCounts: freeCounts, needLeft: needLeft, needRight: needRight, cap: maxExhaustiveBudget + 1)
             : maxExhaustiveBudget + 1
-        if unaccountedDiff == 0 && totalCardsInGame <= 24 && distinctCount <= maxExhaustiveBudget {
+        if unaccountedDiff == 0 && totalCardsInGame <= 28 && distinctCount <= maxExhaustiveBudget {
             var enumerated: [WorldDescriptor] = []
             enumerated.reserveCapacity(distinctCount)
             var suffixSums = [Int](repeating: 0, count: 16)
@@ -314,13 +359,13 @@ enum EvidencePosteriorSampler {
             func enumerateRank(_ p: Int, remLeft: Int, mult: Double) {
                 if p == 15 {
                     if remLeft == 0 {
-                        let evW = softEvidenceWeight(hand: currentLeft, evidence: leftPassEv, isRushing: leftIsRushingThreat)
-                            * softEvidenceWeight(hand: currentRight, evidence: rightPassEv, isRushing: rightIsRushingThreat)
+                        let evW = softEvidenceWeight(hand: currentLeft, evidence: leftPassEv, belief: leftBelief, isRushing: leftIsRushingThreat)
+                            * softEvidenceWeight(hand: currentRight, evidence: rightPassEv, belief: rightBelief, isRushing: rightIsRushingThreat)
                         let bombFlag = hasBombOrRocket(currentLeft) || hasBombOrRocket(currentRight)
                         enumerated.append(WorldDescriptor(
                             leftHand: currentLeft,
                             rightHand: currentRight,
-                            weight: max(0.01, mult * evW),
+                            weight: max(1e-6, mult * evW),
                             hasHiddenBombOrRocket: bombFlag
                         ))
                     }
@@ -478,10 +523,10 @@ enum EvidencePosteriorSampler {
                 }
             }
 
-            let evWeight = softEvidenceWeight(hand: lHand, evidence: leftPassEv, isRushing: leftIsRushingThreat)
-                * softEvidenceWeight(hand: rHand, evidence: rightPassEv, isRushing: rightIsRushingThreat)
+            let evWeight = softEvidenceWeight(hand: lHand, evidence: leftPassEv, belief: leftBelief, isRushing: leftIsRushingThreat)
+                * softEvidenceWeight(hand: rHand, evidence: rightPassEv, belief: rightBelief, isRushing: rightIsRushingThreat)
             let importanceFactor: Double = clumpedTarget ? 0.25 : 1.0
-            let weight = max(0.0025, evWeight * importanceFactor)
+            let weight = max(1e-6, evWeight * importanceFactor)
 
             var hands = (CompactHand(), CompactHand(), CompactHand())
             setHand(&hands, index: selfRoleIndex, to: selfHand)

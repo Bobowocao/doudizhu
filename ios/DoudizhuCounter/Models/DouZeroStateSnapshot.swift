@@ -16,12 +16,11 @@ enum DouZeroLedgerSafetyState: Equatable, Sendable {
     case mildMissing(Int) // delta == 1 or 2: allow advice with explicit orange "参·漏N" badge
     case hardFuse(String) // delta >= 3, over-deduction (delta < 0), or logic conflict: pause AI advice
 
+    /// v2.0.1：只要己方手牌有效，大脑 100% 在线输出推荐（极端差额/矛盾自动回退 WP+ResNet 直觉主脑，永不熔断停摆）。
     var allowsRecommendation: Bool {
         switch self {
-        case .clean, .mildMissing:
+        case .clean, .mildMissing, .hardFuse:
             return true
-        case .hardFuse:
-            return false
         }
     }
 

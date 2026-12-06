@@ -12,8 +12,8 @@ enum DouZeroBiddingTier: String, Codable, Sendable, Equatable {
     case callNoGrab = "可叫(不抢)"
     case mustGrab = "必抢"
 
-    static let callThreshold: Double = 0.55
-    static let grabThreshold: Double = 0.65
+    static let callThreshold: Double = 0.50
+    static let grabThreshold: Double = 0.68
 
     static func from(winProbability p: Double) -> DouZeroBiddingTier {
         if p < callThreshold { return .pass }
