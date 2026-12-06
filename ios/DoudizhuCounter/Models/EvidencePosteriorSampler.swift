@@ -289,7 +289,12 @@ enum EvidencePosteriorSampler {
         }
 
         let totalCardsInGame = selfHand.total + leftCount + rightCount
-        let maxExhaustiveBudget = totalCardsInGame <= 20 ? min(1000, max(sampleCount, 120)) : 64
+        let maxExhaustiveBudget: Int = {
+            if sampleCount <= 32 {
+                return totalCardsInGame <= 20 ? min(32, sampleCount) : 16
+            }
+            return totalCardsInGame <= 20 ? 1000 : 64
+        }()
 
         // 1. 仅对真小残局且 0 漏牌时执行 100% 精确穷举（大残局走高速无偏随机采样避免时间截断偏斜）
         let distinctCount = unaccountedDiff == 0

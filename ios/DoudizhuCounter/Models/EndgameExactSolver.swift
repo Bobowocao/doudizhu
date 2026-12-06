@@ -676,7 +676,7 @@ final class EndgameExactSolver: @unchecked Sendable {
         let outsideTotal = leftCount + rightCount
         let selfHandCompact = CompactHand(rankMap: snapshot.selfHand)
         let totalCardsInGame = selfHandCompact.total + outsideTotal
-        let useExactNullWindow = totalCardsInGame <= 24
+        let useExactNullWindow = (outsideTotal <= 14) || (totalCardsInGame <= 23)
         let defaultRequested = useExactNullWindow ? defaultTargetSamples : min(defaultTargetSamples, 128)
         let targetWorlds = targetSamplesOverride ?? defaultRequested
         let roleOfSelf = Self.roleIndex(DouZeroModelRole.from(selfRole: snapshot.selfRole))
@@ -735,7 +735,7 @@ final class EndgameExactSolver: @unchecked Sendable {
         var completedWorlds = 0
         var timedOut = false
 
-        let exactNodeLimit = totalCardsInGame <= 16 ? 120_000 : (totalCardsInGame <= 22 ? 45_000 : 14_000)
+        let exactNodeLimit = totalCardsInGame <= 16 ? 120_000 : (totalCardsInGame <= 22 ? 55_000 : 12_000)
         let boundedMaxPlies = totalCardsInGame <= 32 ? 4 : 3
         let boundedNodeLimit = 220
 
@@ -901,7 +901,7 @@ final class EndgameExactSolver: @unchecked Sendable {
         exactTT.removeAll(keepingCapacity: false)
         boundedTT.removeAll(keepingCapacity: false)
         let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
-        let effectiveMinSamples = (useExactNullWindow && totalCardsInGame >= 21) ? min(minValidSamples, 12) : minValidSamples
+        let effectiveMinSamples = (useExactNullWindow && totalCardsInGame >= 22) ? min(minValidSamples, 6) : minValidSamples
         let requiredCompleted = min(worlds.count, effectiveMinSamples)
         guard completedWorlds >= requiredCompleted else {
             return nil
@@ -939,14 +939,11 @@ final class EndgameExactSolver: @unchecked Sendable {
 
         evals.sort { lhs, rhs in
             if useExactNullWindow {
-                if abs(lhs.weightedWinRate - rhs.weightedWinRate) > 0.015 {
+                if abs(lhs.weightedWinRate - rhs.weightedWinRate) > 1e-6 {
                     return lhs.weightedWinRate > rhs.weightedWinRate
                 }
                 if abs(lhs.expectedEV - rhs.expectedEV) > 0.05 {
                     return lhs.expectedEV > rhs.expectedEV
-                }
-                if abs(lhs.weightedWinRate - rhs.weightedWinRate) > 1e-6 {
-                    return lhs.weightedWinRate > rhs.weightedWinRate
                 }
             } else {
                 if abs(lhs.compositeScore - rhs.compositeScore) > 1e-6 {
