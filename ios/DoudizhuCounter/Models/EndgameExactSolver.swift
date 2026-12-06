@@ -676,8 +676,10 @@ final class EndgameExactSolver: @unchecked Sendable {
         let outsideTotal = leftCount + rightCount
         let selfHandCompact = CompactHand(rankMap: snapshot.selfHand)
         let totalCardsInGame = selfHandCompact.total + outsideTotal
-        let useExactNullWindow = (outsideTotal <= 14) || (totalCardsInGame <= 23)
-        let defaultRequested = useExactNullWindow ? defaultTargetSamples : min(defaultTargetSamples, 128)
+        let useExactNullWindow = (outsideTotal <= 16) || (totalCardsInGame <= 26)
+        let defaultRequested = useExactNullWindow
+            ? (outsideTotal <= 14 ? max(defaultTargetSamples, 32) : defaultTargetSamples)
+            : min(defaultTargetSamples, 128)
         let targetWorlds = targetSamplesOverride ?? defaultRequested
         let roleOfSelf = Self.roleIndex(DouZeroModelRole.from(selfRole: snapshot.selfRole))
 
@@ -735,7 +737,7 @@ final class EndgameExactSolver: @unchecked Sendable {
         var completedWorlds = 0
         var timedOut = false
 
-        let exactNodeLimit = totalCardsInGame <= 16 ? 120_000 : (totalCardsInGame <= 22 ? 55_000 : 12_000)
+        let exactNodeLimit = totalCardsInGame <= 16 ? 120_000 : (totalCardsInGame <= 22 ? 55_000 : 28_000)
         let boundedMaxPlies = totalCardsInGame <= 32 ? 4 : 3
         let boundedNodeLimit = 220
 

@@ -421,7 +421,7 @@ enum EvidencePosteriorSampler {
         var worlds: [EndgameSampledWorld] = []
         worlds.reserveCapacity(min(targetCount, 1024))
 
-        let clumpedQuota = (targetCount > 32 && !bombClusters.isEmpty) ? min(2, bombClusters.count) : 0
+        let clumpedQuota = 0
         for idx in 0..<targetCount {
             var lHand = forcedLeft
             var rHand = forcedRight
@@ -463,7 +463,7 @@ enum EvidencePosteriorSampler {
 
             if !clumpedTarget {
                 var deck = flatPool
-                if idx > 0 && deck.count > 1 {
+                if deck.count > 1 {
                     for i in stride(from: deck.count - 1, through: 1, by: -1) {
                         let j = Int(nextRand() % UInt64(i + 1))
                         if i != j { deck.swapAt(i, j) }
