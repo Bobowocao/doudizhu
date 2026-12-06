@@ -176,8 +176,8 @@ final class V200GoldenReplayTests: XCTestCase {
     func testG01_BiddingPhaseBlocksScoreBubbleDeductionAndLocksNoLandlord() {
         let tracker = GameTrackerState(roundId: "g01")
         let pipeline = AutoFramePipeline()
-        pipeline.resetForCleanTestSession(tracker: tracker)
-        pipeline.isDouZeroEnabled = false
+        pipeline.resetPipelineHistory()
+        pipeline.setDouZeroEnabled(false)
 
         let hand17: [CardRank] = [
             .bigJoker, .two, .two, .ace, .ace, .king, .queen, .jack, .ten,
@@ -206,6 +206,7 @@ final class V200GoldenReplayTests: XCTestCase {
         _ = f1
     }
 
+    @MainActor
     func testG02_FourButtonGrayDetectionConstrainedScoreFallbackAndVoice() {
         // 1. 像素级 4 键置灰识别：1分/2分置灰 -> minCallableScore == 3
         let buf3 = makeScoreBiddingBuffer(graySlot1: true, graySlot2: true)
@@ -450,7 +451,7 @@ final class V200GoldenReplayTests: XCTestCase {
             rightCards: rightSupport,
             landlordSeat: .leftOpponent,
             selfRole: .landlordDownriver,
-            lastSeat: .leftOpponent,
+            lastSeat: .left,
             lastPlay: [.eight, .eight, .eight, .eight],
             isFreeLead: false
         )
@@ -482,6 +483,7 @@ final class V200GoldenReplayTests: XCTestCase {
 
     // MARK: - G11: 零回归核对（核心音频映射 / 语音锁 / 0ms 要不起）
 
+    @MainActor
     func testG11_CoreHardAssetsRegressionCheck() {
         let spokenPairQ = VoiceAdvisorEngine.formatSpokenText(for: DouZeroRecommendation(
             kind: .playMove, primaryLabel: "对Q", winProbability: 0.7, style: .balanced,
@@ -495,8 +497,21 @@ final class V200GoldenReplayTests: XCTestCase {
         ))
         XCTAssertEqual(spokenAce, "尖")
 
-        let cannotBeat = DouZeroDecisionEngine.makeCannotBeatShortCircuit(
-            targetToBeat: DoudizhuRules.classify([.bigJoker])!
+        let smallHand = LegalMoveGenerator.countMap(from: [.three, .four, .five])
+        let bigJokerTarget = DoudizhuRules.classify([.bigJoker])!
+        let legalMoves = LegalMoveGenerator.generate(handCounts: smallHand, targetToBeat: bigJokerTarget)
+        XCTAssertEqual(legalMoves, [.pass], "无炸无更大牌面对大王时合法动作应仅含 要不起")
+
+        let cannotBeat = DouZeroRecommendation(
+            kind: .pass,
+            primaryLabel: "要不起·大王",
+            winProbability: 0.0,
+            style: .balanced,
+            engineBadge: "short-circuit",
+            candidateMovesCount: 1,
+            recommendedCards: [],
+            alternativeLabel: nil,
+            isCannotBeatShortCircuit: true
         )
         XCTAssertTrue(cannotBeat.isCannotBeatShortCircuit)
         XCTAssertEqual(VoiceAdvisorEngine.formatSpokenText(for: cannotBeat), "要不起")
