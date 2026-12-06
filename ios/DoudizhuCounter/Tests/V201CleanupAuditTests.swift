@@ -279,21 +279,25 @@ final class V201CleanupAuditTests: XCTestCase {
         XCTAssertFalse(fallbackRec.isEndgameSolved)
         XCTAssertTrue(fallbackRec.decisionAudit?.modeLabel.contains("样本不足回退") == true)
 
-        // Case B: [4/6/1/7] (共 11 张, 未知池 {Q,J,10,9,9,8,3} 恰含 6 种点数 -> 总独立世界=6) 必须 < 50ms 完成 6/6 全穷举并输出 算杀·单K
-        let self4: [CardRank] = [.king, .five, .five, .five]
-        let left6: [CardRank] = [.queen, .jack, .ten, .nine, .nine, .eight]
-        let right1: [CardRank] = [.three]
+        // Case B: [4/6/1/7] (共 11 张, 未知池 {Q,9,8,7,6,6,5} 恰含 6 种点数 -> 总独立世界=6) 跟牌左家 单J 必须 < 50ms 完成 6/6 全穷举并输出 算杀·单K
+        let self4: [CardRank] = [.king, .ten, .ten, .four]
+        let left6: [CardRank] = [.queen, .nine, .eight, .seven, .six, .six]
+        let right1: [CardRank] = [.five]
+        let playJ = DouZeroPlayRecord(seq: 1, seat: .left, cards: [.jack], timestamp: Date(timeIntervalSince1970: 1_765_001_500))
+        let targetJ = try XCTUnwrap(DoudizhuRules.classify([.jack]))
         let snap11 = makeSnapshot(
             selfHandCards: self4,
             leftCards: left6,
             rightCards: right1,
             landlordSeat: .selfPlayer,
             selfRole: .landlord,
-            isFreeLead: true
+            playHistory: [playJ],
+            lastValidPlay: playJ,
+            isFreeLead: false
         )
-        let cands11 = LegalMoveGenerator.generate(handCounts: snap11.selfHand, targetToBeat: nil)
+        let cands11 = LegalMoveGenerator.generate(handCounts: snap11.selfHand, targetToBeat: targetJ)
         let scores11 = cands11.map { DouZeroCandidateScore(move: $0, rankScore: 0.5, displayWinProbability: 0.5, usedFallbackBaseline: false, engineLabel: "stub") }
-        let res11 = try XCTUnwrap(normalSolver.solve(snapshot: snap11, targetToBeat: nil, candidates: cands11, neuralScores: scores11))
+        let res11 = try XCTUnwrap(normalSolver.solve(snapshot: snap11, targetToBeat: targetJ, candidates: cands11, neuralScores: scores11))
         XCTAssertTrue(res11.isExhaustive)
         XCTAssertEqual(res11.distinctWorlds, 6)
         XCTAssertEqual(res11.completedWorlds, 6)
@@ -302,7 +306,7 @@ final class V201CleanupAuditTests: XCTestCase {
         XCTAssertEqual(res11.chosen.move.cards, [.king])
 
         let exactEngine = DouZeroDecisionEngine(provider: DouZeroHybridBrainPolicyProvider.shared, endgameSolver: normalSolver)
-        let rec11 = try XCTUnwrap(exactEngine.recommendPlay(snapshot: snap11, targetToBeat: nil, style: .balanced))
+        let rec11 = try XCTUnwrap(exactEngine.recommendPlay(snapshot: snap11, targetToBeat: targetJ, style: .balanced))
         XCTAssertTrue(rec11.isEndgameSolved)
         XCTAssertEqual(rec11.recommendedCards, [.king])
         XCTAssertEqual(rec11.decisionAudit?.endgameSummary?.totalDistinctWorlds, 6)
@@ -333,8 +337,11 @@ final class V201CleanupAuditTests: XCTestCase {
         )
         let candsR9 = LegalMoveGenerator.generate(handCounts: snapR9.selfHand, targetToBeat: nil)
         let doubleStraight46 = Set([CardRank.four, .five, .six])
+        func isAirplaneJQWith10And2(_ cand: DouZeroCandidateMove) -> Bool {
+            cand.handPlay?.handType == .airplaneWithSingles && cand.cards.contains(.two) && cand.cards.contains(.ten)
+        }
         let scoresR9 = candsR9.map { cand -> DouZeroCandidateScore in
-            let isAirplane = (cand.handPlay?.handType == .airplaneWithSingles)
+            let isAirplane = isAirplaneJQWith10And2(cand)
             let isDS = (cand.handPlay?.handType == .doubleStraight && Set(cand.cards) == doubleStraight46)
             let bias = isAirplane ? 0.99 : (isDS ? 0.35 : 0.45)
             return DouZeroCandidateScore(move: cand, rankScore: bias, displayWinProbability: bias, usedFallbackBaseline: false, engineLabel: "stub")
@@ -349,8 +356,8 @@ final class V201CleanupAuditTests: XCTestCase {
             )
         }
         if let dsEval = allR9.first(where: { $0.move.handPlay?.handType == .doubleStraight }),
-           let airEval = allR9.first(where: { $0.move.handPlay?.handType == .airplaneWithSingles }) {
-            XCTAssertGreaterThan(dsEval.compositeScore, airEval.compositeScore, "连对应压过拆2带单飞机")
+           let air102Eval = allR9.first(where: { isAirplaneJQWith10And2($0.move) }) {
+            XCTAssertGreaterThan(dsEval.compositeScore, air102Eval.compositeScore, "连对应压过拆2带单飞机JQ带102")
         }
 
         // 3b. 局 2 14:13:15 [17/10/6/16] 队友出 单5：炸弹6 不得虚估高胜率且绝不排 #1

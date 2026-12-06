@@ -1073,12 +1073,13 @@ final class EndgameExactSolver: @unchecked Sendable {
         }
 
         // 启发局 WP 洁净退让（绝不用 swapAt 制造倒挂）：
-        // 若有界搜完全未触及终局（0 组终局完成），且属于 E2 残局外大牌面或 >=25 张大中局，
+        // 1) >=24 张盘面中，若首选在过半平行世界仍无法打穿至终局（exactCompletedWorlds * 2 < completedWorlds）；
+        // 2) 或 23 张残局外大牌面（outsideTotal <= 12）且全候选 0 组终局完成；
         // 当 WP 主脑已有明确优选且非高危盲炸/四带二/拆2飞机/炸队友时，直接返回 nil 洁净交回 WP+ResNet 主脑。
         if !useExactNullWindow,
-           totalCardsInGame >= 23,
-           (outsideTotal <= 12 || (totalCardsInGame >= 25 && outsideTotal >= 17)),
-           evals.allSatisfy({ $0.exactCompletedWorlds == 0 }) {
+           let topEval = evals.first,
+           (totalCardsInGame >= 24 && topEval.exactCompletedWorlds * 2 < completedWorlds)
+            || (totalCardsInGame >= 23 && outsideTotal <= 12 && evals.allSatisfy({ $0.exactCompletedWorlds == 0 })) {
             let sortedNeural = evals.sorted { $0.neuralRankScore > $1.neuralRankScore }
             if let brainBest = sortedNeural.first,
                sortedNeural.count < 2 || brainBest.neuralRankScore > sortedNeural[1].neuralRankScore + 0.02 {
