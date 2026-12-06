@@ -278,6 +278,7 @@ enum EvidencePosteriorSampler {
             if evidence.enemySingleBombPassedCount > 0 && hasBombOrRocket(hand) {
                 w *= 0.40
             }
+            w = max(0.05, w)
             if isRushing {
                 let topControls = Int(hand[CardRank.bigJoker.power])
                     + Int(hand[CardRank.smallJoker.power])
@@ -285,7 +286,7 @@ enum EvidencePosteriorSampler {
                 if topControls >= 2 { w *= 2.4 }
                 else if topControls == 1 { w *= 1.9 }
             }
-            return max(0.05, w)
+            return w
         }
 
         let totalCardsInGame = selfHand.total + leftCount + rightCount
@@ -348,8 +349,8 @@ enum EvidencePosteriorSampler {
             }
             enumerateRank(0, remLeft: needLeft, mult: 1.0)
 
-            // 小残局(<=64)将隐蔽炸弹世界排最前；较大穷举用确定性洗牌防止 240ms 截断时只算偏斜大权重世界
-            if enumerated.count <= 64 {
+            // 极小残局(<=16，必然毫秒级算完)将隐蔽炸弹世界排最前；更大穷举用确定性洗牌防止 240ms 截断时产生炸弹偏置
+            if enumerated.count <= 16 {
                 enumerated.sort { lhs, rhs in
                     if lhs.hasHiddenBombOrRocket != rhs.hasHiddenBombOrRocket {
                         return lhs.hasHiddenBombOrRocket
@@ -480,7 +481,7 @@ enum EvidencePosteriorSampler {
             let evWeight = softEvidenceWeight(hand: lHand, evidence: leftPassEv, isRushing: leftIsRushingThreat)
                 * softEvidenceWeight(hand: rHand, evidence: rightPassEv, isRushing: rightIsRushingThreat)
             let importanceFactor: Double = clumpedTarget ? 0.25 : 1.0
-            let weight = max(0.05, evWeight * importanceFactor)
+            let weight = max(0.0025, evWeight * importanceFactor)
 
             var hands = (CompactHand(), CompactHand(), CompactHand())
             setHand(&hands, index: selfRoleIndex, to: selfHand)

@@ -677,7 +677,10 @@ final class EndgameExactSolver: @unchecked Sendable {
         let outsideTotal = leftCount + rightCount
         let selfHandCompact = CompactHand(rankMap: snapshot.selfHand)
         let totalCardsInGame = selfHandCompact.total + outsideTotal
-        let useExactNullWindow = (outsideTotal <= 16) || (totalCardsInGame <= 28)
+        let useExactNullWindow = (totalCardsInGame <= 28) && (
+            outsideTotal <= 20
+            || (outsideTotal <= 22 && (selfHandCompact.total <= 8 || (min(leftCount, rightCount) <= 6 && selfHandCompact.total <= 12)))
+        )
         let defaultRequested = useExactNullWindow
             ? (outsideTotal <= 14 ? max(defaultTargetSamples, 32) : defaultTargetSamples)
             : min(defaultTargetSamples, 128)
@@ -989,10 +992,11 @@ final class EndgameExactSolver: @unchecked Sendable {
             }
         }
 
-        // 2) 精确零窗模式下，若 100% 采样世界均被节点上限截断（无一例真正到达终局）且非双双绝望止损避炸，退让主脑避免粗启发噪音
+        // 2) 精确零窗模式下，若全量世界节点截断（exactCompletedWorlds == 0）或大残局(>=25张)过半世界节点截断，
+        //    且非双双绝望止损避炸场景，退让主脑避免 3 行牌数差兜底噪音误篡（E1/E3/G04/G08-A/G10-A 均 <=23 张不受影响）
         if useExactNullWindow,
            let topEval = evals.first,
-           topEval.exactCompletedWorlds == 0,
+           (topEval.exactCompletedWorlds == 0 || (totalCardsInGame >= 25 && topEval.exactCompletedWorlds * 2 < completedWorlds)),
            let brainBestIdx = evals.indices.max(by: { evals[$0].neuralRankScore < evals[$1].neuralRankScore }),
            brainBestIdx != 0,
            evals[brainBestIdx].neuralRankScore > topEval.neuralRankScore + 1e-9 {
