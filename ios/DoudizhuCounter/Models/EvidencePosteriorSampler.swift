@@ -417,7 +417,7 @@ enum EvidencePosteriorSampler {
             bombClusters.append([p, p, p, p])
         }
 
-        let targetCount = min(max(1, sampleCount), 5_000)
+        let targetCount = min(max(1, sampleCount), 128)
         var worlds: [EndgameSampledWorld] = []
         worlds.reserveCapacity(min(targetCount, 1024))
 

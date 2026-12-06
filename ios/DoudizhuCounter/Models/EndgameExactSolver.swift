@@ -904,7 +904,7 @@ final class EndgameExactSolver: @unchecked Sendable {
         exactTT.removeAll(keepingCapacity: false)
         boundedTT.removeAll(keepingCapacity: false)
         let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
-        let effectiveMinSamples = (useExactNullWindow && totalCardsInGame >= 22) ? min(minValidSamples, 6) : minValidSamples
+        let effectiveMinSamples = useExactNullWindow ? min(minValidSamples, 6) : minValidSamples
         let requiredCompleted = min(worlds.count, effectiveMinSamples)
         guard completedWorlds >= requiredCompleted else {
             return nil
@@ -971,16 +971,24 @@ final class EndgameExactSolver: @unchecked Sendable {
             return lhs.move.cards.count > rhs.move.cards.count
         }
 
-        // 非精确 3-ply 浅层有界模式下，仅对非高危动作保留主脑合作保护（阈值 < 0.45 且农民无必胜），严禁向高危炸弹/四带二退让
+        // 非精确 3-ply 浅层有界模式下保护主脑全局直觉：
+        // 1) 非高危牌型：分差 < 0.45 或农民无精确必胜时信任主脑协同；
+        // 2) 高危牌型中，严禁自由先手裸甩炸弹/四带二（保护 G09/G10 不盲炸失血），
+        //    但跟牌反炸或农民防冲刺炸弹（!snapshot.isFreeLead || roleOfSelf != 0 且为炸弹/王炸）在微弱分差 (< 0.10) 时尊重主脑判断。
         if !useExactNullWindow,
            let topEval = evals.first,
            let brainBestIdx = evals.indices.max(by: { evals[$0].neuralRankScore < evals[$1].neuralRankScore }),
            brainBestIdx != 0 {
             let brainCandidate = evals[brainBestIdx]
             let bType = brainCandidate.move.handPlay?.handType
-            let isRiskyBombOrQuad = (bType == .bomb || bType == .rocket || bType == .fourWithTwoSingles || bType == .fourWithTwoPairs)
+            let isBombOrRocket = (bType == .bomb || bType == .rocket)
+            let isQuad = (bType == .fourWithTwoSingles || bType == .fourWithTwoPairs)
             let gap = topEval.compositeScore - brainCandidate.compositeScore
-            if !isRiskyBombOrQuad && ((topEval.exactWinWorlds < completedWorlds && gap < 0.45) || (roleOfSelf != 0 && topEval.exactWinWorlds == 0)) {
+            if !isBombOrRocket && !isQuad {
+                if (topEval.exactWinWorlds < completedWorlds && gap < 0.45) || (roleOfSelf != 0 && topEval.exactWinWorlds == 0) {
+                    evals.swapAt(0, brainBestIdx)
+                }
+            } else if isBombOrRocket && (!snapshot.isFreeLead || roleOfSelf != 0) && gap < 0.10 {
                 evals.swapAt(0, brainBestIdx)
             }
         }
