@@ -967,6 +967,19 @@ final class EndgameExactSolver: @unchecked Sendable {
             return lhs.move.cards.count > rhs.move.cards.count
         }
 
+        // 在非精确的 3~4 ply 浅层有界启发模式下，若主脑首选（非高风险炸弹/四带二）与启发最佳综合分差 < 0.04，保留主脑全局合作判断
+        if !useExactNullWindow,
+           let topEval = evals.first,
+           let brainBestIdx = evals.indices.max(by: { evals[$0].neuralRankScore < evals[$1].neuralRankScore }),
+           brainBestIdx != 0 {
+            let brainCandidate = evals[brainBestIdx]
+            let bType = brainCandidate.move.handPlay?.handType
+            let isRiskyBombOrQuad = (bType == .bomb || bType == .rocket || bType == .fourWithTwoSingles || bType == .fourWithTwoPairs)
+            if !isRiskyBombOrQuad && (topEval.compositeScore - brainCandidate.compositeScore) < 0.04 {
+                evals.swapAt(0, brainBestIdx)
+            }
+        }
+
         guard let finalChosen = evals.first else { return nil }
         let finalAlternatives = Array(evals.dropFirst())
 
@@ -1575,8 +1588,8 @@ final class EndgameExactSolver: @unchecked Sendable {
         let s0 = scoreHand(hands.0, hasFreeLead: turn == 0 && effLastPlay == nil, maxEnemyRank: max(max1, max2), oppMinCount: min(hands.1.total, hands.2.total))
         let s1 = scoreHand(hands.1, hasFreeLead: turn == 1 && effLastPlay == nil, maxEnemyRank: max0, oppMinCount: hands.0.total)
         let s2 = scoreHand(hands.2, hasFreeLead: turn == 2 && effLastPlay == nil, maxEnemyRank: max0, oppMinCount: hands.0.total)
-        let farmerBest = max(s1, s2)
-        var adv = s0 - farmerBest
+        let farmerTeam = 0.65 * max(s1, s2) + 0.35 * min(s1, s2)
+        var adv = s0 - farmerTeam
         if bombCount > 0 && hands.0.total >= 2 && min(hands.1.total, hands.2.total) >= 10 {
             // 提前空甩炸弹未清手而对手仍大把牌，额外扣除结构浪费分
             adv -= 28.0
