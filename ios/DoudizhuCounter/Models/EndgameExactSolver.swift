@@ -1072,18 +1072,20 @@ final class EndgameExactSolver: @unchecked Sendable {
             return lhs.move.cards.count > rhs.move.cards.count
         }
 
-        // 启发局 WP 洁净退让（绝不用 swapAt 制造倒挂）：
-        // 1) >=24 张盘面中，若首选在过半平行世界仍无法打穿至终局（exactCompletedWorlds * 2 < completedWorlds）；
-        // 2) 或 23 张残局外大牌面（outsideTotal <= 12）且全候选 0 组终局完成；
-        // 当 WP 主脑已有明确优选且非高危盲炸/四带二/拆2飞机/炸队友时，直接返回 nil 洁净交回 WP+ResNet 主脑。
-        if !useExactNullWindow,
-           let topEval = evals.first,
-           (totalCardsInGame >= 24 && topEval.exactCompletedWorlds * 2 < completedWorlds)
-            || (totalCardsInGame >= 23 && outsideTotal <= 12 && evals.allSatisfy({ $0.exactCompletedWorlds == 0 })) {
-            let sortedNeural = evals.sorted { $0.neuralRankScore > $1.neuralRankScore }
-            if let brainBest = sortedNeural.first,
-               sortedNeural.count < 2 || brainBest.neuralRankScore > sortedNeural[1].neuralRankScore + 0.02 {
-                let bType = brainBest.move.handPlay?.handType
+        // 启发/截断局 WP 洁净退让（绝不用 swapAt 制造倒挂）：
+        // 1) 非精确有界模式（>22 张）：若未能证明显著短程精确必胜（或己方 <=8 张小手牌高置信胜率领先），
+        //    且 WP 主脑首选并非盲炸/四带二/拆2飞机/炸队友/自杀炸，则洁净返回 nil 交回 WP+ResNet 主脑；
+        // 2) 精确零窗模式（<=22 张）：若首选在过半平行世界仍触发节点截断回退到牌数差启发（exactCompletedWorlds * 2 < completedWorlds），
+        //    且非双双绝望止损避炸或拦截自杀炸场景，同样洁净返回 nil 交回 WP+ResNet 主脑。
+        if let topEval = evals.first,
+           let brainBest = evals.max(by: { $0.neuralRankScore < $1.neuralRankScore }),
+           brainBest.move != topEval.move,
+           brainBest.neuralRankScore > topEval.neuralRankScore + 1e-9 {
+            let bType = brainBest.move.handPlay?.handType
+            let isSuicidalActiveBomb = (bType == .bomb || bType == .rocket)
+                && selfHandCompact.subtracting(CompactMove(candidate: brainBest.move)).total > 0
+                && brainBest.weightedWinRate < 0.22
+            if !useExactNullWindow {
                 let isFreeLeadLandlordRiskyBombOrQuad = (roleOfSelf == 0)
                     && snapshot.isFreeLead
                     && (bType == .bomb || bType == .rocket || bType == .fourWithTwoSingles || bType == .fourWithTwoPairs)
@@ -1095,7 +1097,23 @@ final class EndgameExactSolver: @unchecked Sendable {
                     && (lastActorIndex != 0)
                     && (lastActorIndex != roleOfSelf)
                     && (bType == .bomb || bType == .rocket)
-                if !isFreeLeadLandlordRiskyBombOrQuad && !isSplitting2Airplane && !isBombingTeammate {
+                let hasProvenShortTermWin = (topEval.exactWinWorlds * 2 >= completedWorlds)
+                    && (topEval.exactWinWorlds > brainBest.exactWinWorlds
+                        || (topEval.exactWinWorlds == brainBest.exactWinWorlds && topEval.weightedWinRate > brainBest.weightedWinRate + 0.04))
+                let isSmallSelfBoundedWin = (selfHandCompact.total <= 8)
+                    && (totalCardsInGame <= 24)
+                    && (topEval.weightedWinRate > brainBest.weightedWinRate + 0.03)
+                if !hasProvenShortTermWin
+                    && !isSmallSelfBoundedWin
+                    && !isFreeLeadLandlordRiskyBombOrQuad
+                    && !isSplitting2Airplane
+                    && !isBombingTeammate
+                    && !isSuicidalActiveBomb {
+                    return nil
+                }
+            } else if topEval.exactCompletedWorlds * 2 < completedWorlds {
+                let bothHopeless = (topEval.weightedWinRate <= 0.05 && brainBest.weightedWinRate <= 0.05)
+                if !bothHopeless && !isSuicidalActiveBomb {
                     return nil
                 }
             }
