@@ -677,7 +677,7 @@ final class EndgameExactSolver: @unchecked Sendable {
         let outsideTotal = leftCount + rightCount
         let selfHandCompact = CompactHand(rankMap: snapshot.selfHand)
         let totalCardsInGame = selfHandCompact.total + outsideTotal
-        let useExactNullWindow = (outsideTotal <= 16) || (totalCardsInGame <= 26)
+        let useExactNullWindow = (outsideTotal <= 16) || (totalCardsInGame <= 28)
         let defaultRequested = useExactNullWindow
             ? (outsideTotal <= 14 ? max(defaultTargetSamples, 32) : defaultTargetSamples)
             : min(defaultTargetSamples, 128)
@@ -739,7 +739,7 @@ final class EndgameExactSolver: @unchecked Sendable {
         var timedOut = false
 
         let exactNodeLimit = totalCardsInGame <= 16 ? 120_000 : (totalCardsInGame <= 22 ? 55_000 : 28_000)
-        let boundedMaxPlies = totalCardsInGame <= 26 ? 4 : 3
+        let boundedMaxPlies = totalCardsInGame <= 28 ? 4 : 3
         let boundedNodeLimit = 220
 
         var exactTT = [ExactTTKey: ExactTTEntry](minimumCapacity: useExactNullWindow ? 1024 : 16)
@@ -971,7 +971,7 @@ final class EndgameExactSolver: @unchecked Sendable {
             return lhs.move.cards.count > rhs.move.cards.count
         }
 
-        // 非精确 3~4 ply 浅层有界模式下，主脑非高危首选与最佳分差 < 0.20 或农民无终局必胜依据时，保留主脑全局合作判断
+        // 非精确 3-ply 浅层有界模式下分级防误篡主脑：非高危动作阈值 < 0.45（且农民需有终局依据），高危炸弹/四带二 < 0.05
         if !useExactNullWindow,
            let topEval = evals.first,
            let brainBestIdx = evals.indices.max(by: { evals[$0].neuralRankScore < evals[$1].neuralRankScore }),
@@ -979,7 +979,12 @@ final class EndgameExactSolver: @unchecked Sendable {
             let brainCandidate = evals[brainBestIdx]
             let bType = brainCandidate.move.handPlay?.handType
             let isRiskyBombOrQuad = (bType == .bomb || bType == .rocket || bType == .fourWithTwoSingles || bType == .fourWithTwoPairs)
-            if !isRiskyBombOrQuad && ((topEval.compositeScore - brainCandidate.compositeScore) < 0.20 || (roleOfSelf != 0 && topEval.exactWinWorlds == 0)) {
+            let gap = topEval.compositeScore - brainCandidate.compositeScore
+            if isRiskyBombOrQuad {
+                if gap < 0.05 {
+                    evals.swapAt(0, brainBestIdx)
+                }
+            } else if (topEval.exactWinWorlds < completedWorlds && gap < 0.45) || (roleOfSelf != 0 && topEval.exactWinWorlds == 0) {
                 evals.swapAt(0, brainBestIdx)
             }
         }
