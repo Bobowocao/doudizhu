@@ -259,7 +259,7 @@ final class EndgameExactSolverTests: XCTestCase {
             rightCount: 2,
             sampleCount: 16
         )
-        XCTAssertEqual(constrainedWorlds.count, 16)
+        XCTAssertEqual(constrainedWorlds.count, 1, "Q10 明底牌锁死给地主后数学上仅存在 1 个可分辨世界")
         for w in constrainedWorlds {
             XCTAssertEqual(canon(w.landlordHand.toCardRanks()), "A 2", "Hard kitty constraint must lock [A, 2] to landlord in every sampled world")
             XCTAssertEqual(canon(w.upHand.toCardRanks()), "4 9", "Teammate hand [4, 9] follows automatically without leaking kitty")
@@ -271,7 +271,8 @@ final class EndgameExactSolverTests: XCTestCase {
         let audit = try XCTUnwrap(q10Rec.decisionAudit)
         let egSummary = try XCTUnwrap(q10Rec.endgameSummary)
         XCTAssertEqual(egSummary.winPercent, 100)
-        XCTAssertGreaterThanOrEqual(egSummary.sampleCount, 16)
+        XCTAssertEqual(egSummary.sampleCount, 1)
+        XCTAssertEqual(egSummary.isExhaustive, true)
 
         var diag = FrameDiagnosticRecord(
             id: UUID(),

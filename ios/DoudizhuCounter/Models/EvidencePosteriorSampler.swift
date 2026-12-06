@@ -403,7 +403,7 @@ enum EvidencePosteriorSampler {
         var worlds: [EndgameSampledWorld] = []
         worlds.reserveCapacity(min(targetCount, 1024))
 
-        let clumpedQuota = bombClusters.isEmpty ? 0 : min(targetCount / 3, max(4, Int(Double(targetCount) * pClump)))
+        let clumpedQuota = bombClusters.isEmpty ? 0 : min(targetCount / 4, max(2, Int(Double(targetCount) * min(0.18, pClump))))
         for idx in 0..<targetCount {
             var lHand = forcedLeft
             var rHand = forcedRight
@@ -461,7 +461,7 @@ enum EvidencePosteriorSampler {
 
             let evWeight = softEvidenceWeight(hand: lHand, evidence: leftPassEv, isRushing: leftIsRushingThreat)
                 * softEvidenceWeight(hand: rHand, evidence: rightPassEv, isRushing: rightIsRushingThreat)
-            let importanceFactor: Double = clumpedTarget ? max(0.25, pClump / max(0.08, Double(clumpedQuota) / Double(targetCount))) : 1.0
+            let importanceFactor: Double = clumpedTarget ? 0.45 : 1.0
             let weight = max(0.05, evWeight * importanceFactor)
 
             var hands = (CompactHand(), CompactHand(), CompactHand())

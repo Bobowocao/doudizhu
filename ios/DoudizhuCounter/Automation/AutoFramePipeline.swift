@@ -2401,8 +2401,8 @@ final class AutoFramePipeline: ObservableObject {
 
         if isPrePlayKittyFlipGuard && hasTableAnimationTokens {
             ignoredKittyFlipAnimationThisFrame = true
-            dedupParts.append("叫牌期/17-17-17翻底气泡跳过")
-            notes.append("叫分/抢地主期铁律保护（余17/未落底）：忽略桌面气泡或空中翻底动画（不扣牌/不锁地主）")
+            dedupParts.append(isSeventeenOpeningStage ? "17/17/17翻底牌动画跳过" : "叫牌期气泡防护跳过")
+            notes.append("叫分/底牌未落位（17/17/17）：忽略桌面气泡或空中翻底牌动画（不扣牌/不锁地主）")
         } else if !report.tablePlays.isEmpty {
             let order: [PlayerSeat: Int] = [.selfSeat: 0, .left: 1, .right: 2]
             candidates = report.tablePlays.sorted { (order[$0.seat] ?? 9) < (order[$1.seat] ?? 9) }

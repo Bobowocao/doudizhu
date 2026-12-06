@@ -270,12 +270,12 @@ enum DouZeroRightPanelFormatter {
         } else if rec.isGuaranteedWin {
             microTag = rec.isEndgameSolved ? "必胜·算杀" : "必胜·100%"
             microColor = goldMain
-        } else if rec.isEndgameSolved {
-            microTag = "算杀·\(rec.winPercentInt)%"
-            microColor = goldMain
         } else if mildCount > 0 {
             microTag = "参·漏\(mildCount)"
             microColor = orange
+        } else if rec.isEndgameSolved {
+            microTag = "算杀·\(rec.winPercentInt)%"
+            microColor = goldMain
         } else if rec.kind == .bidding {
             microTag = "叫牌·WP"
             microColor = cyanTag
