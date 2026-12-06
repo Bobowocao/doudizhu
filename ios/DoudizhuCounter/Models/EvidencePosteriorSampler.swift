@@ -285,17 +285,17 @@ enum EvidencePosteriorSampler {
                 if topControls >= 2 { w *= 2.4 }
                 else if topControls == 1 { w *= 1.9 }
             }
-            if (hand.total == 2 || hand.total == 4 || hand.total == 6 || hand.total == 8) && hasBombOrRocket(hand) {
-                w *= 1.45
-            }
             return max(0.05, w)
         }
 
-        // 1. 若无漏牌且可分辨世界数 <= 1000，执行 100% 精确穷举（含隐蔽炸弹/火箭世界最优先排序）
+        let totalCardsInGame = selfHand.total + leftCount + rightCount
+        let maxExhaustiveBudget = totalCardsInGame <= 20 ? min(1000, max(sampleCount, 120)) : 64
+
+        // 1. 仅对真小残局且 0 漏牌时执行 100% 精确穷举（大残局走高速无偏随机采样避免时间截断偏斜）
         let distinctCount = unaccountedDiff == 0
-            ? countDistinctWorlds(freeCounts: freeCounts, needLeft: needLeft, needRight: needRight, cap: 1001)
-            : 1001
-        if unaccountedDiff == 0 && distinctCount <= 1000 {
+            ? countDistinctWorlds(freeCounts: freeCounts, needLeft: needLeft, needRight: needRight, cap: maxExhaustiveBudget + 1)
+            : maxExhaustiveBudget + 1
+        if unaccountedDiff == 0 && totalCardsInGame <= 24 && distinctCount <= maxExhaustiveBudget {
             var enumerated: [WorldDescriptor] = []
             enumerated.reserveCapacity(distinctCount)
             var suffixSums = [Int](repeating: 0, count: 16)
@@ -343,11 +343,25 @@ enum EvidencePosteriorSampler {
             }
             enumerateRank(0, remLeft: needLeft, mult: 1.0)
 
-            enumerated.sort { lhs, rhs in
-                if lhs.hasHiddenBombOrRocket != rhs.hasHiddenBombOrRocket {
-                    return lhs.hasHiddenBombOrRocket
+            // 小残局(<=64)将隐蔽炸弹世界排最前；较大穷举用确定性洗牌防止 240ms 截断时只算偏斜大权重世界
+            if enumerated.count <= 64 {
+                enumerated.sort { lhs, rhs in
+                    if lhs.hasHiddenBombOrRocket != rhs.hasHiddenBombOrRocket {
+                        return lhs.hasHiddenBombOrRocket
+                    }
+                    return lhs.weight > rhs.weight
                 }
-                return lhs.weight > rhs.weight
+            } else {
+                var s: UInt64 = 0x517C_C1B7_2722_0A95 ^ UInt64(enumerated.count &* 131 + leftCount &* 17)
+                for i in stride(from: enumerated.count - 1, through: 1, by: -1) {
+                    s &+= 0x9E37_79B9_7F4A_7C15
+                    var z = s
+                    z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+                    z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+                    z ^= z >> 31
+                    let j = Int(z % UInt64(i + 1))
+                    if i != j { enumerated.swapAt(i, j) }
+                }
             }
 
             let mapped = enumerated.map { desc -> EndgameSampledWorld in
@@ -367,7 +381,7 @@ enum EvidencePosteriorSampler {
             )
         }
 
-        // 2. 分层重要性采样（覆盖 0...4 漏牌，前段注入隐蔽炸弹/火箭聚焦世界，后段按均匀/证据先验采样）
+        // 2. 高速无偏采样（targetCount <= 32 纯均匀洗牌保障 E2 无偏估计；> 32 前 2 样本注入炸弹反例探针防止虚标必胜）
         var seed: UInt64 = 0xCBF2_9CE4_8422_2325
         for p in 0..<15 {
             seed ^= UInt64(selfHand[p])
@@ -390,7 +404,6 @@ enum EvidencePosteriorSampler {
             flatPool.append(contentsOf: repeatElement(p, count: freeCounts[p]))
         }
 
-        // 识别池内完整炸弹 / 王炸簇，供分层采样前排优先检验反炸风险
         var bombClusters: [[Int]] = []
         if freeCounts[13] >= 1 && freeCounts[14] >= 1 {
             bombClusters.append([13, 14])
@@ -403,7 +416,7 @@ enum EvidencePosteriorSampler {
         var worlds: [EndgameSampledWorld] = []
         worlds.reserveCapacity(min(targetCount, 1024))
 
-        let clumpedQuota = bombClusters.isEmpty ? 0 : min(targetCount / 4, max(2, Int(Double(targetCount) * min(0.18, pClump))))
+        let clumpedQuota = (targetCount > 32 && !bombClusters.isEmpty) ? min(2, bombClusters.count) : 0
         for idx in 0..<targetCount {
             var lHand = forcedLeft
             var rHand = forcedRight
@@ -461,7 +474,7 @@ enum EvidencePosteriorSampler {
 
             let evWeight = softEvidenceWeight(hand: lHand, evidence: leftPassEv, isRushing: leftIsRushingThreat)
                 * softEvidenceWeight(hand: rHand, evidence: rightPassEv, isRushing: rightIsRushingThreat)
-            let importanceFactor: Double = clumpedTarget ? 0.45 : 1.0
+            let importanceFactor: Double = clumpedTarget ? 0.25 : 1.0
             let weight = max(0.05, evWeight * importanceFactor)
 
             var hands = (CompactHand(), CompactHand(), CompactHand())

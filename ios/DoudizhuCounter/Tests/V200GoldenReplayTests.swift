@@ -453,7 +453,8 @@ final class V200GoldenReplayTests: XCTestCase {
             selfRole: .landlordDownriver,
             lastSeat: .left,
             lastPlay: [.eight, .eight, .eight, .eight],
-            isFreeLead: false
+            isFreeLead: false,
+            publicKitty: [.bigJoker, .smallJoker]
         )
         let candsLoss = LegalMoveGenerator.generate(handCounts: snapDeadLoss.selfHand, targetToBeat: targetBomb)
         let scoresLoss = candsLoss.map { DouZeroCandidateScore(move: $0, rankScore: 0.5, displayWinProbability: 0.5, usedFallbackBaseline: false, engineLabel: "stub") }

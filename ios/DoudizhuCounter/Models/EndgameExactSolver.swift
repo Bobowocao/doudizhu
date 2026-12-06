@@ -735,7 +735,7 @@ final class EndgameExactSolver: @unchecked Sendable {
         var completedWorlds = 0
         var timedOut = false
 
-        let exactNodeLimit = totalCardsInGame <= 16 ? 120_000 : (totalCardsInGame <= 22 ? 55_000 : 22_000)
+        let exactNodeLimit = totalCardsInGame <= 16 ? 120_000 : (totalCardsInGame <= 22 ? 45_000 : 14_000)
         let boundedMaxPlies = totalCardsInGame <= 32 ? 4 : 3
         let boundedNodeLimit = 220
 
@@ -901,7 +901,8 @@ final class EndgameExactSolver: @unchecked Sendable {
         exactTT.removeAll(keepingCapacity: false)
         boundedTT.removeAll(keepingCapacity: false)
         let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
-        let requiredCompleted = min(worlds.count, minValidSamples)
+        let effectiveMinSamples = (useExactNullWindow && totalCardsInGame >= 21) ? min(minValidSamples, 12) : minValidSamples
+        let requiredCompleted = min(worlds.count, effectiveMinSamples)
         guard completedWorlds >= requiredCompleted else {
             return nil
         }
@@ -913,7 +914,9 @@ final class EndgameExactSolver: @unchecked Sendable {
             let rate = a.totalWeight > 0 ? min(1.0, max(0.0, a.weightedWins / a.totalWeight)) : 0.0
             let ev = a.totalWeight > 0 ? (a.weightedEVSum / a.totalWeight) : 0.0
             let scaledEV = tanh(ev / 2.0) * 0.5 + 0.5
-            let composite = 0.85 * rate + 0.15 * scaledEV
+            let composite = useExactNullWindow
+                ? rate
+                : (0.70 * rate + 0.30 * scaledEV)
 
             let exactGuaranteed = (plan.unaccountedDiff == 0)
                 && !item.compact.isPass
@@ -935,11 +938,23 @@ final class EndgameExactSolver: @unchecked Sendable {
         }
 
         evals.sort { lhs, rhs in
-            if abs(lhs.compositeScore - rhs.compositeScore) > 1e-6 {
-                return lhs.compositeScore > rhs.compositeScore
-            }
-            if abs(lhs.weightedWinRate - rhs.weightedWinRate) > 1e-6 {
-                return lhs.weightedWinRate > rhs.weightedWinRate
+            if useExactNullWindow {
+                if abs(lhs.weightedWinRate - rhs.weightedWinRate) > 0.015 {
+                    return lhs.weightedWinRate > rhs.weightedWinRate
+                }
+                if abs(lhs.expectedEV - rhs.expectedEV) > 0.05 {
+                    return lhs.expectedEV > rhs.expectedEV
+                }
+                if abs(lhs.weightedWinRate - rhs.weightedWinRate) > 1e-6 {
+                    return lhs.weightedWinRate > rhs.weightedWinRate
+                }
+            } else {
+                if abs(lhs.compositeScore - rhs.compositeScore) > 1e-6 {
+                    return lhs.compositeScore > rhs.compositeScore
+                }
+                if abs(lhs.weightedWinRate - rhs.weightedWinRate) > 1e-6 {
+                    return lhs.weightedWinRate > rhs.weightedWinRate
+                }
             }
             if lhs.isExactGuaranteedWin != rhs.isExactGuaranteedWin {
                 return lhs.isExactGuaranteedWin
@@ -1563,13 +1578,14 @@ final class EndgameExactSolver: @unchecked Sendable {
         let s2 = scoreHand(hands.2, hasFreeLead: turn == 2 && effLastPlay == nil, maxEnemyRank: max0, oppMinCount: hands.0.total)
         let farmerBest = max(s1, s2)
         var adv = s0 - farmerBest
-        if bombCount > 0 && hands.0.total <= 3 && min(hands.1.total, hands.2.total) >= 10 && hands.0[12] + hands.0[13] + hands.0[14] == 0 {
-            // 提前空甩炸弹但剩余弱小孤单 vs 对手大把牌，额外放大劣势惩罚
-            adv -= 18.0
+        if bombCount > 0 && hands.0.total >= 2 && min(hands.1.total, hands.2.total) >= 10 {
+            // 提前空甩炸弹未清手而对手仍大把牌，额外扣除结构浪费分
+            adv -= 28.0
         }
-        let clampedBase = max(-95, min(95, Int((adv * 1.4).rounded())))
+        let clampedBase = max(-95, min(95, Int((adv * 0.75).rounded())))
         let resolvedBase = clampedBase == 0 ? (turn == 0 ? 1 : -1) : clampedBase
         let mult = 1 << min(3, Int(bombCount))
-        return resolvedBase * mult
+        // 非终局启发叶仅对负分劣势乘以倍率（避险扩损），正分启发严禁未胜先翻倍
+        return resolvedBase < 0 ? (resolvedBase * mult) : resolvedBase
     }
 }
