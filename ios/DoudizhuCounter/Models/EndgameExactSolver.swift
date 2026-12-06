@@ -971,24 +971,33 @@ final class EndgameExactSolver: @unchecked Sendable {
             return lhs.move.cards.count > rhs.move.cards.count
         }
 
-        // 非精确 3-ply 浅层有界模式下保护主脑全局直觉：
-        // 1) 非高危牌型：分差 < 0.45 或农民无精确必胜时信任主脑协同；
-        // 2) 高危牌型中，严禁自由先手裸甩炸弹/四带二（保护 G09/G10 不盲炸失血），
-        //    但跟牌反炸或农民防冲刺炸弹（!snapshot.isFreeLead || roleOfSelf != 0 且为炸弹/王炸）在微弱分差 (< 0.10) 时尊重主脑判断。
+        // 1) 非精确 3-ply 浅层有界模式下，仅在真实算到短程必胜或拦截自由先手盲炸/四带二时篡改 WP 主脑，其余退让主脑避免 3-ply 启发误杀
         if !useExactNullWindow,
            let topEval = evals.first,
            let brainBestIdx = evals.indices.max(by: { evals[$0].neuralRankScore < evals[$1].neuralRankScore }),
-           brainBestIdx != 0 {
+           brainBestIdx != 0,
+           evals[brainBestIdx].neuralRankScore > topEval.neuralRankScore + 1e-9 {
             let brainCandidate = evals[brainBestIdx]
             let bType = brainCandidate.move.handPlay?.handType
-            let isBombOrRocket = (bType == .bomb || bType == .rocket)
-            let isQuad = (bType == .fourWithTwoSingles || bType == .fourWithTwoPairs)
-            let gap = topEval.compositeScore - brainCandidate.compositeScore
-            if !isBombOrRocket && !isQuad {
-                if (topEval.exactWinWorlds < completedWorlds && gap < 0.45) || (roleOfSelf != 0 && topEval.exactWinWorlds == 0) {
-                    evals.swapAt(0, brainBestIdx)
-                }
-            } else if isBombOrRocket && (!snapshot.isFreeLead || roleOfSelf != 0) && gap < 0.10 {
+            let isFreeLeadRiskyBombOrQuad = snapshot.isFreeLead
+                && (bType == .bomb || bType == .rocket || bType == .fourWithTwoSingles || bType == .fourWithTwoPairs)
+            let hasProvenShortTermWin = (topEval.exactWinWorlds > brainCandidate.exactWinWorlds)
+                && (topEval.exactWinWorlds * 2 >= completedWorlds)
+            if !hasProvenShortTermWin && !isFreeLeadRiskyBombOrQuad {
+                evals.swapAt(0, brainBestIdx)
+            }
+        }
+
+        // 2) 精确零窗模式下，若 100% 采样世界均被节点上限截断（无一例真正到达终局）且非双双绝望止损避炸，退让主脑避免粗启发噪音
+        if useExactNullWindow,
+           let topEval = evals.first,
+           topEval.exactCompletedWorlds == 0,
+           let brainBestIdx = evals.indices.max(by: { evals[$0].neuralRankScore < evals[$1].neuralRankScore }),
+           brainBestIdx != 0,
+           evals[brainBestIdx].neuralRankScore > topEval.neuralRankScore + 1e-9 {
+            let brainCandidate = evals[brainBestIdx]
+            let bothHopeless = (topEval.weightedWinRate <= 0.05 && brainCandidate.weightedWinRate <= 0.05)
+            if !bothHopeless {
                 evals.swapAt(0, brainBestIdx)
             }
         }
