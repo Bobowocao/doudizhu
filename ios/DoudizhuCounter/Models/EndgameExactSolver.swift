@@ -739,7 +739,7 @@ final class EndgameExactSolver: @unchecked Sendable {
         var timedOut = false
 
         let exactNodeLimit = totalCardsInGame <= 16 ? 120_000 : (totalCardsInGame <= 22 ? 55_000 : 28_000)
-        let boundedMaxPlies = totalCardsInGame <= 32 ? 4 : 3
+        let boundedMaxPlies = totalCardsInGame <= 26 ? 4 : 3
         let boundedNodeLimit = 220
 
         var exactTT = [ExactTTKey: ExactTTEntry](minimumCapacity: useExactNullWindow ? 1024 : 16)
@@ -946,7 +946,9 @@ final class EndgameExactSolver: @unchecked Sendable {
                 if abs(lhs.weightedWinRate - rhs.weightedWinRate) > 1e-6 {
                     return lhs.weightedWinRate > rhs.weightedWinRate
                 }
-                if abs(lhs.expectedEV - rhs.expectedEV) > 0.05 {
+                let bothHopeless = (lhs.weightedWinRate <= 0.05 && rhs.weightedWinRate <= 0.05)
+                let bothExactWin = (lhs.isExactGuaranteedWin && rhs.isExactGuaranteedWin)
+                if (bothHopeless || bothExactWin), abs(lhs.expectedEV - rhs.expectedEV) > 0.05 {
                     return lhs.expectedEV > rhs.expectedEV
                 }
             } else {
@@ -969,23 +971,15 @@ final class EndgameExactSolver: @unchecked Sendable {
             return lhs.move.cards.count > rhs.move.cards.count
         }
 
-        // 防微弱/截断噪声篡位：
-        // 1) 非精确 3~4 ply 浅层有界模式下，主脑非高危首选与最佳分差 < 0.20 时保留主脑合作判断；
-        // 2) 大精确模式(>=24张)若超过一半世界触发节点截断且非必胜，分差 < 0.08 时保留主脑判断。
-        if let topEval = evals.first,
+        // 非精确 3~4 ply 浅层有界模式下，主脑非高危首选与最佳分差 < 0.20 或农民无终局必胜依据时，保留主脑全局合作判断
+        if !useExactNullWindow,
+           let topEval = evals.first,
            let brainBestIdx = evals.indices.max(by: { evals[$0].neuralRankScore < evals[$1].neuralRankScore }),
            brainBestIdx != 0 {
             let brainCandidate = evals[brainBestIdx]
             let bType = brainCandidate.move.handPlay?.handType
             let isRiskyBombOrQuad = (bType == .bomb || bType == .rocket || bType == .fourWithTwoSingles || bType == .fourWithTwoPairs)
-            if !useExactNullWindow {
-                if !isRiskyBombOrQuad && (topEval.compositeScore - brainCandidate.compositeScore) < 0.20 {
-                    evals.swapAt(0, brainBestIdx)
-                }
-            } else if totalCardsInGame >= 24,
-                      !topEval.isExactGuaranteedWin,
-                      topEval.exactCompletedWorlds * 2 < completedWorlds,
-                      (topEval.weightedWinRate - brainCandidate.weightedWinRate) < 0.08 {
+            if !isRiskyBombOrQuad && ((topEval.compositeScore - brainCandidate.compositeScore) < 0.20 || (roleOfSelf != 0 && topEval.exactWinWorlds == 0)) {
                 evals.swapAt(0, brainBestIdx)
             }
         }
