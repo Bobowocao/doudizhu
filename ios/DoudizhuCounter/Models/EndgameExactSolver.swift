@@ -763,9 +763,17 @@ final class EndgameExactSolver: @unchecked Sendable {
         var completedWorlds = 0
         var timedOut = false
 
-        let exactNodeLimit = totalCardsInGame <= 16 ? 120_000 : (totalCardsInGame <= 22 ? 55_000 : 28_000)
+        let exactNodeLimit = totalCardsInGame <= 16 ? 120_000 : 55_000
         let boundedMaxPlies = totalCardsInGame <= 24 ? 10 : 8
-        let boundedNodeLimit = totalCardsInGame <= 24 ? 1_200 : (totalCardsInGame <= 28 ? 360 : 220)
+        let boundedNodeLimit: Int = {
+            if totalCardsInGame <= 24 {
+                return outsideTotal <= 16 ? 20_000 : 1_200
+            }
+            if totalCardsInGame <= 28 {
+                return outsideTotal <= 12 ? 8_000 : 280
+            }
+            return 150
+        }()
 
         var exactTT = [ExactTTKey: ExactTTEntry](minimumCapacity: useExactNullWindow ? 1024 : 16)
         var boundedTT = [BoundedTTKey: BoundedTTEntry](minimumCapacity: useExactNullWindow ? 16 : 512)
@@ -905,6 +913,25 @@ final class EndgameExactSolver: @unchecked Sendable {
                     } else if !selfWon && (cm.handType == .bomb || cm.handType == .fourWithTwoSingles || cm.handType == .fourWithTwoPairs) {
                         selfEV -= 0.45
                     }
+                    // 自由先手结构纪律校正：
+                    // 1) 严禁拆出主控 2 当飞机带单翅膀而自身仍 >= 3 手；
+                    // 2) 外边大牌数 (>=20) 且手牌仍含炸弹与孤立小单 (<=10) 时，禁止优先甩 对2 留下必被压死的小单（保护先清低单留炸控场）
+                    if snapshot.isFreeLead && !isTerminalLeaf {
+                        if cm.handType == .airplaneWithSingles
+                            && selfHandCompact[CardRank.two.power] > selfAfter[CardRank.two.power]
+                            && Self.estimateMinHands(selfAfter) >= 3 {
+                            winProb = max(0.05, winProb - 0.06)
+                            selfEV -= 0.40
+                        }
+                        if outsideTotal >= 20 && cm.handType == .pair && cm.mainPower == UInt8(CardRank.two.power) && selfAfter.total >= 3 {
+                            let remHasBomb = (0..<13).contains { selfAfter[$0] == 4 } || (selfAfter[13] >= 1 && selfAfter[14] >= 1)
+                            let remHasLowSingle = (0..<8).contains { selfAfter[$0] == 1 } // 3..10 孤单
+                            if remHasBomb && remHasLowSingle {
+                                winProb = max(0.05, winProb - 0.04)
+                                selfEV -= 0.25
+                            }
+                        }
+                    }
                     worldWinProbs[idx] = winProb
                     worldEVs[idx] = selfEV
                     worldExacts[idx] = !ctx.truncatedByNodes && isTerminalLeaf
@@ -1043,6 +1070,34 @@ final class EndgameExactSolver: @unchecked Sendable {
                 return !lhs.move.isPass
             }
             return lhs.move.cards.count > rhs.move.cards.count
+        }
+
+        // 启发局 WP 洁净退让（绝不用 swapAt 制造倒挂）：
+        // 若有界搜完全未触及终局（0 组终局完成），且属于 E2 残局外大牌面或 >=25 张大中局，
+        // 当 WP 主脑已有明确优选且非高危盲炸/四带二/拆2飞机/炸队友时，直接返回 nil 洁净交回 WP+ResNet 主脑。
+        if !useExactNullWindow,
+           totalCardsInGame >= 23,
+           (outsideTotal <= 12 || (totalCardsInGame >= 25 && outsideTotal >= 17)),
+           evals.allSatisfy({ $0.exactCompletedWorlds == 0 }) {
+            let sortedNeural = evals.sorted { $0.neuralRankScore > $1.neuralRankScore }
+            if let brainBest = sortedNeural.first,
+               sortedNeural.count < 2 || brainBest.neuralRankScore > sortedNeural[1].neuralRankScore + 0.02 {
+                let bType = brainBest.move.handPlay?.handType
+                let isFreeLeadLandlordRiskyBombOrQuad = (roleOfSelf == 0)
+                    && snapshot.isFreeLead
+                    && (bType == .bomb || bType == .rocket || bType == .fourWithTwoSingles || bType == .fourWithTwoPairs)
+                let isSplitting2Airplane = snapshot.isFreeLead
+                    && bType == .airplaneWithSingles
+                    && selfHandCompact[CardRank.two.power] > selfHandCompact.subtracting(CompactMove(candidate: brainBest.move))[CardRank.two.power]
+                let isBombingTeammate = (roleOfSelf != 0)
+                    && (tableCompactMove != nil)
+                    && (lastActorIndex != 0)
+                    && (lastActorIndex != roleOfSelf)
+                    && (bType == .bomb || bType == .rocket)
+                if !isFreeLeadLandlordRiskyBombOrQuad && !isSplitting2Airplane && !isBombingTeammate {
+                    return nil
+                }
+            }
         }
 
         guard let finalChosen = evals.first else { return nil }
@@ -1422,6 +1477,10 @@ final class EndgameExactSolver: @unchecked Sendable {
                 return (turn == 0 ? 100 : -100) * winMult
             }
         }
+        if effLastPlay == nil, let bombDelta = twoStepAbsoluteControlBombDelta(hands: hands, turn: turn) {
+            let winMult = 1 << min(3, effBombs + bombDelta)
+            return (turn == 0 ? 100 : -100) * winMult
+        }
 
         let remPliesKey = UInt8(clamping: max(0, maxPlies - depth))
         let key = BoundedTTKey(
@@ -1453,7 +1512,13 @@ final class EndgameExactSolver: @unchecked Sendable {
             target: effLastPlay,
             teammateJustPlayed: teammateJustPlayed
         )
-        let moves = boundedBranchSubset(allMoves, maxCount: 8)
+        let branchMax: Int = {
+            if depth <= 1 {
+                return (maxPlies >= 10 && ctx.nodeLimit >= 8_000) ? 12 : 8
+            }
+            return (maxPlies >= 10 && ctx.nodeLimit >= 8_000) ? 8 : 4
+        }()
+        let moves = boundedBranchSubset(allMoves, maxCount: branchMax)
 
         var bestVal = isMax ? -2000 : 2000
         let nextTurn = (turn + 1) % 3
@@ -1715,8 +1780,28 @@ final class EndgameExactSolver: @unchecked Sendable {
             var s = 0.0
             if hasRocket(h) { s += 16.0 }
             for p in 0..<13 where h[p] == 4 { s += 13.0 }
-            s += 7.0 * Double(h[14]) + 5.0 * Double(h[13]) + 4.0 * Double(h[12]) + 1.5 * Double(h[11])
+            s += 7.0 * Double(h[14]) + 5.0 * Double(h[13]) + 8.0 * Double(h[12]) + 2.2 * Double(h[11])
             return s
+        }
+
+        func hasTwoStepBombPlusCombo(_ h: CompactHand) -> (hasFinisher: Bool, remHasIsolatedLow: Bool) {
+            for p in 0..<13 where h[p] == 4 && h.total > 4 {
+                var rem = h
+                rem.counts[p] = 0; rem.counts[15] &-= 4
+                if EndgameMoveCodec.classifyWholeHand(rem) != nil {
+                    let lowSingle = rem.total == 1 && (0..<8).contains(where: { rem[$0] == 1 })
+                    return (true, lowSingle && h[12] == 0 && h[13] == 0 && h[14] == 0)
+                }
+            }
+            if h[13] >= 1 && h[14] >= 1 && h.total > 2 {
+                var rem = h
+                rem.counts[13] &-= 1; rem.counts[14] &-= 1; rem.counts[15] &-= 2
+                if EndgameMoveCodec.classifyWholeHand(rem) != nil {
+                    let lowSingle = rem.total == 1 && (0..<8).contains(where: { rem[$0] == 1 })
+                    return (true, lowSingle && h[12] == 0)
+                }
+            }
+            return (false, false)
         }
 
         let h0 = Self.estimateMinHands(hands.0)
@@ -1731,7 +1816,18 @@ final class EndgameExactSolver: @unchecked Sendable {
 
         var adv = 16.0 * Double(fBestHands - h0)
         adv += 0.7 * (llControl - farmerBestControl)
-        adv += 1.5 * Double(min(hands.1.total, hands.2.total) - hands.0.total)
+        adv += 0.7 * Double(min(hands.1.total, hands.2.total) - hands.0.total)
+
+        let twoStep0 = hasTwoStepBombPlusCombo(hands.0)
+        if twoStep0.hasFinisher {
+            adv += twoStep0.remHasIsolatedLow ? 10.0 : 22.0
+        }
+        let twoStep1 = hasTwoStepBombPlusCombo(hands.1)
+        let twoStep2 = hasTwoStepBombPlusCombo(hands.2)
+        if twoStep1.hasFinisher || twoStep2.hasFinisher {
+            let anyClean = (twoStep1.hasFinisher && !twoStep1.remHasIsolatedLow) || (twoStep2.hasFinisher && !twoStep2.remHasIsolatedLow)
+            adv -= anyClean ? 22.0 : 10.0
+        }
 
         if effLastPlay == nil {
             if turn == 0 {

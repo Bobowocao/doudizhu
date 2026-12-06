@@ -735,12 +735,12 @@ final class MissingPlayExclusionEngine {
 
         if let prevPlay = priorPlay,
            let prevSeat = priorPlaySeat,
-           prevSeat != seat,
-           prevPlay.handType != .bomb,
-           prevPlay.handType != .rocket,
-           prevPlay.length == missingCount {
-            // Only bracket same-card-count non-bomb plays to prevent cross-hand-type false clamping.
-            lowerBound = prevPlay
+           prevSeat != seat {
+            let isBombBeatCompatible = (prevPlay.handType == .bomb && (missingCount == 2 || missingCount == 4))
+            let isSameCountNormal = (prevPlay.handType != .bomb && prevPlay.handType != .rocket && prevPlay.length == missingCount)
+            if isBombBeatCompatible || isSameCountNormal {
+                lowerBound = prevPlay
+            }
         }
 
         // Rule 2 & 3 gating: require bounded single-hand count (<= 6 or explicit Rule 2 bracket) and <= 200 candidates.

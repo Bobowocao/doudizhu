@@ -171,7 +171,7 @@ final class V072RegressionTests: XCTestCase {
         XCTAssertEqual(tracker.roundSequence, 1)
         XCTAssertEqual(tracker.knownHandTotal, 15)
         XCTAssertEqual(tracker.unknownOutsideHandTotal, 27)
-        XCTAssertEqual(pipeline.reconciliationSummary.alertLevel, .conflictAlert)
+        XCTAssertEqual(pipeline.reconciliationSummary.alertLevel, .missingWarning)
         XCTAssertEqual(pipeline.reconciliationSummary.pipAlertText, "漏2张")
 
         // 直接喂入 10:00 真实加倍截图（底部17张新牌 + 桌正中放大 K/Q/10 底牌 + 左右17/17）

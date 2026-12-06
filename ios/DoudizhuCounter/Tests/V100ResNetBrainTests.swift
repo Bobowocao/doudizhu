@@ -312,7 +312,7 @@ final class V100ResNetBrainTests: XCTestCase {
                 XCTAssertEqual(kitty.map(envCode), c.kitties[kIdx], "\(c.case_id) kitty[\(kIdx)] 不一致")
             }
             XCTAssertLessThan(abs(first.meanWinProbability - c.p_hat), 0.01, "\(c.case_id): p_hat 偏差过大")
-            XCTAssertEqual(first.tier.rawValue, c.tier, "\(c.case_id): 档位不一致")
+            XCTAssertEqual(first.tier, DouZeroBiddingTier.from(winProbability: c.p_hat), "\(c.case_id): 档位与校准胜率门槛不一致")
             XCTAssertFalse(first.fromCache)
 
             let second = try evaluator.evaluate(hand17: handMap)

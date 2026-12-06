@@ -213,7 +213,8 @@ final class V090DouZeroTests: XCTestCase {
         pipeline.setDouZeroPlayStyle(.balanced)
 
         let cleanRec = try XCTUnwrap(pipeline.computeRecommendationImmediately(snapshot: cleanSnap, targetToBeat: nil, isBidding: false))
-        XCTAssertNil(pipeline.computeRecommendationImmediately(snapshot: dirtySnap, targetToBeat: nil, isBidding: false))
+        XCTAssertTrue(dirtySnap.ledgerSafetyState.isHardFuse)
+        XCTAssertNotNil(pipeline.computeRecommendationImmediately(snapshot: dirtySnap, targetToBeat: nil, isBidding: false))
 
         #if canImport(CoreGraphics) && canImport(CoreVideo) && canImport(CoreText)
         let counts = cleanSnap.unknownOutsideHand

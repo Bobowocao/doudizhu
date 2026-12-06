@@ -279,10 +279,10 @@ final class V201CleanupAuditTests: XCTestCase {
         XCTAssertFalse(fallbackRec.isEndgameSolved)
         XCTAssertTrue(fallbackRec.decisionAudit?.modeLabel.contains("样本不足回退") == true)
 
-        // Case B: [4/6/1/7] (共 11 张, 总独立世界=6) 必须 < 50ms 完成 6/6 全穷举并输出 算杀·单K
-        let self4: [CardRank] = [.king, .seven, .five, .four]
-        let left6: [CardRank] = [.ace, .queen, .jack, .ten, .nine, .eight]
-        let right1: [CardRank] = [.two]
+        // Case B: [4/6/1/7] (共 11 张, 未知池 {Q,J,10,9,9,8,3} 恰含 6 种点数 -> 总独立世界=6) 必须 < 50ms 完成 6/6 全穷举并输出 算杀·单K
+        let self4: [CardRank] = [.king, .five, .five, .five]
+        let left6: [CardRank] = [.queen, .jack, .ten, .nine, .nine, .eight]
+        let right1: [CardRank] = [.three]
         let snap11 = makeSnapshot(
             selfHandCards: self4,
             leftCards: left6,
@@ -299,11 +299,12 @@ final class V201CleanupAuditTests: XCTestCase {
         XCTAssertEqual(res11.completedWorlds, 6)
         XCTAssertEqual(res11.samplingStatusLogText, "穷举完成=6/6组")
         XCTAssertLessThan(res11.elapsedMs, 50.0)
-        XCTAssertNotNil(res11.chosen.move.cards.first)
+        XCTAssertEqual(res11.chosen.move.cards, [.king])
 
         let exactEngine = DouZeroDecisionEngine(provider: DouZeroHybridBrainPolicyProvider.shared, endgameSolver: normalSolver)
         let rec11 = try XCTUnwrap(exactEngine.recommendPlay(snapshot: snap11, targetToBeat: nil, style: .balanced))
         XCTAssertTrue(rec11.isEndgameSolved)
+        XCTAssertEqual(rec11.recommendedCards, [.king])
         XCTAssertEqual(rec11.decisionAudit?.endgameSummary?.totalDistinctWorlds, 6)
     }
 
@@ -553,7 +554,7 @@ final class V201CleanupAuditTests: XCTestCase {
         )
         XCTAssertEqual(outScore1.diagnostic.isSelfActionTurn, true, "检出 .scoreMode(1) 时 isSelfTurn 必须为 true")
         XCTAssertEqual(outScore1.diagnostic.isFreeLeadTurn, false)
-        try await Task.sleep(for: .milliseconds(300))
+        await pipeline.waitForPendingInferenceForTesting()
         XCTAssertEqual(synth.spokenUtterances.count, 1, "首次进入叫分轮次必须触发蓝牙耳机语音播报")
 
         // 同轮同状态下一帧幂等防复读
@@ -571,7 +572,7 @@ final class V201CleanupAuditTests: XCTestCase {
             sourceKind: .appIntent,
             receivedAt: t0.addingTimeInterval(3)
         )
-        try await Task.sleep(for: .milliseconds(300))
+        await pipeline.waitForPendingInferenceForTesting()
         XCTAssertEqual(synth.spokenUtterances.count, 1, "同一叫分阶段重复截屏绝不能复读")
 
         // 切换至双键 .grabMode 同样强制 isSelfTurn=true 并允许状态切换后播报
@@ -591,7 +592,7 @@ final class V201CleanupAuditTests: XCTestCase {
         )
         XCTAssertEqual(outGrab.diagnostic.isSelfActionTurn, true)
         XCTAssertEqual(outGrab.diagnostic.isFreeLeadTurn, false)
-        try await Task.sleep(for: .milliseconds(300))
+        await pipeline.waitForPendingInferenceForTesting()
         XCTAssertGreaterThanOrEqual(synth.spokenUtterances.count, 2)
     }
 }
