@@ -947,7 +947,7 @@ final class EndgameExactSolver: @unchecked Sendable {
                     return lhs.weightedWinRate > rhs.weightedWinRate
                 }
                 let bothHopeless = (lhs.weightedWinRate <= 0.05 && rhs.weightedWinRate <= 0.05)
-                let bothExactWin = (lhs.isExactGuaranteedWin && rhs.isExactGuaranteedWin)
+                let bothExactWin = plan.isExhaustive && (completedWorlds == plan.distinctWorlds) && lhs.isExactGuaranteedWin && rhs.isExactGuaranteedWin
                 if (bothHopeless || bothExactWin), abs(lhs.expectedEV - rhs.expectedEV) > 0.05 {
                     return lhs.expectedEV > rhs.expectedEV
                 }
@@ -979,11 +979,12 @@ final class EndgameExactSolver: @unchecked Sendable {
            evals[brainBestIdx].neuralRankScore > topEval.neuralRankScore + 1e-9 {
             let brainCandidate = evals[brainBestIdx]
             let bType = brainCandidate.move.handPlay?.handType
-            let isFreeLeadRiskyBombOrQuad = snapshot.isFreeLead
+            let isFreeLeadLandlordRiskyBombOrQuad = (roleOfSelf == 0)
+                && snapshot.isFreeLead
                 && (bType == .bomb || bType == .rocket || bType == .fourWithTwoSingles || bType == .fourWithTwoPairs)
             let hasProvenShortTermWin = (topEval.exactWinWorlds > brainCandidate.exactWinWorlds)
                 && (topEval.exactWinWorlds * 2 >= completedWorlds)
-            if !hasProvenShortTermWin && !isFreeLeadRiskyBombOrQuad {
+            if !hasProvenShortTermWin && !isFreeLeadLandlordRiskyBombOrQuad {
                 evals.swapAt(0, brainBestIdx)
             }
         }
