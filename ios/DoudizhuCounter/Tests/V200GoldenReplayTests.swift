@@ -515,9 +515,9 @@ final class V200GoldenReplayTests: XCTestCase {
             .nine, .eight, .seven, .six, .five, .four, .three, .three,
         ])
         let sampleMoves = [
-            PlayRecord(seq: 1, eventId: "e1", player: .selfSeat, cards: [.three, .three], timestamp: Date(), confidence: 1.0, handType: .pair),
-            PlayRecord(seq: 2, eventId: "e2", player: .left, cards: [.four, .four], timestamp: Date(), confidence: 1.0, handType: .pair),
-            PlayRecord(seq: 3, eventId: "e3", player: .right, cards: [.ace, .ace], timestamp: Date(), confidence: 1.0, handType: .pair),
+            DouZeroPlayRecord(seq: 1, seat: .selfSeat, cards: [.three, .three], timestamp: Date()),
+            DouZeroPlayRecord(seq: 2, seat: .left, cards: [.four, .four], timestamp: Date()),
+            DouZeroPlayRecord(seq: 3, seat: .right, cards: [.ace, .ace], timestamp: Date()),
         ]
 
         for i in 1...510 {

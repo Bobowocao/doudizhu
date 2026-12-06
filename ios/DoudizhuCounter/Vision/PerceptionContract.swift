@@ -23,7 +23,7 @@ enum PerceptionSignal<Value: Sendable>: Equatable, Sendable where Value: Equatab
 }
 
 /// 叫地主 / 叫分阶段底部按钮栏模式（由视觉直接判定，零手动开关）。
-enum BiddingUIMode: Equatable, Hashable, Sendable {
+enum BiddingUIMode: Codable, Equatable, Hashable, Sendable {
     /// 亲友房 4 键叫分制：`[不叫] [1分] [2分] [3分]`，记录当前高亮/可点的最低分（1/2/3）
     case scoreMode(minCallableScore: Int)
     /// 匹配场 / 经典 2 键制：`[不叫/不抢] [叫/抢地主]`

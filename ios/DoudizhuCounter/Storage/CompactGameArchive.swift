@@ -32,7 +32,7 @@ struct CompactArchivedRound: Codable, Equatable, Sendable {
         biddingAction: String?,
         landlordSeat: LandlordSeat,
         initialHand: [CardRank: Int],
-        playHistory: [PlayRecord],
+        playHistory: [DouZeroPlayRecord],
         finalDelta: Int,
         outcome: String
     ) -> CompactArchivedRound {
@@ -45,7 +45,7 @@ struct CompactArchivedRound: Codable, Equatable, Sendable {
         }
         let encodedMoves: [String] = playHistory.map { rec in
             let s: String = {
-                switch rec.player {
+                switch rec.seat {
                 case .selfSeat: return "S"
                 case .left: return "L"
                 case .right: return "R"
