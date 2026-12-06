@@ -177,6 +177,8 @@ struct DouZeroEndgameAuditSummary: Equatable, Codable, Sendable {
     let elapsedMs: Double
     let winPercent: Int
     let isExactGuaranteedWin: Bool
+    var isExhaustive: Bool? = nil
+    var expectedEV: Double? = nil
 }
 
 struct DouZeroDecisionAudit: Equatable, Codable, Sendable {
@@ -872,19 +874,26 @@ struct DouZeroDecisionEngine: Sendable {
     func recommendBidding(
         selfHand: [CardRank: Int],
         style: DouZeroPlayStyle = .balanced,
-        missingWarningCount: Int = 0
+        missingWarningCount: Int = 0,
+        biddingUI: BiddingUIMode = .grabMode
     ) -> DouZeroRecommendation? {
         guard selfHand.values.reduce(0, +) == 17 else { return nil }
         let base = provider.evaluateBidding(selfHand: selfHand, style: style)
         let isHybrid = (provider is DouZeroHybridBrainPolicyProvider)
         let isResNet = (provider is DouZeroResNetPolicyProvider)
         let summary = base.biddingSummary
+        let mapped = BiddingDecisionMapper.resolve(
+            winProbability: base.winProbability,
+            hand17: selfHand,
+            biddingUI: biddingUI
+        )
+        let resolvedPrimaryLabel = mapped.primaryLabel
         var candidates: [DouZeroCandidateAudit] = [
             DouZeroCandidateAudit(
-                label: base.primaryLabel,
+                label: resolvedPrimaryLabel,
                 rawScore: base.winProbability,
                 winPercent: base.winPercentInt,
-                isPass: base.primaryLabel == DouZeroBiddingTier.pass.rawValue
+                isPass: resolvedPrimaryLabel == DouZeroBiddingTier.pass.rawValue
             )
         ]
         if let s = summary {
@@ -892,8 +901,10 @@ struct DouZeroDecisionEngine: Sendable {
             candidates.append(DouZeroCandidateAudit(label: "样本最低", rawScore: s.minWinProbability, winPercent: Int((s.minWinProbability * 100).rounded()), isPass: false))
         }
         let lastMoveDesc: String = {
-            guard let s = summary else { return "叫牌阶段(基线回退)" }
-            return "叫牌阶段(\(s.samples)组模拟底牌,期望胜率=\(String(format: "%.1f", s.meanWinProbability * 100))%,seed=\(s.seedHex))"
+            let uiTag = biddingUI.logDescription
+            let constraint = mapped.constraintNote.map { " · \($0)" } ?? ""
+            guard let s = summary else { return "叫牌阶段[\(uiTag)](基线回退)\(constraint)" }
+            return "叫牌阶段[\(uiTag)](\(s.samples)组模拟底牌,期望胜率=\(String(format: "%.1f", s.meanWinProbability * 100))%,牌值=\(mapped.intrinsicScore)分,seed=\(s.seedHex))\(constraint)"
         }()
         let modeLabel: String = {
             if isHybrid {
@@ -912,12 +923,12 @@ struct DouZeroDecisionEngine: Sendable {
             lastMoveDescription: lastMoveDesc,
             zBatchRecent6: [],
             topCandidates: candidates,
-            chosenLabel: base.primaryLabel,
+            chosenLabel: resolvedPrimaryLabel,
             ledgerCounts: "[17/17/17/37]"
         )
         return DouZeroRecommendation(
             kind: base.kind,
-            primaryLabel: base.primaryLabel,
+            primaryLabel: resolvedPrimaryLabel,
             winProbability: base.winProbability,
             style: base.style,
             engineBadge: base.engineBadge,
@@ -1052,7 +1063,7 @@ struct DouZeroDecisionEngine: Sendable {
                     let p = item.isExactGuaranteedWin ? 1.0 : min(0.99, max(0.01, item.weightedWinRate))
                     return DouZeroCandidateScore(
                         move: item.move,
-                        rankScore: item.weightedWinRate,
+                        rankScore: item.compositeScore,
                         displayWinProbability: p,
                         usedFallbackBaseline: false,
                         engineLabel: "\(brainName)+EndgameSolver"
@@ -1060,13 +1071,15 @@ struct DouZeroDecisionEngine: Sendable {
                 }
                 let winPct = egResult.isExactGuaranteedWin
                     ? 100
-                    : Int((min(0.99, max(0.01, bestEg.weightedWinRate)) * 100.0).rounded())
+                    : Int((min(0.99, max(0.0, bestEg.weightedWinRate)) * 100.0).rounded())
                 let egSummary = DouZeroEndgameAuditSummary(
                     brainName: brainName,
                     sampleCount: egResult.completedWorlds,
                     elapsedMs: egResult.elapsedMs,
                     winPercent: winPct,
-                    isExactGuaranteedWin: egResult.isExactGuaranteedWin
+                    isExactGuaranteedWin: egResult.isExactGuaranteedWin,
+                    isExhaustive: egResult.isExhaustive,
+                    expectedEV: bestEg.expectedEV
                 )
                 let chosenPrefix = egResult.isExactGuaranteedWin ? "必胜·" : "算杀·"
                 let alt = egScored.count > 1 ? egScored[1].move.compactLabel : nil
@@ -1258,7 +1271,8 @@ struct DouZeroDecisionEngine: Sendable {
         snapshot: DouZeroStateSnapshot,
         targetToBeat: HandPlay?,
         isBidding: Bool,
-        style: DouZeroPlayStyle
+        style: DouZeroPlayStyle,
+        biddingUI: BiddingUIMode = .grabMode
     ) async -> (recommendation: DouZeroRecommendation?, elapsedMs: Double) {
         let engine = self
         return await Task.detached(priority: .userInitiated) {
@@ -1271,7 +1285,8 @@ struct DouZeroDecisionEngine: Sendable {
                 rec = engine.recommendBidding(
                     selfHand: snapshot.selfHand,
                     style: style,
-                    missingWarningCount: safety.mildMissingCount
+                    missingWarningCount: safety.mildMissingCount,
+                    biddingUI: biddingUI
                 )
             } else {
                 rec = engine.recommendPlay(snapshot: snapshot, targetToBeat: targetToBeat, style: style)

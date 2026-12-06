@@ -81,6 +81,7 @@ struct RawLayoutResult: Sendable {
     var isFreeLeadTurn: Bool = false
     var isCannotBeatVisible: Bool = false
     var selfTurnHitFeatures: [String] = []
+    var biddingUIMode: BiddingUIMode = .waitingPreview
     let normalized: Bool
     let sourceWidth: Int
     let sourceHeight: Int
@@ -171,18 +172,29 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         let hasSelfTable = rawTable.plays.contains {
             $0.seat == .selfSeat && $0.status == "visible" && !$0.cards.isEmpty
         }
+        let validHandCount = rawHand.compactMap(\.rank).count
+        let leftNilOr17 = (opponentCounts.left.count == nil || opponentCounts.left.count == 17)
+        let rightNilOr17 = (opponentCounts.right.count == nil || opponentCounts.right.count == 17)
+        let isStrictSeventeenOpening = (validHandCount == 17)
+            && (opponentCounts.left.count == 17)
+            && (opponentCounts.right.count == 17)
+        let allowScoreModeContext = (validHandCount == 17 || validHandCount == 0) && leftNilOr17 && rightNilOr17
+
         let buttonSignals = scanActionButtonSignals(
             in: calibrated,
             hasOpponentTablePlay: hasOppTable,
             hasSelfTablePlay: hasSelfTable,
             isSettlement: rawTable.status == "settlement",
-            isDoublingKittyEnlarged: (publicKittyResult?.source == .doublingCenterEnlarged)
+            isDoublingKittyEnlarged: (publicKittyResult?.source == .doublingCenterEnlarged),
+            isStrictSeventeenOpening: isStrictSeventeenOpening,
+            allowScoreModeContext: allowScoreModeContext
         )
         let isBiddingOrDoubling = (publicKittyResult?.source == .doublingCenterEnlarged) || buttonSignals.isBiddingOrDoubling
         let isSelfActionTurn = !isBiddingOrDoubling && buttonSignals.isSelfActionTurn
         let isFreeLeadTurn = isSelfActionTurn && buttonSignals.isFreeLead
         let isCannotBeatVisible = buttonSignals.isCannotBeat
         let selfTurnHitFeatures = isBiddingOrDoubling ? [] : buttonSignals.hitFeatures
+        let biddingUIMode = buttonSignals.biddingUIMode
 
         if !normalized {
             return RawLayoutResult(
@@ -196,6 +208,7 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
                 isFreeLeadTurn: isFreeLeadTurn,
                 isCannotBeatVisible: isCannotBeatVisible,
                 selfTurnHitFeatures: selfTurnHitFeatures,
+                biddingUIMode: biddingUIMode,
                 normalized: false,
                 sourceWidth: srcW,
                 sourceHeight: srcH,
@@ -281,6 +294,7 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             isFreeLeadTurn: isFreeLeadTurn,
             isCannotBeatVisible: isCannotBeatVisible,
             selfTurnHitFeatures: selfTurnHitFeatures,
+            biddingUIMode: biddingUIMode,
             normalized: true,
             sourceWidth: srcW,
             sourceHeight: srcH,
@@ -740,6 +754,7 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             isFreeLeadTurn: raw.isFreeLeadTurn,
             isCannotBeatVisible: raw.isCannotBeatVisible,
             selfTurnHitFeatures: raw.selfTurnHitFeatures,
+            biddingUIMode: raw.biddingUIMode,
             visionSourceTag: raw.visionSourceTag,
             coreMLRescueElapsedMs: raw.coreMLRescueElapsedMs,
             coreMLRescueMinConfidence: raw.coreMLRescueMinConfidence
@@ -896,6 +911,118 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         return (finalMerged, didRescue, effectiveMinConf)
     }
 
+    private struct ActionZoneCounts {
+        var brightBlue = 0
+        var dimBlue = 0
+        var blueHint = 0
+        var greenHint = 0
+        var brightYellowOrange = 0
+        var orangeAll = 0
+        var grayPlay = 0
+        var redSuper = 0
+        var crispWhite = 0
+        var greenFelt = 0
+        var alarmGold = 0
+    }
+
+    private static func scanActionZone(in calibrated: BGRImageBuffer, x0: Int, y0: Int, w: Int, h: Int) -> ActionZoneCounts {
+        var counts = ActionZoneCounts()
+        let maxY = min(calibrated.height, y0 + h)
+        let maxX = min(calibrated.width, x0 + w)
+        guard x0 < maxX, y0 < maxY else { return counts }
+        for y in stride(from: y0, to: maxY, by: 2) {
+            let rowOff = y * calibrated.width
+            for x in stride(from: x0, to: maxX, by: 2) {
+                let p = (rowOff + x) * 3
+                let b = Int(calibrated.bytes[p])
+                let g = Int(calibrated.bytes[p + 1])
+                let r = Int(calibrated.bytes[p + 2])
+                let maxC = max(r, max(g, b))
+                let minC = min(r, min(g, b))
+
+                if b >= 180 && (b - r) >= 60 && g <= 185 {
+                    counts.brightBlue += 1
+                } else if b >= 115 && b < 185 && (b - r) >= 22 && (b - g) >= 12 && r >= 60 && r <= 145 {
+                    counts.dimBlue += 1
+                } else if g >= 125 && (g - r) >= 35 && (g - b) >= 15 && r <= 110 {
+                    counts.greenHint += 1
+                }
+
+                if b >= 175 && g >= 125 && (b - r) >= 50 && (b - g) <= 75 {
+                    counts.blueHint += 1
+                }
+
+                if (r >= 185 && g >= 145 && b <= 110 && (r - b) >= 75)
+                    || (r >= 195 && g >= 115 && (r - b) >= 95) {
+                    counts.brightYellowOrange += 1
+                    counts.orangeAll += 1
+                } else if r >= 125 && r < 205 && g >= 75 && g <= 155 && b <= 95 && (r - b) >= 45 && (r - g) >= 20 {
+                    counts.orangeAll += 1
+                }
+
+                if r >= 95 && r <= 188 && g >= 95 && g <= 188 && b >= 95 && b <= 188 && (maxC - minC) <= 35 {
+                    counts.grayPlay += 1
+                }
+
+                if r >= 165 && (r - g) >= 60 && (r - b) >= 65 && g <= 125 {
+                    counts.redSuper += 1
+                }
+
+                if r >= 210 && g >= 210 && b >= 210 {
+                    counts.crispWhite += 1
+                }
+                if g >= 90 && (g - r) >= 15 && r < 100 {
+                    counts.greenFelt += 1
+                }
+                if r >= 175 && g >= 140 && b <= 115 && (r - b) >= 55 {
+                    counts.alarmGold += 1
+                }
+            }
+        }
+        return counts
+    }
+
+    /// 独立检测亲友房 4 键叫分胶囊栏 `[不叫] [1分] [2分] [3分]` 与置灰状态（供生产与单测共用）。
+    internal static func detectBiddingUIMode(in calibrated: BGRImageBuffer) -> BiddingUIMode {
+        let center = scanActionZone(in: calibrated, x0: 1120, y0: 495, w: 360, h: 115)
+        let midGreen = scanActionZone(in: calibrated, x0: 1180, y0: 495, w: 370, h: 115)
+        let left = scanActionZone(in: calibrated, x0: 590, y0: 495, w: 385, h: 115)
+        let right = scanActionZone(in: calibrated, x0: 1585, y0: 495, w: 380, h: 115)
+
+        if center.redSuper < 1200 && midGreen.greenHint < 1200 {
+            let slot0 = scanActionZone(in: calibrated, x0: 545, y0: 495, w: 320, h: 115)
+            let slot1 = scanActionZone(in: calibrated, x0: 915, y0: 495, w: 320, h: 115)
+            let slot2 = scanActionZone(in: calibrated, x0: 1285, y0: 495, w: 320, h: 115)
+            let slot3 = scanActionZone(in: calibrated, x0: 1655, y0: 495, w: 320, h: 115)
+
+            let s0Blue = (slot0.brightBlue + slot0.dimBlue) >= 1400
+            let s3Orange = (slot3.orangeAll + slot3.alarmGold) >= 1200
+            let s1Orange = slot1.orangeAll + slot1.alarmGold
+            let s2Orange = slot2.orangeAll + slot2.alarmGold
+            let s1Capsule = s1Orange >= 1100 || slot1.grayPlay >= 1400
+            let s2Capsule = s2Orange >= 1100 || slot2.grayPlay >= 1400
+
+            if s0Blue && s3Orange && s1Capsule && s2Capsule {
+                if s1Orange >= 1100 && s1Orange > slot1.grayPlay {
+                    return .scoreMode(minCallableScore: 1)
+                } else if s2Orange >= 1100 && s2Orange > slot2.grayPlay {
+                    return .scoreMode(minCallableScore: 2)
+                } else {
+                    return .scoreMode(minCallableScore: 3)
+                }
+            }
+        }
+
+        let leftBlueTotal = left.brightBlue + left.dimBlue
+        let rightOrangeTotal = right.orangeAll + right.redSuper
+        if leftBlueTotal >= 2000 && rightOrangeTotal >= 1500 && midGreen.greenHint < 1200 {
+            if center.redSuper >= 1500 || (midGreen.blueHint < 900 && center.grayPlay < 900 && center.greenFelt >= 1200) {
+                return .grabMode
+            }
+        }
+        return .waitingPreview
+    }
+
     /// Multi-feature parallel turn-state detector calibrated on 2556x1179 iPhone 15 screenshots across 4 turn states
     /// and 3 Wélé action-bar layouts:
     /// - 3-button layout (不出 + 提示 + 出牌[亮黄/亮橙/暗橙褐/置灰])
@@ -907,77 +1034,12 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         hasOpponentTablePlay: Bool,
         hasSelfTablePlay: Bool,
         isSettlement: Bool,
-        isDoublingKittyEnlarged: Bool
-    ) -> (isBiddingOrDoubling: Bool, isSelfActionTurn: Bool, isFreeLead: Bool, isCannotBeat: Bool, hitFeatures: [String]) {
-        struct ZoneCounts {
-            var brightBlue = 0
-            var dimBlue = 0
-            var blueHint = 0
-            var greenHint = 0
-            var brightYellowOrange = 0
-            var orangeAll = 0
-            var grayPlay = 0
-            var redSuper = 0
-            var crispWhite = 0
-            var greenFelt = 0
-            var alarmGold = 0
-        }
-
-        func scanZone(x0: Int, y0: Int, w: Int, h: Int) -> ZoneCounts {
-            var counts = ZoneCounts()
-            let maxY = min(calibrated.height, y0 + h)
-            let maxX = min(calibrated.width, x0 + w)
-            guard x0 < maxX, y0 < maxY else { return counts }
-            for y in stride(from: y0, to: maxY, by: 2) {
-                let rowOff = y * calibrated.width
-                for x in stride(from: x0, to: maxX, by: 2) {
-                    let p = (rowOff + x) * 3
-                    let b = Int(calibrated.bytes[p])
-                    let g = Int(calibrated.bytes[p + 1])
-                    let r = Int(calibrated.bytes[p + 2])
-                    let maxC = max(r, max(g, b))
-                    let minC = min(r, min(g, b))
-
-                    if b >= 180 && (b - r) >= 60 && g <= 185 {
-                        counts.brightBlue += 1
-                    } else if b >= 115 && b < 185 && (b - r) >= 22 && (b - g) >= 12 && r >= 60 && r <= 145 {
-                        counts.dimBlue += 1
-                    } else if g >= 125 && (g - r) >= 35 && (g - b) >= 15 && r <= 110 {
-                        counts.greenHint += 1
-                    }
-
-                    if b >= 175 && g >= 125 && (b - r) >= 50 && (b - g) <= 75 {
-                        counts.blueHint += 1
-                    }
-
-                    if (r >= 185 && g >= 145 && b <= 110 && (r - b) >= 75)
-                        || (r >= 195 && g >= 115 && (r - b) >= 95) {
-                        counts.brightYellowOrange += 1
-                        counts.orangeAll += 1
-                    } else if r >= 125 && r < 205 && g >= 75 && g <= 155 && b <= 95 && (r - b) >= 45 && (r - g) >= 20 {
-                        counts.orangeAll += 1
-                    }
-
-                    if r >= 95 && r <= 188 && g >= 95 && g <= 188 && b >= 95 && b <= 188 && (maxC - minC) <= 35 {
-                        counts.grayPlay += 1
-                    }
-
-                    if r >= 165 && (r - g) >= 60 && (r - b) >= 65 && g <= 125 {
-                        counts.redSuper += 1
-                    }
-
-                    if r >= 210 && g >= 210 && b >= 210 {
-                        counts.crispWhite += 1
-                    }
-                    if g >= 90 && (g - r) >= 15 && r < 100 {
-                        counts.greenFelt += 1
-                    }
-                    if r >= 175 && g >= 140 && b <= 115 && (r - b) >= 55 {
-                        counts.alarmGold += 1
-                    }
-                }
-            }
-            return counts
+        isDoublingKittyEnlarged: Bool,
+        isStrictSeventeenOpening: Bool = false,
+        allowScoreModeContext: Bool = false
+    ) -> (isBiddingOrDoubling: Bool, isSelfActionTurn: Bool, isFreeLead: Bool, isCannotBeat: Bool, hitFeatures: [String], biddingUIMode: BiddingUIMode) {
+        func scanZone(x0: Int, y0: Int, w: Int, h: Int) -> ActionZoneCounts {
+            Self.scanActionZone(in: calibrated, x0: x0, y0: y0, w: w, h: h)
         }
 
         // Standard 3-button / bidding / cannot-beat calibrated zones
@@ -1001,7 +1063,16 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             && (midGreen.greenHint < 400)
             && (rightPlayTotal < 800)
 
-        let isBidding = isDoublingKittyEnlarged || (
+        // 亲友房 4 键叫分制检测（严格限定开局 0/17 张且对手角标未落到非 17 局中）
+        var scoreModeDetected: BiddingUIMode? = nil
+        if allowScoreModeContext && !isCannotBeat && !isSettlement && !hasOpponentTablePlay && !hasSelfTablePlay && !isDoublingKittyEnlarged {
+            let ui = Self.detectBiddingUIMode(in: calibrated)
+            if case .scoreMode = ui {
+                scoreModeDetected = ui
+            }
+        }
+
+        let isClassicBiddingOrDoubling = isDoublingKittyEnlarged || (
             !isCannotBeat
             && !isSettlement
             && !hasOpponentTablePlay
@@ -1010,9 +1081,30 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             && (midGreen.greenHint < 1200)
             && (center.redSuper >= 1500)
         )
+        let isCasualTwoButtonGrab = isStrictSeventeenOpening
+            && !isCannotBeat
+            && !isSettlement
+            && !hasOpponentTablePlay
+            && !hasSelfTablePlay
+            && (leftBlueTotal >= 2000)
+            && (rightOrangeTotal >= 1500)
+            && (midGreen.greenHint < 900)
+            && (midGreen.blueHint < 900)
+            && (center.grayPlay < 900)
+            && (center.greenFelt >= 1200)
+        let isBidding = (scoreModeDetected != nil) || isClassicBiddingOrDoubling || isCasualTwoButtonGrab
+        let detectedBiddingMode: BiddingUIMode = {
+            if let scoreModeDetected {
+                return scoreModeDetected
+            }
+            if isClassicBiddingOrDoubling || isCasualTwoButtonGrab {
+                return .grabMode
+            }
+            return .waitingPreview
+        }()
 
         if isSettlement || isCannotBeat || isBidding {
-            return (isBidding, false, false, isCannotBeat, [])
+            return (isBidding, false, false, isCannotBeat, [], detectedBiddingMode)
         }
 
         // Parallel self-turn feature evaluation across all 3 button layouts + gray/yellow play + clock fallback
@@ -1068,7 +1160,7 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             && !isIsolatedWeakSingleButton
             && (isLeftPassDisabled || isCenteredFreeLead || hitFeatures.count >= 2)
 
-        return (false, isSelfTurn, isFreeLead, false, hitFeatures)
+        return (false, isSelfTurn, isFreeLead, false, hitFeatures, .waitingPreview)
     }
 
     private func hasRightRedEnvelopeOverlay(image: BGRImageBuffer, groupBox: IntRect) -> Bool {

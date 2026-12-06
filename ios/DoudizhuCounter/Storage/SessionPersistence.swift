@@ -90,11 +90,11 @@ enum SessionPersistence {
     static let defaultMaxIdleAgeSeconds: TimeInterval = 15 * 60
 
     static var currentAppVersion: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.2.2"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.0.0"
     }
 
     static var currentAppBuild: String {
-        (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "33"
+        (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "40"
     }
 
     static var sessionFileURL: URL? {

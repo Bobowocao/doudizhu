@@ -344,6 +344,12 @@ final class VoiceAdvisorEngine: ObservableObject {
                     return DouZeroBiddingTier.callNoGrab.spokenText
                 case DouZeroBiddingTier.mustGrab.rawValue, DouZeroBiddingTier.mustGrab.visualLabel, "叫地主":
                     return DouZeroBiddingTier.mustGrab.spokenText
+                case "叫1分":
+                    return "叫一分"
+                case "叫2分":
+                    return "叫二分"
+                case "叫3分":
+                    return "叫三分"
                 default:
                     return rec.primaryLabel == "不叫" ? "不叫" : DouZeroBiddingTier.mustGrab.spokenText
                 }

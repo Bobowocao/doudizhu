@@ -101,6 +101,7 @@ struct ScreenshotRecognitionReport: Codable, Sendable {
     var isFreeLeadTurn: Bool = false
     var isCannotBeatVisible: Bool = false
     var selfTurnHitFeatures: [String] = []
+    var biddingUIMode: BiddingUIMode = .waitingPreview
     var visionSourceTag: String = "[Vision:Template]"
     var coreMLRescueElapsedMs: Double? = nil
     var coreMLRescueMinConfidence: Double? = nil
@@ -136,6 +137,7 @@ struct ScreenshotRecognitionReport: Codable, Sendable {
         isFreeLeadTurn: Bool = false,
         isCannotBeatVisible: Bool = false,
         selfTurnHitFeatures: [String] = [],
+        biddingUIMode: BiddingUIMode = .waitingPreview,
         visionSourceTag: String = "[Vision:Template]",
         coreMLRescueElapsedMs: Double? = nil,
         coreMLRescueMinConfidence: Double? = nil
@@ -170,6 +172,7 @@ struct ScreenshotRecognitionReport: Codable, Sendable {
         self.isFreeLeadTurn = isFreeLeadTurn
         self.isCannotBeatVisible = isCannotBeatVisible
         self.selfTurnHitFeatures = selfTurnHitFeatures
+        self.biddingUIMode = biddingUIMode
         self.visionSourceTag = visionSourceTag
         self.coreMLRescueElapsedMs = coreMLRescueElapsedMs
         self.coreMLRescueMinConfidence = coreMLRescueMinConfidence

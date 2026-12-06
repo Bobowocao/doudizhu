@@ -315,7 +315,7 @@ final class EndgameExactSolverTests: XCTestCase {
         XCTAssertTrue(formattedLog.contains("[大脑=\(egSummary.brainName) + 残局算杀, 采样=\(egSummary.sampleCount)组, 耗时="), formattedLog)
         XCTAssertTrue(formattedLog.contains("ms, 算杀胜率=100%]"), formattedLog)
 
-        // Dirty-ledger hard fuse: must disable endgame solver completely
+        // Dirty-ledger over-tolerance (>= 5 missing): must disable endgame solver completely
         let dirtySnap = makeSnapshotFromWorld(
             hands: q10Hands,
             turn: 1,
@@ -323,7 +323,7 @@ final class EndgameExactSolverTests: XCTestCase {
             lastPlayCards: [],
             publicKitty: [.two, .ace],
             isLedgerClean: false,
-            reconciliationDelta: 1,
+            reconciliationDelta: 5,
             hasLedgerConflict: false
         )
         let dirtyCands = LegalMoveGenerator.generate(handCounts: dirtySnap.selfHand, targetToBeat: nil)
@@ -645,24 +645,46 @@ final class EndgameExactSolverTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(maxBoost / minPlain, 1.8, "少牌冲刺对手持有顶张控制牌的采样权重必须显著上调")
         }
 
-        // 验证局 4 15:24:20（8/17/15 共 32 张外牌）被门控拦截，不白跑 227ms 超时
-        let r4Outside: [CardRank] = [
-            .bigJoker, .smallJoker, .two, .two, .two,
-            .ace, .ace, .ace, .ace, .king, .king, .king, .king,
-            .queen, .queen, .queen, .queen, .jack, .jack, .jack, .jack,
-            .ten, .ten, .ten, .ten, .nine, .nine, .eight, .eight, .seven, .six, .five,
-        ]
-        let r4Snap = DouZeroStateSnapshot(
+        // 验证 24 张外牌边界放行（[8/12/12/24] 激活）与 [10/15/15/30]（self>9 && minOpp>6 && out>24）跳过门控
+        let out24: [CardRank] = Array(r4SnapOutsidePrefix(24))
+        let engage24Snap = DouZeroStateSnapshot(
             roundSequence: 4,
-            roundId: "v121-r4-152420",
+            roundId: "v200-r4-out24",
             selfHand: LegalMoveGenerator.countMap(from: [.eight, .seven, .six, .five, .four, .four, .three, .three]),
             selfHandCards: [.eight, .seven, .six, .five, .four, .four, .three, .three],
             landlordSeat: .leftOpponent,
             selfRole: .landlordDownriver,
             publicKittyCards: [],
             landlordGuaranteedKitty: [],
-            unknownOutsideHand: LegalMoveGenerator.countMap(from: r4Outside),
-            leftRemainingCount: 17,
+            unknownOutsideHand: LegalMoveGenerator.countMap(from: out24),
+            leftRemainingCount: 12,
+            rightRemainingCount: 12,
+            playHistory: [],
+            lastValidPlay: nil,
+            isLedgerClean: true,
+            isFreeLead: true
+        )
+        let engage24Cands = LegalMoveGenerator.generate(handCounts: engage24Snap.selfHand, targetToBeat: nil)
+        XCTAssertTrue(solver.shouldEngage(snapshot: engage24Snap, targetToBeat: nil, candidates: engage24Cands), "外牌<=24张应接管算杀")
+
+        let out30: [CardRank] = [
+            .bigJoker, .smallJoker, .two, .two, .two,
+            .ace, .ace, .ace, .ace, .king, .king, .king, .king,
+            .queen, .queen, .queen, .queen, .jack, .jack, .jack, .jack,
+            .ten, .ten, .ten, .ten, .nine, .nine, .eight, .eight, .seven,
+        ]
+        let r4Hand10: [CardRank] = [.six, .six, .five, .five, .four, .four, .three, .three, .three, .three]
+        let r4Snap = DouZeroStateSnapshot(
+            roundSequence: 4,
+            roundId: "v200-r4-10-15-15-30",
+            selfHand: LegalMoveGenerator.countMap(from: r4Hand10),
+            selfHandCards: r4Hand10,
+            landlordSeat: .leftOpponent,
+            selfRole: .landlordDownriver,
+            publicKittyCards: [],
+            landlordGuaranteedKitty: [],
+            unknownOutsideHand: LegalMoveGenerator.countMap(from: out30),
+            leftRemainingCount: 15,
             rightRemainingCount: 15,
             playHistory: [],
             lastValidPlay: nil,
@@ -670,6 +692,16 @@ final class EndgameExactSolverTests: XCTestCase {
             isFreeLead: true
         )
         let r4Cands = LegalMoveGenerator.generate(handCounts: r4Snap.selfHand, targetToBeat: nil)
-        XCTAssertFalse(solver.shouldEngage(snapshot: r4Snap, targetToBeat: nil, candidates: r4Cands), "外边未知余牌 > 22 张时严禁触发残局算杀")
+        XCTAssertFalse(solver.shouldEngage(snapshot: r4Snap, targetToBeat: nil, candidates: r4Cands), "非残局 [10/15/15/30] 必须交给 WP+ResNet 主脑")
+    }
+
+    private func r4SnapOutsidePrefix(_ count: Int) -> [CardRank] {
+        let base: [CardRank] = [
+            .bigJoker, .smallJoker, .two, .two, .two,
+            .ace, .ace, .ace, .ace, .king, .king, .king, .king,
+            .queen, .queen, .queen, .queen, .jack, .jack, .jack, .jack,
+            .ten, .ten, .ten, .ten, .nine, .nine, .eight, .eight, .seven, .six, .five,
+        ]
+        return Array(base.prefix(count))
     }
 }

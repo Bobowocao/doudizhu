@@ -15,6 +15,14 @@ private struct ForensicLogShareItem: Transferable {
     }
 }
 
+private struct CompactGameArchiveShareItem: Transferable {
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .plainText) { _ in
+            Data(CompactGameArchiveStore.shared.exportJSONLText().text.utf8)
+        }
+    }
+}
+
 struct ContentView: View {
     @ObservedObject var tracker: GameTrackerState
     @ObservedObject var pipeline: AutoFramePipeline
@@ -738,6 +746,61 @@ struct ContentView: View {
                     .transition(.opacity)
             }
 
+            HStack(spacing: 12) {
+                Button {
+                    let light = UIImpactFeedbackGenerator(style: .light)
+                    light.impactOccurred()
+                    let exported = CompactGameArchiveStore.shared.exportJSONLText()
+                    UIPasteboard.general.string = exported.text
+                    let msg = exported.count > 0
+                        ? "已复制 \(exported.count) 局历史牌谱（JSONL）"
+                        : "暂无历史牌谱归档"
+                    forensicCopyNotice = msg
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        if forensicCopyNotice == msg {
+                            forensicCopyNotice = nil
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "tray.full")
+                        Text("复制历史牌谱")
+                    }
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundStyle(Color.white.opacity(0.68))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 34)
+                    .background(Color.white.opacity(0.05))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9)
+                            .stroke(Color.white.opacity(0.07), lineWidth: 1)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                }
+                .buttonStyle(.plain)
+
+                ShareLink(
+                    item: CompactGameArchiveShareItem(),
+                    preview: SharePreview("斗地主紧凑历史牌谱.jsonl")
+                ) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "square.and.arrow.up.on.square")
+                        Text("导出牌谱")
+                    }
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundStyle(Color.white.opacity(0.68))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 34)
+                    .background(Color.white.opacity(0.05))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9)
+                            .stroke(Color.white.opacity(0.07), lineWidth: 1)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                }
+                .buttonStyle(.plain)
+            }
+
             HStack(spacing: 10) {
                 Toggle(isOn: Binding(
                     get: { calculator.autoLockOnBackground },
@@ -777,7 +840,7 @@ struct ContentView: View {
     // 隐蔽排错后门：页面最底部版本号连续轻点 5 次弹出 SettingsView
     @ViewBuilder
     private var hiddenVersionTrigger: some View {
-        Text("v1.2.2")
+        Text("v2.0.0")
             .font(.system(size: 11, weight: .regular, design: .monospaced))
             .foregroundStyle(Color.white.opacity(0.18))
             .padding(.top, 6)

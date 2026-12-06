@@ -1064,9 +1064,16 @@ final class MissingPlayExclusionEngine {
                         didMutate = true
                         changed = true
                     } else {
-                        mysteries[idx].status = .conflict
-                        mysteries[idx].conflictReason = tracker.anomalies.last?.detail ?? "唯一解扣牌触发54张守恒拦截，已安全熔断"
-                        ruleHits.append("三态C(守恒熔断)")
+                        if mysteries[idx].missingCount >= 2 {
+                            mysteries[idx].status = .opaque
+                            mysteries[idx].singleHandVerified = false
+                            mysteries[idx].conflictReason = nil
+                            ruleHits.append("安全降级(opaque): 守恒拦截多张漏牌不熔断")
+                        } else {
+                            mysteries[idx].status = .conflict
+                            mysteries[idx].conflictReason = tracker.anomalies.last?.detail ?? "唯一解扣牌触发54张守恒拦截，已安全熔断"
+                            ruleHits.append("三态C(守恒熔断)")
+                        }
                         changed = true
                     }
                 }

@@ -58,6 +58,22 @@ struct CompactHand: Equatable, Hashable, Sendable {
         return copy
     }
 
+    @inline(__always)
+    func adding(rank: CardRank) -> CompactHand {
+        var copy = self
+        copy.counts[rank.power] &+= 1
+        copy.counts[15] &+= 1
+        return copy
+    }
+
+    @inline(__always)
+    func adding(power: Int, count: Int) -> CompactHand {
+        var copy = self
+        copy.counts[power] &+= UInt8(count)
+        copy.counts[15] &+= UInt8(count)
+        return copy
+    }
+
     func toCardRanks() -> [CardRank] {
         var out: [CardRank] = []
         out.reserveCapacity(total)
@@ -249,6 +265,28 @@ private enum EndgameMoveCodec {
             }
             if ok && runCount == k && runStart >= 0 {
                 return CompactMove(handType: .doubleStraight, mainPower: UInt8(runStart), sequenceLength: UInt8(k), length: UInt8(n), cards: c)
+            }
+        }
+        // O(15) Fast check for 4-with-2 singles (n == 6) & 4-with-2 pairs (n == 8)
+        if n == 6 || n == 8 {
+            var quad = -1
+            for p in 0..<13 where c[p] == 4 { quad = p; break }
+            if quad >= 0 {
+                if n == 6 {
+                    // Any remaining 2 cards (including a pair) form legal fourWithTwoSingles
+                    return CompactMove(handType: .fourWithTwoSingles, mainPower: UInt8(quad), sequenceLength: 1, length: 6, cards: c)
+                } else {
+                    var pairCount = 0
+                    var valid = true
+                    for p in 0..<15 where p != quad && c[p] > 0 {
+                        if c[p] == 2 { pairCount += 1 }
+                        else if c[p] == 4 { pairCount += 2 }
+                        else { valid = false; break }
+                    }
+                    if valid && pairCount == 2 {
+                        return CompactMove(handType: .fourWithTwoPairs, mainPower: UInt8(quad), sequenceLength: 1, length: 8, cards: c)
+                    }
+                }
             }
         }
         // Fallback for rare 1-hand combos (6..20 cards: airplane, 4+2, etc.)
@@ -543,6 +581,8 @@ struct EndgameCandidateEval: Equatable, Sendable {
     let exactWinWorlds: Int
     let completedWorlds: Int
     let isExactGuaranteedWin: Bool
+    var expectedEV: Double = 0.0
+    var compositeScore: Double = 0.0
 }
 
 struct EndgameSolveResult: Equatable, Sendable {
@@ -553,6 +593,9 @@ struct EndgameSolveResult: Equatable, Sendable {
     let elapsedMs: Double
     let isExactGuaranteedWin: Bool
     let timedOut: Bool
+    var isExhaustive: Bool = false
+    var unaccountedDiff: Int = 0
+    var distinctWorlds: Int = 0
 }
 
 // MARK: - Exact Alpha-Beta Solver with Single-World Zobrist TT
@@ -564,9 +607,9 @@ final class EndgameExactSolver: @unchecked Sendable {
     let maxRootMoves: Int
 
     init(
-        defaultTimeBudgetMs: Double = 220.0,
-        defaultTargetSamples: Int = 24,
-        minValidSamples: Int = 6,
+        defaultTimeBudgetMs: Double = 240.0,
+        defaultTargetSamples: Int = 5_000,
+        minValidSamples: Int = 24,
         maxRootMoves: Int = 18
     ) {
         self.defaultTimeBudgetMs = defaultTimeBudgetMs
@@ -575,15 +618,14 @@ final class EndgameExactSolver: @unchecked Sendable {
         self.maxRootMoves = maxRootMoves
     }
 
-    /// Strict engagement gate: clean ledger, known roles & counts, and genuine endgame density.
+    /// v2.0.0 统一残局/中后盘边界：`0...4` 张未归档漏牌下，只要外边总余牌 `<= 24` 或 己方 `<= 9` 或 任一对手 `<= 6` 即无缝接管。
     func shouldEngage(
         snapshot: DouZeroStateSnapshot,
         targetToBeat: HandPlay?,
         candidates: [DouZeroCandidateMove]
     ) -> Bool {
-        guard snapshot.isLedgerClean,
-              (snapshot.reconciliationDelta ?? 0) == 0,
-              !snapshot.hasLedgerConflict,
+        _ = targetToBeat
+        guard !snapshot.hasLedgerConflict,
               snapshot.landlordSeat != .unknown,
               candidates.count >= 2 else {
             return false
@@ -597,13 +639,17 @@ final class EndgameExactSolver: @unchecked Sendable {
             return false
         }
         let outsideTotal = snapshot.unknownOutsideHand.values.reduce(0, +)
-        guard leftCount + rightCount == outsideTotal else {
+        let diff = outsideTotal - (leftCount + rightCount)
+        guard (0...4).contains(diff) else {
+            return false
+        }
+        if let recDelta = snapshot.reconciliationDelta, !(0...4).contains(recDelta) {
             return false
         }
 
-        if outsideTotal <= 20 { return true }
-        if min(leftCount, rightCount) <= 6 && selfTotal <= 12 && outsideTotal <= 22 { return true }
-        if selfTotal <= 8 && outsideTotal <= 22 && (targetToBeat == nil || candidates.count >= 2) { return true }
+        if outsideTotal <= 24 { return true }
+        if selfTotal <= 9 { return true }
+        if min(leftCount, rightCount) <= 6 { return true }
         return false
     }
 
@@ -628,7 +674,10 @@ final class EndgameExactSolver: @unchecked Sendable {
         let deadline = t0 + budgetSec
 
         let outsideTotal = leftCount + rightCount
-        let targetWorlds = targetSamplesOverride ?? (outsideTotal <= 14 ? max(defaultTargetSamples, 32) : defaultTargetSamples)
+        let selfHandCompact = CompactHand(rankMap: snapshot.selfHand)
+        let totalCardsInGame = selfHandCompact.total + outsideTotal
+        let defaultRequested = totalCardsInGame <= 22 ? defaultTargetSamples : min(defaultTargetSamples, 1_200)
+        let targetWorlds = targetSamplesOverride ?? defaultRequested
         let roleOfSelf = Self.roleIndex(DouZeroModelRole.from(selfRole: snapshot.selfRole))
 
         // Build deterministic score map from main neural brain
@@ -659,9 +708,8 @@ final class EndgameExactSolver: @unchecked Sendable {
             return Self.roleIndex(DouZeroResNetFeatureBuilder.roleOfSeat(lastSeat, selfRole: snapshot.selfRole))
         }()
 
-        // Build constrained PIMC worlds (hard kitty-to-landlord constraint + soft pass attenuation)
-        let selfHandCompact = CompactHand(rankMap: snapshot.selfHand)
-        let worlds = sampleConstrainedWorlds(
+        // Build posterior sampling plan (exact <= 1000 distinct worlds when 0 missing; stratified bomb-clumped otherwise)
+        let plan = EvidencePosteriorSampler.generateSamplingPlan(
             snapshot: snapshot,
             selfHand: selfHandCompact,
             selfRoleIndex: roleOfSelf,
@@ -669,11 +717,13 @@ final class EndgameExactSolver: @unchecked Sendable {
             rightCount: rightCount,
             sampleCount: targetWorlds
         )
+        let worlds = plan.worlds
         guard !worlds.isEmpty else { return nil }
 
         // Accumulators per root candidate
         struct Acc {
             var weightedWins: Double = 0
+            var weightedEVSum: Double = 0
             var totalWeight: Double = 0
             var winWorlds: Int = 0
             var exactWinWorlds: Int = 0
@@ -682,8 +732,9 @@ final class EndgameExactSolver: @unchecked Sendable {
         var accs = [Acc](repeating: Acc(), count: rootCandidates.count)
         var completedWorlds = 0
         var timedOut = false
-        let totalCardsInGame = selfHandCompact.total + outsideTotal
-        let maxNodesPerWorld = totalCardsInGame <= 16 ? 120_000 : (totalCardsInGame <= 22 ? 55_000 : 28_000)
+        let isBoundedMode = totalCardsInGame > 22
+        let maxPlies = isBoundedMode ? (totalCardsInGame <= 30 ? 10 : 8) : 64
+        let maxNodesPerWorld = totalCardsInGame <= 16 ? 120_000 : (totalCardsInGame <= 22 ? 55_000 : 6_000)
 
         var tt = [TTKey: TTEntry](minimumCapacity: 1024)
         tt.reserveCapacity(4096)
@@ -696,9 +747,13 @@ final class EndgameExactSolver: @unchecked Sendable {
 
             var worldAborted = false
             var worldWins = [Bool](repeating: false, count: rootCandidates.count)
+            var worldEVs = [Double](repeating: 0.0, count: rootCandidates.count)
             var worldExacts = [Bool](repeating: true, count: rootCandidates.count)
             tt.removeAll(keepingCapacity: true)
             var ctx = SearchContext(deadline: deadline, nodeLimit: maxNodesPerWorld)
+            let worldHasBaseBombs = EvidencePosteriorSampler.hasBombOrRocket(world.landlordHand)
+                || EvidencePosteriorSampler.hasBombOrRocket(world.downHand)
+                || EvidencePosteriorSampler.hasBombOrRocket(world.upHand)
 
             for (idx, rootItem) in rootCandidates.enumerated() {
                 if CFAbsoluteTimeGetCurrent() >= deadline {
@@ -707,13 +762,15 @@ final class EndgameExactSolver: @unchecked Sendable {
                     break
                 }
                 let cm = rootItem.compact
+                let rootBombCount: UInt8 = (cm.handType == .bomb || cm.handType == .rocket) ? 1 : 0
                 var hands = (world.landlordHand, world.downHand, world.upHand)
                 let selfAfter = selfHandCompact.subtracting(cm)
                 Self.setHand(&hands, index: roleOfSelf, to: selfAfter)
 
-                // Immediate self emptying win
+                // Immediate self emptying win (multiplier = 2 if bomb/rocket)
                 if selfAfter.total == 0 {
                     worldWins[idx] = true
+                    worldEVs[idx] = rootBombCount > 0 ? 2.0 : 1.0
                     worldExacts[idx] = true
                     continue
                 }
@@ -726,14 +783,17 @@ final class EndgameExactSolver: @unchecked Sendable {
                 ctx.aborted = false
                 ctx.truncatedByNodes = false
 
-                // Evaluate landlord win (+1) vs farmer win (-1) in zero-sum null window [-1, +1]
+                let boundAbs = worldHasBaseBombs ? 800 : 100
                 let score = alphaBeta(
                     hands: hands,
                     turn: nextTurn,
                     lastActor: nextLastActor,
                     lastPlay: nextLastPlay,
-                    alpha: -1,
-                    beta: 1,
+                    bombCount: rootBombCount,
+                    depth: 1,
+                    maxPlies: maxPlies,
+                    alpha: -boundAbs,
+                    beta: boundAbs,
                     tt: &tt,
                     ctx: &ctx
                 )
@@ -743,8 +803,10 @@ final class EndgameExactSolver: @unchecked Sendable {
                     break
                 }
                 let selfWon: Bool = (roleOfSelf == 0) ? (score > 0) : (score < 0)
+                let selfEV: Double = (roleOfSelf == 0 ? Double(score) : Double(-score)) / 100.0
                 worldWins[idx] = selfWon
-                worldExacts[idx] = !ctx.truncatedByNodes
+                worldEVs[idx] = selfEV
+                worldExacts[idx] = !ctx.truncatedByNodes && abs(score) >= 100
             }
 
             if worldAborted {
@@ -754,6 +816,7 @@ final class EndgameExactSolver: @unchecked Sendable {
             completedWorlds += 1
             for idx in 0..<rootCandidates.count {
                 accs[idx].totalWeight += world.weight
+                accs[idx].weightedEVSum += world.weight * worldEVs[idx]
                 if worldWins[idx] {
                     accs[idx].weightedWins += world.weight
                     accs[idx].winWorlds += 1
@@ -766,25 +829,42 @@ final class EndgameExactSolver: @unchecked Sendable {
                 }
             }
 
-            // Early exit when a single non-pass root move is already 100% proven across >= 12 worlds and time > 120ms
-            if completedWorlds >= 12 && (CFAbsoluteTimeGetCurrent() - t0) > (budgetSec * 0.65) {
-                let anyExactCleanSweep = accs.contains { $0.exactWinWorlds == completedWorlds }
+            // Early exit ONLY when no hidden bombs/rockets exist and a non-pass move is 100% cleanly swept after >= 24 worlds
+            if !plan.hasHiddenBombOrRocketInPool && completedWorlds >= 24 && (CFAbsoluteTimeGetCurrent() - t0) > (budgetSec * 0.65) {
+                let anyExactCleanSweep = zip(rootCandidates, accs).contains { item, a in
+                    !item.compact.isPass && a.exactWinWorlds == completedWorlds && a.exactCompletedWorlds == completedWorlds
+                }
                 if anyExactCleanSweep { break }
             }
         }
 
         tt.removeAll(keepingCapacity: false)
         let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
-        guard completedWorlds >= minValidSamples else {
+        let requiredCompleted = plan.isExhaustive ? worlds.count : min(worlds.count, minValidSamples)
+        guard completedWorlds >= requiredCompleted else {
             return nil
         }
+
+        let rawEVs: [Double] = accs.map { $0.totalWeight > 0 ? ($0.weightedEVSum / $0.totalWeight) : 0.0 }
+        let minEV = rawEVs.min() ?? 0.0
+        let maxEV = rawEVs.max() ?? 0.0
+        let evSpan = maxEV - minEV
 
         var evals: [EndgameCandidateEval] = []
         evals.reserveCapacity(rootCandidates.count)
         for (idx, item) in rootCandidates.enumerated() {
             let a = accs[idx]
             let rate = a.totalWeight > 0 ? min(1.0, max(0.0, a.weightedWins / a.totalWeight)) : 0.0
-            let exactGuaranteed = (a.exactWinWorlds == completedWorlds) && (a.exactCompletedWorlds == completedWorlds) && !item.compact.isPass
+            let ev = rawEVs[idx]
+            let normEV = evSpan > 1e-6 ? ((ev - minEV) / evSpan) : 0.5
+            let composite = 0.65 * rate + 0.35 * normEV
+
+            let exactGuaranteed = (plan.unaccountedDiff == 0)
+                && !item.compact.isPass
+                && (a.exactWinWorlds == completedWorlds)
+                && (a.exactCompletedWorlds == completedWorlds)
+                && (plan.isExhaustive ? (completedWorlds == plan.distinctWorlds) : !plan.hasHiddenBombOrRocketInPool)
+
             evals.append(EndgameCandidateEval(
                 move: item.candidate,
                 neuralRankScore: item.neuralScore,
@@ -792,11 +872,16 @@ final class EndgameExactSolver: @unchecked Sendable {
                 winWorlds: a.winWorlds,
                 exactWinWorlds: a.exactWinWorlds,
                 completedWorlds: completedWorlds,
-                isExactGuaranteedWin: exactGuaranteed
+                isExactGuaranteedWin: exactGuaranteed,
+                expectedEV: ev,
+                compositeScore: composite
             ))
         }
 
         evals.sort { lhs, rhs in
+            if abs(lhs.compositeScore - rhs.compositeScore) > 1e-6 {
+                return lhs.compositeScore > rhs.compositeScore
+            }
             if abs(lhs.weightedWinRate - rhs.weightedWinRate) > 1e-6 {
                 return lhs.weightedWinRate > rhs.weightedWinRate
             }
@@ -819,10 +904,13 @@ final class EndgameExactSolver: @unchecked Sendable {
             chosen: finalChosen,
             alternatives: finalAlternatives,
             completedWorlds: completedWorlds,
-            targetWorlds: targetWorlds,
+            targetWorlds: worlds.count,
             elapsedMs: elapsedMs,
             isExactGuaranteedWin: finalChosen.isExactGuaranteedWin,
-            timedOut: timedOut
+            timedOut: timedOut,
+            isExhaustive: plan.isExhaustive && completedWorlds == plan.distinctWorlds,
+            unaccountedDiff: plan.unaccountedDiff,
+            distinctWorlds: plan.distinctWorlds
         )
     }
 
@@ -844,6 +932,11 @@ final class EndgameExactSolver: @unchecked Sendable {
         var out: [(move: DouZeroCandidateMove, isWin: Bool)] = []
         out.reserveCapacity(candidates.count)
 
+        let worldHasBombs = EvidencePosteriorSampler.hasBombOrRocket(hands.0)
+            || EvidencePosteriorSampler.hasBombOrRocket(hands.1)
+            || EvidencePosteriorSampler.hasBombOrRocket(hands.2)
+        let boundAbs = worldHasBombs ? 800 : 100
+
         for cand in candidates {
             let cm = CompactMove(candidate: cand)
             let selfAfter = myHand.subtracting(cm)
@@ -856,6 +949,7 @@ final class EndgameExactSolver: @unchecked Sendable {
             let nextTurn = (turn + 1) % 3
             let nextLastPlay = cm.isPass ? (lastActor == nextTurn ? nil : effLastPlay) : cm
             let nextLastActor = cm.isPass ? (effLastPlay == nil ? turn : lastActor) : turn
+            let rootBombs: UInt8 = (cm.handType == .bomb || cm.handType == .rocket) ? 1 : 0
             ctx.nodes = 0
             ctx.aborted = false
             ctx.truncatedByNodes = false
@@ -864,8 +958,11 @@ final class EndgameExactSolver: @unchecked Sendable {
                 turn: nextTurn,
                 lastActor: nextLastActor,
                 lastPlay: nextLastPlay,
-                alpha: -1,
-                beta: 1,
+                bombCount: rootBombs,
+                depth: 1,
+                maxPlies: 64,
+                alpha: -boundAbs,
+                beta: boundAbs,
                 tt: &tt,
                 ctx: &ctx
             )
@@ -965,215 +1062,14 @@ final class EndgameExactSolver: @unchecked Sendable {
         rightCount: Int,
         sampleCount: Int
     ) -> [EndgameSampledWorld] {
-        let leftRole = Self.roleIndex(DouZeroResNetFeatureBuilder.roleOfSeat(.left, selfRole: snapshot.selfRole))
-        let rightRole = Self.roleIndex(DouZeroResNetFeatureBuilder.roleOfSeat(.right, selfRole: snapshot.selfRole))
-
-        // Hard constraint: unplayed public kitty cards belong strictly to the landlord seat
-        var remainingPool = snapshot.unknownOutsideHand
-        let turnSeq = DouZeroOfficialFeatureBuilder.normalizedTurnSequence(from: snapshot.playHistory, isFreeLead: snapshot.isFreeLead)
-        var landlordPlayed: [CardRank: Int] = [:]
-        for step in turnSeq where !step.cards.isEmpty {
-            let sr = DouZeroResNetFeatureBuilder.roleOfSeat(step.seat, selfRole: snapshot.selfRole)
-            if sr == .landlord {
-                for card in step.cards {
-                    landlordPlayed[card, default: 0] += 1
-                }
-            }
-        }
-        var forcedLeft: [CardRank] = []
-        var forcedRight: [CardRank] = []
-        let unplayedKitty: [CardRank] = {
-            if !snapshot.landlordGuaranteedKitty.isEmpty {
-                return snapshot.landlordGuaranteedKitty
-            }
-            var remKitty = LegalMoveGenerator.countMap(from: snapshot.publicKittyCards)
-            for (rank, kCnt) in remKitty where kCnt > 0 {
-                remKitty[rank] = max(0, kCnt - (landlordPlayed[rank] ?? 0))
-            }
-            var out: [CardRank] = []
-            for rank in CardRank.allCases {
-                let cnt = remKitty[rank] ?? 0
-                if cnt > 0 {
-                    out.append(contentsOf: repeatElement(rank, count: cnt))
-                }
-            }
-            return out
-        }()
-
-        if snapshot.landlordSeat == .leftOpponent || snapshot.landlordSeat == .rightOpponent {
-            let targetIsLeft = (snapshot.landlordSeat == .leftOpponent)
-            let maxCap = targetIsLeft ? leftCount : rightCount
-            for rank in unplayedKitty {
-                let avail = remainingPool[rank] ?? 0
-                let currentForced = targetIsLeft ? forcedLeft.count : forcedRight.count
-                if avail > 0 && currentForced < maxCap {
-                    remainingPool[rank] = avail - 1
-                    if targetIsLeft { forcedLeft.append(rank) } else { forcedRight.append(rank) }
-                }
-            }
-        }
-
-        // Flatten unforced pool
-        var freeCards: [CardRank] = []
-        freeCards.reserveCapacity(leftCount + rightCount)
-        for rank in CardRank.allCases.sorted(by: { $0.power < $1.power }) {
-            let c = remainingPool[rank] ?? 0
-            if c > 0 {
-                freeCards.append(contentsOf: repeatElement(rank, count: c))
-            }
-        }
-        let needLeft = max(0, leftCount - forcedLeft.count)
-        let needRight = max(0, rightCount - forcedRight.count)
-        guard freeCards.count == needLeft + needRight else {
-            return []
-        }
-
-        // Extract soft pass evidence & aggressive power-play signals per opponent seat
-        var leftPassEv = EndgameOpponentPassEvidence()
-        var rightPassEv = EndgameOpponentPassEvidence()
-        var leftHadPowerPlay = false
-        var rightHadPowerPlay = false
-        var currentActiveSeat: PlayerSeat? = nil
-        var currentActivePlay: HandPlay? = nil
-        var estRemaining: [PlayerSeat: Int] = [
-            .selfSeat: 17 + (snapshot.selfRole == .landlord ? 3 : 0),
-            .left: 17 + (snapshot.landlordSeat == .leftOpponent ? 3 : 0),
-            .right: 17 + (snapshot.landlordSeat == .rightOpponent ? 3 : 0),
-        ]
-        for step in turnSeq {
-            if step.cards.isEmpty {
-                if let activeSeat = currentActiveSeat,
-                   let activePlay = currentActivePlay,
-                   step.seat != activeSeat {
-                    let sRole = DouZeroResNetFeatureBuilder.roleOfSeat(step.seat, selfRole: snapshot.selfRole)
-                    let aRole = DouZeroResNetFeatureBuilder.roleOfSeat(activeSeat, selfRole: snapshot.selfRole)
-                    let isEnemy = (sRole == .landlord) != (aRole == .landlord)
-                    if isEnemy {
-                        if activePlay.handType == .single {
-                            if step.seat == .left {
-                                leftPassEv.maxEnemySinglePassedPower = max(leftPassEv.maxEnemySinglePassedPower, activePlay.mainPower)
-                                if (estRemaining[activeSeat] ?? 9) <= 4 { leftPassEv.enemySingleBombPassedCount += 1 }
-                            } else if step.seat == .right {
-                                rightPassEv.maxEnemySinglePassedPower = max(rightPassEv.maxEnemySinglePassedPower, activePlay.mainPower)
-                                if (estRemaining[activeSeat] ?? 9) <= 4 { rightPassEv.enemySingleBombPassedCount += 1 }
-                            }
-                        } else if activePlay.handType == .pair {
-                            if step.seat == .left {
-                                leftPassEv.maxEnemyPairPassedPower = max(leftPassEv.maxEnemyPairPassedPower, activePlay.mainPower)
-                            } else if step.seat == .right {
-                                rightPassEv.maxEnemyPairPassedPower = max(rightPassEv.maxEnemyPairPassedPower, activePlay.mainPower)
-                            }
-                        }
-                    }
-                }
-            } else if let classified = DoudizhuRules.classify(step.cards) {
-                currentActiveSeat = step.seat
-                currentActivePlay = classified
-                estRemaining[step.seat] = max(0, (estRemaining[step.seat] ?? 0) - step.cards.count)
-                let isPowerPlay: Bool = {
-                    switch classified.handType {
-                    case .bomb, .rocket, .airplane, .airplaneWithSingles, .airplaneWithPairs:
-                        return true
-                    case .straight:
-                        return classified.length >= 5
-                    case .doubleStraight:
-                        return classified.length >= 6
-                    default:
-                        return false
-                    }
-                }()
-                if isPowerPlay {
-                    if step.seat == .left { leftHadPowerPlay = true }
-                    else if step.seat == .right { rightHadPowerPlay = true }
-                }
-            }
-        }
-        let leftIsRushingThreat = (leftCount <= 5) && (snapshot.lastValidPlay?.seat == .left || leftHadPowerPlay)
-        let rightIsRushingThreat = (rightCount <= 5) && (snapshot.lastValidPlay?.seat == .right || rightHadPowerPlay)
-
-        // Deterministic reproducible FNV-1a seed from hand + counts + history len
-        var seed: UInt64 = 0xCBF2_9CE4_8422_2325
-        for p in 0..<15 {
-            seed ^= UInt64(selfHand[p])
-            seed &*= 0x1000_0000_1B3
-        }
-        seed ^= UInt64(leftCount * 31 + rightCount * 97 + turnSeq.count * 7)
-        seed &*= 0x1000_0000_1B3
-
-        func nextRand() -> UInt64 {
-            seed &+= 0x9E37_79B9_7F4A_7C15
-            var z = seed
-            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-            return z ^ (z >> 31)
-        }
-
-        func softWeight(hand: CompactHand, evidence: EndgameOpponentPassEvidence) -> Double {
-            var w = 1.0
-            if evidence.maxEnemySinglePassedPower >= 0 {
-                let passedP = evidence.maxEnemySinglePassedPower
-                var higherSingles = 0
-                for p in (passedP + 1)..<15 where hand[p] == 1 {
-                    higherSingles += 1
-                }
-                if higherSingles > 0 && passedP <= CardRank.ace.power {
-                    w *= (hand[CardRank.two.power] >= 1 || hand[CardRank.smallJoker.power] >= 1 || hand[CardRank.bigJoker.power] >= 1)
-                        ? 0.45 : 0.65
-                }
-            }
-            if evidence.maxEnemyPairPassedPower >= 0 {
-                let passedP = evidence.maxEnemyPairPassedPower
-                for p in (passedP + 1)..<13 where hand[p] >= 2 && hand[p] < 4 {
-                    w *= 0.50
-                    break
-                }
-            }
-            if evidence.enemySingleBombPassedCount > 0 {
-                let hasRocket = hand[13] == 1 && hand[14] == 1
-                var hasBomb = hasRocket
-                if !hasBomb {
-                    for p in 0..<13 where hand[p] == 4 { hasBomb = true; break }
-                }
-                if hasBomb { w *= 0.40 }
-            }
-            return max(0.05, w)
-        }
-
-        func rushingThreatBoost(hand: CompactHand, isRushingThreat: Bool) -> Double {
-            guard isRushingThreat else { return 1.0 }
-            let topControls = Int(hand[CardRank.bigJoker.power])
-                + Int(hand[CardRank.smallJoker.power])
-                + Int(hand[CardRank.two.power])
-            if topControls >= 2 { return 2.4 }
-            if topControls == 1 { return 1.9 }
-            return 1.0
-        }
-
-        var worlds: [EndgameSampledWorld] = []
-        worlds.reserveCapacity(sampleCount)
-
-        for worldIdx in 0..<sampleCount {
-            var deck = freeCards
-            if worldIdx > 0 || !deck.isEmpty {
-                for i in stride(from: deck.count - 1, through: 1, by: -1) {
-                    let j = Int(nextRand() % UInt64(i + 1))
-                    if i != j { deck.swapAt(i, j) }
-                }
-            }
-            let lHand = CompactHand(cards: forcedLeft + Array(deck.prefix(needLeft)))
-            let rHand = CompactHand(cards: forcedRight + Array(deck.dropFirst(needLeft)))
-            let weight = softWeight(hand: lHand, evidence: leftPassEv)
-                * softWeight(hand: rHand, evidence: rightPassEv)
-                * rushingThreatBoost(hand: lHand, isRushingThreat: leftIsRushingThreat)
-                * rushingThreatBoost(hand: rHand, isRushingThreat: rightIsRushingThreat)
-
-            var hands = (CompactHand(), CompactHand(), CompactHand())
-            Self.setHand(&hands, index: selfRoleIndex, to: selfHand)
-            Self.setHand(&hands, index: leftRole, to: lHand)
-            Self.setHand(&hands, index: rightRole, to: rHand)
-            worlds.append(EndgameSampledWorld(landlordHand: hands.0, downHand: hands.1, upHand: hands.2, weight: weight))
-        }
-        return worlds
+        EvidencePosteriorSampler.generateSamplingPlan(
+            snapshot: snapshot,
+            selfHand: selfHand,
+            selfRoleIndex: selfRoleIndex,
+            leftCount: leftCount,
+            rightCount: rightCount,
+            sampleCount: sampleCount
+        ).worlds
     }
 
     // MARK: - Alpha-Beta Minimax Core & Transposition Table
@@ -1185,6 +1081,8 @@ final class EndgameExactSolver: @unchecked Sendable {
         let turn: UInt8
         let lastActor: UInt8
         let lastPlay: CompactMove?
+        let bombCount: UInt8
+        let remainingPlies: UInt8
     }
 
     private enum TTBound: UInt8 {
@@ -1195,7 +1093,7 @@ final class EndgameExactSolver: @unchecked Sendable {
 
     private struct TTEntry {
         let bound: TTBound
-        let value: Int8
+        let value: Int16
     }
 
     private struct SearchContext {
@@ -1206,58 +1104,66 @@ final class EndgameExactSolver: @unchecked Sendable {
         var truncatedByNodes: Bool = false
     }
 
-    /// Returns +1 if Landlord wins, -1 if Farmers win.
+    /// Returns signed EV scaled by 100 * multiplier (Landlord win: +100*mult, Farmers win: -100*mult, mult <= 8).
     private func alphaBeta(
         hands: (CompactHand, CompactHand, CompactHand),
         turn: Int,
         lastActor: Int,
         lastPlay: CompactMove?,
+        bombCount: UInt8,
+        depth: Int,
+        maxPlies: Int,
         alpha initialAlpha: Int,
         beta initialBeta: Int,
         tt: inout [TTKey: TTEntry],
         ctx: inout SearchContext
     ) -> Int {
-        if hands.0.total == 0 { return 1 }
-        if hands.1.total == 0 || hands.2.total == 0 { return -1 }
+        let effBombs = min(3, Int(bombCount))
+        let mult = 1 << effBombs
+        if hands.0.total == 0 { return 100 * mult }
+        if hands.1.total == 0 || hands.2.total == 0 { return -100 * mult }
 
         ctx.nodes += 1
         if (ctx.nodes & 255) == 0 && CFAbsoluteTimeGetCurrent() >= ctx.deadline {
             ctx.aborted = true
             return 0
         }
-        if ctx.nodes >= ctx.nodeLimit {
-            ctx.truncatedByNodes = true
-            return heuristicFallbackScore(hands: hands, turn: turn)
-        }
 
         let effLastPlay: CompactMove? = (lastPlay != nil && lastActor != turn) ? lastPlay : nil
+        if depth >= maxPlies || ctx.nodes >= ctx.nodeLimit {
+            ctx.truncatedByNodes = true
+            return evaluateBoundedLeaf(hands: hands, turn: turn, effLastPlay: effLastPlay, bombCount: bombCount)
+        }
+
         let myHand = Self.getHand(hands, index: turn)
 
         // Immediate 1-hand finishing win check (O(1))
         if let whole = EndgameMoveCodec.classifyWholeHand(myHand) {
-            if let req = effLastPlay {
-                if whole.beats(req) {
-                    return turn == 0 ? 1 : -1
-                }
-            } else {
-                return turn == 0 ? 1 : -1
+            let beats: Bool = effLastPlay.map { whole.beats($0) } ?? true
+            if beats {
+                let winMult = (whole.handType == .bomb || whole.handType == .rocket)
+                    ? (1 << min(3, effBombs + 1))
+                    : mult
+                return (turn == 0 ? 100 : -100) * winMult
             }
         }
 
-        // 2-hand absolute control win pruning on free lead:
-        // If turn holds a rocket or unbeatable bomb AND remaining hand after it is 1 legal move,
-        // and NEITHER opponent has a higher bomb/rocket (checked cleanly), turn wins unconditionally in 2 turns!
-        if effLastPlay == nil && hasTwoStepAbsoluteControlWin(hands: hands, turn: turn) {
-            return turn == 0 ? 1 : -1
+        // 2-hand absolute control win pruning on free lead
+        if effLastPlay == nil, let winBombsUsed = twoStepAbsoluteControlBombDelta(hands: hands, turn: turn) {
+            let winMult = 1 << min(3, effBombs + winBombsUsed)
+            return (turn == 0 ? 100 : -100) * winMult
         }
 
+        let remPliesKey = UInt8(clamping: max(0, maxPlies - depth))
         let key = TTKey(
             h0: hands.0,
             h1: hands.1,
             h2: hands.2,
             turn: UInt8(turn),
             lastActor: UInt8(effLastPlay == nil ? turn : lastActor),
-            lastPlay: effLastPlay
+            lastPlay: effLastPlay,
+            bombCount: UInt8(effBombs),
+            remainingPlies: remPliesKey
         )
         var alpha = initialAlpha
         var beta = initialBeta
@@ -1274,7 +1180,7 @@ final class EndgameExactSolver: @unchecked Sendable {
             if alpha >= beta { return v }
         }
 
-        let isMax = (turn == 0) // Landlord maximizes (+1), Farmers minimize (-1)
+        let isMax = (turn == 0) // Landlord maximizes (+), Farmers minimize (-)
         let teammateJustPlayed = (turn != 0) && (effLastPlay != nil) && (lastActor != 0)
         let moves = EndgameMoveCodec.generateInternalMoves(
             hand: myHand,
@@ -1282,7 +1188,7 @@ final class EndgameExactSolver: @unchecked Sendable {
             teammateJustPlayed: teammateJustPlayed
         )
 
-        var bestVal = isMax ? -2 : 2
+        var bestVal = isMax ? -2000 : 2000
         let nextTurn = (turn + 1) % 3
         let origAlpha = initialAlpha
         let origBeta = initialBeta
@@ -1291,10 +1197,14 @@ final class EndgameExactSolver: @unchecked Sendable {
             var nextHands = hands
             let nextMyHand = myHand.subtracting(move)
             Self.setHand(&nextHands, index: turn, to: nextMyHand)
+            let nextBombs: UInt8 = (move.handType == .bomb || move.handType == .rocket)
+                ? UInt8(min(3, effBombs + 1))
+                : UInt8(effBombs)
 
             let childVal: Int
             if nextMyHand.total == 0 {
-                childVal = isMax ? 1 : -1
+                let winMult = 1 << Int(nextBombs)
+                childVal = (isMax ? 100 : -100) * winMult
             } else {
                 let nextLastPlay = move.isPass ? effLastPlay : move
                 let nextLastActor = move.isPass ? (effLastPlay == nil ? turn : lastActor) : turn
@@ -1303,6 +1213,9 @@ final class EndgameExactSolver: @unchecked Sendable {
                     turn: nextTurn,
                     lastActor: nextLastActor,
                     lastPlay: nextLastPlay,
+                    bombCount: nextBombs,
+                    depth: depth + 1,
+                    maxPlies: maxPlies,
                     alpha: alpha,
                     beta: beta,
                     tt: &tt,
@@ -1332,13 +1245,13 @@ final class EndgameExactSolver: @unchecked Sendable {
             } else {
                 bound = .exact
             }
-            tt[key] = TTEntry(bound: bound, value: Int8(bestVal))
+            tt[key] = TTEntry(bound: bound, value: Int16(clamping: bestVal))
         }
         return bestVal
     }
 
-    /// Mathematically sound 2-step absolute-control win check (zero false positives).
-    private func hasTwoStepAbsoluteControlWin(hands: (CompactHand, CompactHand, CompactHand), turn: Int) -> Bool {
+    /// Mathematically sound 2-step absolute-control win check (returns additional bomb count used in winning move, or nil).
+    private func twoStepAbsoluteControlBombDelta(hands: (CompactHand, CompactHand, CompactHand), turn: Int) -> Int? {
         let my = Self.getHand(hands, index: turn)
         let oppA = Self.getHand(hands, index: (turn + 1) % 3)
         let oppB = Self.getHand(hands, index: (turn + 2) % 3)
@@ -1355,8 +1268,8 @@ final class EndgameExactSolver: @unchecked Sendable {
         if my[13] == 1 && my[14] == 1 {
             var rem = my
             rem.counts[13] = 0; rem.counts[14] = 0; rem.counts[15] &-= 2
-            if rem.total > 0 && EndgameMoveCodec.classifyWholeHand(rem) != nil {
-                return true
+            if rem.total > 0, let remMove = EndgameMoveCodec.classifyWholeHand(rem) {
+                return (remMove.handType == .bomb) ? 2 : 1
             }
         }
         // Unbeatable bomb + 1 remaining legal hand
@@ -1364,12 +1277,12 @@ final class EndgameExactSolver: @unchecked Sendable {
             for p in 0..<13 where my[p] == 4 && p > oppMaxBomb {
                 var rem = my
                 rem.counts[p] = 0; rem.counts[15] &-= 4
-                if rem.total > 0 && EndgameMoveCodec.classifyWholeHand(rem) != nil {
-                    return true
+                if rem.total > 0, let remMove = EndgameMoveCodec.classifyWholeHand(rem) {
+                    return (remMove.handType == .bomb || remMove.handType == .rocket) ? 2 : 1
                 }
             }
         }
-        // Unbeatable top single + 1 remaining legal hand (only when opponents have NO bomb/rocket & NO higher single)
+        // Unbeatable top single / pair + 1 remaining legal hand (when opponents have NO bomb/rocket & NO higher card)
         if !oppHasRocket && oppMaxBomb < 0 {
             var oppMaxSingle = -1
             for p in stride(from: 14, through: 0, by: -1) {
@@ -1379,10 +1292,9 @@ final class EndgameExactSolver: @unchecked Sendable {
                 var rem = my
                 rem.counts[p] &-= 1; rem.counts[15] &-= 1
                 if rem.total > 0 && EndgameMoveCodec.classifyWholeHand(rem) != nil {
-                    return true
+                    return 0
                 }
             }
-            // Unbeatable top pair + 1 remaining legal hand
             var oppMaxPair = -1
             for p in stride(from: 12, through: 0, by: -1) {
                 if oppA[p] >= 2 || oppB[p] >= 2 { oppMaxPair = p; break }
@@ -1391,18 +1303,57 @@ final class EndgameExactSolver: @unchecked Sendable {
                 var rem = my
                 rem.counts[p] &-= 2; rem.counts[15] &-= 2
                 if rem.total > 0 && EndgameMoveCodec.classifyWholeHand(rem) != nil {
-                    return true
+                    return 0
                 }
             }
         }
-        return false
+        return nil
     }
 
-    private func heuristicFallbackScore(hands: (CompactHand, CompactHand, CompactHand), turn: Int) -> Int {
-        let minFarmer = min(hands.1.total, hands.2.total)
-        let ll = hands.0.total
-        if ll + 2 <= minFarmer { return 1 }
-        if minFarmer + 2 <= ll { return -1 }
-        return turn == 0 ? 1 : -1
+    /// 有界搜索叶子 micro-evaluator（O(15) SIMD 结构评估，严格落在 `(-100*mult, +100*mult)` 内）。
+    private func evaluateBoundedLeaf(
+        hands: (CompactHand, CompactHand, CompactHand),
+        turn: Int,
+        effLastPlay: CompactMove?,
+        bombCount: UInt8
+    ) -> Int {
+        func scoreHand(_ h: CompactHand, hasFreeLead: Bool) -> Double {
+            var s = -7.5 * Double(h.total)
+            if h[13] >= 1 && h[14] >= 1 { s += 24.0 }
+            for p in 0..<13 where h[p] == 4 { s += 18.0 }
+            s += 11.0 * Double(h[14]) + 8.5 * Double(h[13]) + 7.0 * Double(h[12])
+            s += 3.5 * Double(h[11]) + 1.8 * Double(h[10])
+
+            var isolatedSingles = 0
+            for p in 0..<10 { // 3..Q
+                let cnt = h[p]
+                if cnt == 1 {
+                    let prevHas = p > 0 && h[p - 1] >= 1
+                    let nextHas = h[p + 1] >= 1
+                    if !prevHas && !nextHas {
+                        isolatedSingles += 1
+                    }
+                } else if cnt == 2 {
+                    s -= 1.2
+                } else if cnt == 3 {
+                    s += 3.0
+                }
+            }
+            s -= 5.5 * Double(isolatedSingles)
+            if h.total <= 3 { s += 12.0 }
+            if hasFreeLead { s += 9.0 }
+            if EndgameMoveCodec.classifyWholeHand(h) != nil { s += 35.0 }
+            return s
+        }
+
+        let s0 = scoreHand(hands.0, hasFreeLead: turn == 0 && effLastPlay == nil)
+        let s1 = scoreHand(hands.1, hasFreeLead: turn == 1 && effLastPlay == nil)
+        let s2 = scoreHand(hands.2, hasFreeLead: turn == 2 && effLastPlay == nil)
+        let farmerBest = max(s1, s2)
+        let adv = s0 - farmerBest
+        let clampedBase = max(-95, min(95, Int((adv * 1.4).rounded())))
+        let resolvedBase = clampedBase == 0 ? (turn == 0 ? 1 : -1) : clampedBase
+        let mult = 1 << min(3, Int(bombCount))
+        return resolvedBase * mult
     }
 }

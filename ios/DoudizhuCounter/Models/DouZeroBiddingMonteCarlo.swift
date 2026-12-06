@@ -38,6 +38,94 @@ enum DouZeroBiddingTier: String, Codable, Sendable, Equatable {
     }
 }
 
+struct MappedBiddingDecision: Equatable, Sendable {
+    let primaryLabel: String
+    let spokenLabel: String
+    let intrinsicScore: Int
+    let constraintNote: String?
+}
+
+/// 将底层蒙特卡洛胜率数值（可复用缓存）动态映射到当前 UI 叫牌动作（亲友房 4 键叫分 / 经典双键抢地主 / 等待预估）。
+enum BiddingDecisionMapper {
+    static func intrinsicTargetScore(winProbability p: Double, hand17: [CardRank: Int]) -> Int {
+        let hasBombOrRocket = (hand17.values.contains { $0 == 4 })
+            || ((hand17[.bigJoker] ?? 0) > 0 && (hand17[.smallJoker] ?? 0) > 0)
+        let topControlCount = (hand17[.bigJoker] ?? 0) + (hand17[.smallJoker] ?? 0) + (hand17[.two] ?? 0)
+        if p >= 0.72 || (p >= 0.67 && hasBombOrRocket && topControlCount >= 2) {
+            return 3
+        }
+        if p >= 0.60 {
+            return 2
+        }
+        if p >= 0.50 {
+            return 1
+        }
+        return 0
+    }
+
+    static func resolve(
+        winProbability p: Double,
+        hand17: [CardRank: Int],
+        biddingUI: BiddingUIMode
+    ) -> MappedBiddingDecision {
+        let targetScore = intrinsicTargetScore(winProbability: p, hand17: hand17)
+        switch biddingUI {
+        case .scoreMode(let minCallableScore):
+            if targetScore >= minCallableScore && targetScore >= 1 {
+                let label = "叫\(targetScore)分"
+                return MappedBiddingDecision(
+                    primaryLabel: label,
+                    spokenLabel: spokenScoreText(targetScore),
+                    intrinsicScore: targetScore,
+                    constraintNote: nil
+                )
+            }
+            let pct = Int((p * 100.0).rounded())
+            let note = targetScore == 0
+                ? "[叫分决策: 牌值0分(\(pct)%) -> 不叫]"
+                : "[叫分受限降级: 牌值\(targetScore)分 < 最低可叫\(minCallableScore)分 -> 不叫]"
+            return MappedBiddingDecision(
+                primaryLabel: "不叫",
+                spokenLabel: "不叫",
+                intrinsicScore: targetScore,
+                constraintNote: note
+            )
+        case .waitingPreview:
+            if targetScore >= 1 {
+                return MappedBiddingDecision(
+                    primaryLabel: "叫\(targetScore)分",
+                    spokenLabel: spokenScoreText(targetScore),
+                    intrinsicScore: targetScore,
+                    constraintNote: nil
+                )
+            }
+            return MappedBiddingDecision(
+                primaryLabel: "不叫",
+                spokenLabel: "不叫",
+                intrinsicScore: 0,
+                constraintNote: nil
+            )
+        case .grabMode:
+            let tier = DouZeroBiddingTier.from(winProbability: p)
+            return MappedBiddingDecision(
+                primaryLabel: tier.visualLabel,
+                spokenLabel: tier.spokenText,
+                intrinsicScore: targetScore,
+                constraintNote: nil
+            )
+        }
+    }
+
+    private static func spokenScoreText(_ score: Int) -> String {
+        switch score {
+        case 1: return "叫一分"
+        case 2: return "叫二分"
+        case 3: return "叫三分"
+        default: return "不叫"
+        }
+    }
+}
+
 struct DouZeroBiddingEvaluation: Sendable, Equatable {
     let fingerprint: String
     let seed: UInt64

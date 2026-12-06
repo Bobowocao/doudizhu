@@ -170,6 +170,9 @@ final class AutoFramePipeline: ObservableObject {
     @Published private(set) var activeLedger: AtomicCardLedger?
     @Published private(set) var landlordSeat: LandlordSeat = .unknown
     @Published private(set) var landlordLockSource: LandlordLockSource = .none
+    @Published private(set) var lifecyclePhase: RoundLifecyclePhase = .idleSettlement
+    private var lastRoundBiddingMode: BiddingUIMode = .waitingPreview
+    private var lastRoundBiddingAction: String? = nil
     @Published private(set) var lockedPublicKitty: [CardRank] = []
     @Published private(set) var publicKittyLockSource: PublicKittySource? = nil
     @Published private(set) var landlordGuaranteedKitty: [CardRank] = []
@@ -452,7 +455,8 @@ final class AutoFramePipeline: ObservableObject {
         triggerRecordId: UUID? = nil,
         turnToken: String? = nil,
         forceNotify: Bool = false,
-        opening20FingerprintToCache: String? = nil
+        opening20FingerprintToCache: String? = nil,
+        biddingUI: BiddingUIMode = .grabMode
     ) {
         guard isDouZeroEnabled, snapshot.ledgerSafetyState.allowsRecommendation else {
             cancelPendingInferenceAndClearRecommendation()
@@ -469,7 +473,8 @@ final class AutoFramePipeline: ObservableObject {
                 snapshot: snapshot,
                 targetToBeat: targetToBeat,
                 isBidding: isBidding,
-                style: style
+                style: style,
+                biddingUI: biddingUI
             )
             guard !Task.isCancelled, let self else { return }
             guard self.inferenceEpoch == myEpoch, self.isDouZeroEnabled else { return }
@@ -479,6 +484,9 @@ final class AutoFramePipeline: ObservableObject {
                 if let rec {
                     self.cachedOpening20Recommendation = (fp, rec)
                 }
+            }
+            if isBidding, let rec {
+                self.lastRoundBiddingAction = rec.primaryLabel
             }
 
             let modeLabel = self.advisorOutputMode.rawValue
@@ -555,6 +563,7 @@ final class AutoFramePipeline: ObservableObject {
         activeLedger = nil
         landlordSeat = .unknown
         landlordLockSource = .none
+        lifecyclePhase = .idleSettlement
         lockedPublicKitty = []
         publicKittyLockSource = nil
         landlordGuaranteedKitty = []
@@ -725,12 +734,29 @@ final class AutoFramePipeline: ObservableObject {
         detail: String
     ) {
         _ = detail
+        if tracker.knownHandTotal > 0 || tracker.playedCardsTotal > 0 || !tracker.playHistory.isEmpty {
+            let initialHandSnapshot = !initialRoundSelfHand.isEmpty ? initialRoundSelfHand : tracker.knownHand
+            let archived = CompactArchivedRound.build(
+                roundId: tracker.roundId,
+                biddingMode: lastRoundBiddingMode,
+                biddingAction: lastRoundBiddingAction ?? (currentRecommendation?.kind == .bidding ? currentRecommendation?.primaryLabel : nil),
+                landlordSeat: landlordSeat,
+                initialHand: initialHandSnapshot,
+                playHistory: tracker.playHistory,
+                finalDelta: reconciliationSummary.delta,
+                outcome: detail.isEmpty ? rule.rawValue : detail
+            )
+            CompactGameArchiveStore.shared.appendAsync(archived)
+        }
         tracker.startNewRound(archiveReason: "自动重置：\(rule.rawValue)")
         clearComparisonHistoryCache()
         exclusionEngine.resetForNewRound()
         activeLedger = nil
         landlordSeat = .unknown
         landlordLockSource = .none
+        lifecyclePhase = .idleSettlement
+        lastRoundBiddingMode = .waitingPreview
+        lastRoundBiddingAction = nil
         lockedPublicKitty = []
         publicKittyLockSource = nil
         landlordGuaranteedKitty = []
@@ -2333,13 +2359,35 @@ final class AutoFramePipeline: ObservableObject {
         var dedupParts: [String] = []
         var candidates: [TableSeatPlay] = []
         var ignoredKittyFlipAnimationThisFrame = false
+        let preStep7LifecyclePhase = AnchorEventLedger.derivePhase(
+            tableStatus: report.tableStatus,
+            isBiddingOrDoublingStage: report.isBiddingOrDoublingStage,
+            biddingUIMode: report.biddingUIMode,
+            isSelfActionTurnVisible: report.isSelfActionTurnVisible,
+            knownHandTotal: tracker.knownHandTotal,
+            playedCardsTotal: tracker.playedCardsTotal,
+            landlordSeat: landlordSeat,
+            leftRemainingCount: report.leftRemainingCount,
+            rightRemainingCount: report.rightRemainingCount,
+            isKittyPending: isKittyPending,
+            trackerPhase: tracker.phase
+        )
+        lifecyclePhase = preStep7LifecyclePhase
         let isSeventeenOpeningStage = tracker.playedCardsTotal == 0
             && tracker.knownHandTotal <= 17
             && !tracker.isKittyMerged
             && landlordSeat == .unknown
             && report.leftRemainingCount == 17
             && report.rightRemainingCount == 17
-        let isPrePlayKittyFlipGuard = isSeventeenOpeningStage || (
+        let isBiddingBubbleGuarded = AnchorEventLedger.shouldBlockBiddingBubbleTableDeduction(
+            phase: preStep7LifecyclePhase,
+            landlordSeat: landlordSeat,
+            knownHandTotal: tracker.knownHandTotal,
+            leftRemainingCount: report.leftRemainingCount,
+            rightRemainingCount: report.rightRemainingCount,
+            playedCardsTotal: tracker.playedCardsTotal
+        )
+        let isPrePlayKittyFlipGuard = isSeventeenOpeningStage || isBiddingBubbleGuarded || (
             tracker.playedCardsTotal == 0
             && tracker.knownHandTotal <= 17
             && !tracker.isKittyMerged
@@ -2353,8 +2401,8 @@ final class AutoFramePipeline: ObservableObject {
 
         if isPrePlayKittyFlipGuard && hasTableAnimationTokens {
             ignoredKittyFlipAnimationThisFrame = true
-            dedupParts.append("17/17/17翻底牌动画跳过")
-            notes.append("底牌未落位/叫牌阶段（17/17/17），忽略空中翻底牌动画（不扣桌面出牌）")
+            dedupParts.append("叫牌期/17-17-17翻底气泡跳过")
+            notes.append("叫分/抢地主期铁律保护（余17/未落底）：忽略桌面气泡或空中翻底动画（不扣牌/不锁地主）")
         } else if !report.tablePlays.isEmpty {
             let order: [PlayerSeat: Int] = [.selfSeat: 0, .left: 1, .right: 2]
             candidates = report.tablePlays.sorted { (order[$0.seat] ?? 9) < (order[$1.seat] ?? 9) }
@@ -2951,7 +2999,7 @@ final class AutoFramePipeline: ObservableObject {
         let isThreeSeventeenDeal = (tracker.knownHandTotal == 17)
             && (effectiveLeftCount == 17)
             && (effectiveRightCount == 17)
-        let isBiddingZeroPlay = report.isBiddingOrDoublingStage
+        let isBiddingZeroPlay = (report.isBiddingOrDoublingStage || preStep7LifecyclePhase == .bidding)
             && tracker.knownHandTotal == 17
             && effectiveLeftCount != 20
             && effectiveRightCount != 20
@@ -2961,6 +3009,7 @@ final class AutoFramePipeline: ObservableObject {
 
         if shouldEnterKittyPending {
             isKittyPending = true
+            lifecyclePhase = .bidding
             tracker.markKittyPending()
             let screenOpp = (effectiveLeftCount != nil && effectiveRightCount != nil)
                 ? (effectiveLeftCount! + effectiveRightCount!)
@@ -2992,6 +3041,7 @@ final class AutoFramePipeline: ObservableObject {
                 isKittyPending = false
                 syncOrInitializeLedgerIfNeeded(tracker: tracker, report: report, forceRelock: true)
             }
+            lifecyclePhase = .playing
             let preStep8LedgerSnap = activeLedger?.makeSnapshot()
             let preStep8TrackerSnap = tracker.makeSnapshot()
             let preStep8History = tracker.roundHistory
@@ -3422,7 +3472,9 @@ final class AutoFramePipeline: ObservableObject {
             && tracker.playedCardsTotal == 0
             && tracker.knownHandTotal == 17 {
             pipRightPlayConfirmationText = nil
-            let turnToken = "\(tracker.roundId):seq\(latestSeq):turn\(selfTurnSequenceId)"
+            let resolvedBiddingUI = report.biddingUIMode
+            lastRoundBiddingMode = resolvedBiddingUI
+            let turnToken = "\(tracker.roundId):seq\(latestSeq):turn\(selfTurnSequenceId):\(resolvedBiddingUI.token)"
             lastDecisionContext = (snap, nil, true)
             launchAsyncInference(
                 snapshot: snap,
@@ -3430,7 +3482,8 @@ final class AutoFramePipeline: ObservableObject {
                 isBidding: true,
                 triggerRecordId: triggerRecordId,
                 turnToken: turnToken,
-                forceNotify: forceNotifyOnTurnTransition
+                forceNotify: forceNotifyOnTurnTransition,
+                biddingUI: resolvedBiddingUI
             )
             return true
         }

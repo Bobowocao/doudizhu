@@ -330,6 +330,9 @@ enum DouZeroRightPanelFormatter {
             case DouZeroBiddingTier.mustGrab.rawValue, DouZeroBiddingTier.mustGrab.visualLabel:
                 line1 = "抢地主"
                 line2 = pct
+            case "叫1分", "叫2分", "叫3分":
+                line1 = rec.primaryLabel
+                line2 = pct
             default:
                 line1 = rec.primaryLabel.count <= 4 ? rec.primaryLabel : String(rec.primaryLabel.prefix(4))
                 line2 = isPassBid ? pct : nil
