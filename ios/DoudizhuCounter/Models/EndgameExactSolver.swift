@@ -971,7 +971,7 @@ final class EndgameExactSolver: @unchecked Sendable {
             return lhs.move.cards.count > rhs.move.cards.count
         }
 
-        // 非精确 3-ply 浅层有界模式下分级防误篡主脑：非高危动作阈值 < 0.45（且农民需有终局依据），高危炸弹/四带二 < 0.05
+        // 非精确 3-ply 浅层有界模式下，仅对非高危动作保留主脑合作保护（阈值 < 0.45 且农民无必胜），严禁向高危炸弹/四带二退让
         if !useExactNullWindow,
            let topEval = evals.first,
            let brainBestIdx = evals.indices.max(by: { evals[$0].neuralRankScore < evals[$1].neuralRankScore }),
@@ -980,11 +980,7 @@ final class EndgameExactSolver: @unchecked Sendable {
             let bType = brainCandidate.move.handPlay?.handType
             let isRiskyBombOrQuad = (bType == .bomb || bType == .rocket || bType == .fourWithTwoSingles || bType == .fourWithTwoPairs)
             let gap = topEval.compositeScore - brainCandidate.compositeScore
-            if isRiskyBombOrQuad {
-                if gap < 0.05 {
-                    evals.swapAt(0, brainBestIdx)
-                }
-            } else if (topEval.exactWinWorlds < completedWorlds && gap < 0.45) || (roleOfSelf != 0 && topEval.exactWinWorlds == 0) {
+            if !isRiskyBombOrQuad && ((topEval.exactWinWorlds < completedWorlds && gap < 0.45) || (roleOfSelf != 0 && topEval.exactWinWorlds == 0)) {
                 evals.swapAt(0, brainBestIdx)
             }
         }
