@@ -42,6 +42,15 @@ final class ScreenshotInputManager: ObservableObject {
     @Published private(set) var lastBroadcastSkipReason: String? = nil
     @Published private(set) var lastBroadcastRecognitionSummary: String = "暂无扩展识图记录"
     @Published private(set) var lastBroadcastTransportLabel: String = "未连接"
+    @Published private(set) var blackBoxLogs: [String] = []
+
+    private static let maxBlackBoxEntries = 200
+    private static let blackBoxFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "HH:mm:ss.SSS"
+        return f
+    }()
 
     let screenshotMonitor = BackgroundScreenshotMonitor()
 
@@ -64,6 +73,7 @@ final class ScreenshotInputManager: ObservableObject {
     init() {
         self.recognizer = try? KnownLayoutCardRecognizer(bundle: .main)
         self.appGroupDiagnosticText = broadcastBridge.appGroupDiagnosticDetail
+        appendBlackBoxLog("初始化完成；\(broadcastBridge.appGroupDiagnosticDetail)")
     }
 
     deinit {
@@ -161,13 +171,14 @@ final class ScreenshotInputManager: ObservableObject {
             },
             onEnvelopeReceived: { [weak self] envelope in
                 Task { @MainActor [weak self] in
-                    self?.handleIncomingBroadcastEnvelope(envelope, transport: "127.0.0.1:\(SharedBroadcastBridge.defaultLoopbackPort)")
+                    self?.handleIncomingBroadcastEnvelope(envelope, transport: "UDP 127.0.0.1:\(SharedBroadcastBridge.defaultLoopbackPort)")
                 }
             },
             onStateChanged: { [weak self] statusDesc, isReady in
                 Task { @MainActor [weak self] in
                     self?.loopbackServerStatus = statusDesc
                     self?.isLoopbackServerListening = isReady
+                    self?.appendBlackBoxLog("监听状态变更: \(statusDesc) (ready=\(isReady))")
                 }
             }
         )
@@ -252,6 +263,16 @@ final class ScreenshotInputManager: ObservableObject {
         lastBroadcastOrientationRaw = hb.orientationRaw
         lastBroadcastSkipReason = hb.skipReason
 
+        let resTag = hb.rawWidth > 0
+            ? "\(hb.rawWidth)x\(hb.rawHeight)->\(hb.uprightWidth)x\(hb.uprightHeight),rot=\(hb.orientationRaw),\(hb.pixelFormatFourCC)"
+            : "无帧"
+        let stageNote = hb.visionSummary ?? hb.skipReason ?? "正常"
+        appendBlackBoxLog("[\(transport)][\(hb.stage.rawValue)#\(hb.frameHeartbeat)] \(resTag) | \(stageNote)")
+
+        if envelope.payload == nil, let vSummary = hb.visionSummary, hb.stage == .visionResult {
+            lastBroadcastRecognitionSummary = vSummary
+        }
+
         guard let payload = envelope.payload else {
             return
         }
@@ -269,6 +290,7 @@ final class ScreenshotInputManager: ObservableObject {
         let report = payload.toScreenshotRecognitionReport()
         // 丢弃超过 20 秒的跨会话陈旧残留帧，防止冷启动误扣
         guard abs(Date().timeIntervalSince(report.recognizedAt)) <= 20.0 else {
+            appendBlackBoxLog("[丢弃陈旧帧] seq=\(payload.seq) 超过 20s 窗口")
             return
         }
 
@@ -281,6 +303,7 @@ final class ScreenshotInputManager: ObservableObject {
         guard let tracker = boundTracker,
               let pipeline = boundPipeline,
               let pip = boundPiP else {
+            appendBlackBoxLog("[警告] 收到识图包但 tracker/pipeline/pip 尚未绑定")
             return
         }
 
@@ -290,8 +313,9 @@ final class ScreenshotInputManager: ObservableObject {
 
         if pipeline.gameVariant.isPureCounterOnly {
             let pureOutcome = pipeline.pureCounter.processReport(report, receivedAt: report.recognizedAt)
-            _ = bindActivePiPSession(tracker: tracker, pipeline: pipeline, pip: pip)
+            let pipResult = bindActivePiPSession(tracker: tracker, pipeline: pipeline, pip: pip)
             statusMessage = "[ReplayKit·\(pipeline.gameVariant.shortBadgeTitle)] 第\(pipeline.pureCounter.roundSequence)局 · \(pureOutcome.deductedSummary)（\(String(format: "%.1f", report.processingTimeMs)) ms）"
+            appendBlackBoxLog("[PiP刷新·\(pipeline.gameVariant.shortBadgeTitle)] \(pureOutcome.deductedSummary) (enqueued=\(pipResult.0))")
             return
         }
 
@@ -308,13 +332,32 @@ final class ScreenshotInputManager: ObservableObject {
         lastOutcome = outcome
         let ms = String(format: "%.1f", outcome.diagnostic.totalMs)
         statusMessage = "[ReplayKit·斗地主] 第\(tracker.roundSequence)局 · \(outcome.decision.rawValue)：\(outcome.summary)（总 \(ms) ms）"
+        appendBlackBoxLog("[PiP刷新·斗地主] \(outcome.decision.rawValue): \(outcome.summary) (\(ms)ms)")
+    }
+
+    func appendBlackBoxLog(_ message: String) {
+        let ts = Self.blackBoxFormatter.string(from: Date())
+        let line = "[\(ts)] \(message)"
+        blackBoxLogs.append(line)
+        if blackBoxLogs.count > Self.maxBlackBoxEntries {
+            blackBoxLogs.removeFirst(blackBoxLogs.count - Self.maxBlackBoxEntries)
+        }
+    }
+
+    func clearBlackBoxLogs() {
+        blackBoxLogs.removeAll()
+        appendBlackBoxLog("日志已清空；当前监听: \(loopbackServerStatus)")
+    }
+
+    var blackBoxLogExportText: String {
+        blackBoxLogs.isEmpty ? "（暂无黑匣子日志记录）" : blackBoxLogs.joined(separator: "\n")
     }
 
     func buildReplayKitDiagnosticSummaryText() -> String {
         let hbStr = lastBroadcastHeartbeatAt?.formatted(date: .omitted, time: .standard) ?? "无"
         return [
-            "=== ReplayKit 跨进程诊断摘要 (v2.1.2 Build 44) ===",
-            "127.0.0.1 监听状态: \(loopbackServerStatus)",
+            "=== ReplayKit 跨进程诊断摘要 (v2.1.3 Build 45) ===",
+            "UDP 监听状态: \(loopbackServerStatus)",
             "App Group 状态: \(appGroupDiagnosticText)",
             "当前通道 / 扩展存活: \(lastBroadcastTransportLabel) / \(isBroadcastExtensionActive ? "推帧中" : "未推帧")",
             "扩展最近心跳: \(hbStr)",
@@ -322,6 +365,8 @@ final class ScreenshotInputManager: ObservableObject {
             "最近帧分辨率与方向: \(lastBroadcastFrameResolution) (rot=\(lastBroadcastOrientationRaw), fmt=\(lastBroadcastPixelFormat))",
             "最近跳帧/拦截原因: \(lastBroadcastSkipReason ?? "无")",
             "最近一次识别结果: \(lastBroadcastRecognitionSummary)",
+            "--- 黑匣子日志（最近 \(blackBoxLogs.count) 条）---",
+            blackBoxLogExportText,
             "================================================",
         ].joined(separator: "\n")
     }

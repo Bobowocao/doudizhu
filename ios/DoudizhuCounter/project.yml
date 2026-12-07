@@ -7,8 +7,8 @@ settings:
   base:
     SWIFT_VERSION: "5.9"
     TARGETED_DEVICE_FAMILY: "1" # iPhone (iPhone 15 priority)
-    MARKETING_VERSION: "2.1.2"
-    CURRENT_PROJECT_VERSION: "44"
+    MARKETING_VERSION: "2.1.3"
+    CURRENT_PROJECT_VERSION: "45"
     COREML_CODEGEN_LANGUAGE: None
 targets:
   DoudizhuCounter:
@@ -84,6 +84,7 @@ targets:
         buildPhase: resources
     dependencies:
       - sdk: ReplayKit.framework
+      - sdk: Network.framework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.doudizhucounter.alpha.BroadcastUpload

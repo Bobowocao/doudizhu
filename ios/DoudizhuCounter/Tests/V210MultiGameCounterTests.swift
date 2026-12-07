@@ -309,11 +309,11 @@ final class V210MultiGameCounterTests: XCTestCase {
         #if canImport(Network)
         final class StateBox: @unchecked Sendable {
             private let lock = NSLock()
-            var receivedEnvelope: BroadcastWireEnvelope?
+            var receivedEnvelopes: [BroadcastWireEnvelope] = []
             var returnedConfig: BroadcastSessionConfig?
 
-            func setEnvelope(_ env: BroadcastWireEnvelope) {
-                lock.lock(); receivedEnvelope = env; lock.unlock()
+            func appendEnvelope(_ env: BroadcastWireEnvelope) {
+                lock.lock(); receivedEnvelopes.append(env); lock.unlock()
             }
             func setConfig(_ cfg: BroadcastSessionConfig) {
                 lock.lock(); returnedConfig = cfg; lock.unlock()
@@ -327,14 +327,16 @@ final class V210MultiGameCounterTests: XCTestCase {
             isActive: true,
             targetFPS: 3.5
         )
-        let receivedExp = expectation(description: "loopback server received envelope")
-        let responseExp = expectation(description: "loopback client received config response")
+        let receivedExp = expectation(description: "udp server received both pre-vision heartbeat and vision result")
+        receivedExp.expectedFulfillmentCount = 2
+        let configExp = expectation(description: "udp client received config ack")
+        configExp.assertForOverFulfill = false
 
         let server = LocalBroadcastLoopbackServer(
             port: 0,
             configProvider: { expectedConfig },
             onEnvelopeReceived: { env in
-                box.setEnvelope(env)
+                box.appendEnvelope(env)
                 receivedExp.fulfill()
             }
         )
@@ -345,19 +347,19 @@ final class V210MultiGameCounterTests: XCTestCase {
         while (!server.isListening || server.boundPort == 0) && Date() < deadline {
             Thread.sleep(forTimeInterval: 0.02)
         }
-        XCTAssertTrue(server.isListening, "NWListener 应在 127.0.0.1 顺利进入监听态")
+        XCTAssertTrue(server.isListening, "UDP NWListener 应在 127.0.0.1 顺利进入监听态")
         XCTAssertGreaterThan(server.boundPort, 0)
 
-        let report = makeReport(hand: [.three, .two, .ace], leftBadge: 14, rightBadge: 16)
-        let payload = BroadcastRecognitionPayload.from(
-            report: report,
-            seq: 1,
-            sessionId: "sess-loopback-1",
-            variant: .wakeng,
-            platform: .weileMiniProgram
-        )
-        let hb = BroadcastHeartbeat(
-            sessionId: "sess-loopback-1",
+        let client = LocalBroadcastLoopbackClient(host: "127.0.0.1", port: server.boundPort)
+        defer { client.close() }
+        client.onConfigUpdated = { cfg in
+            box.setConfig(cfg)
+            configExp.fulfill()
+        }
+
+        // 1. 先发轻量心跳包
+        let preHB = BroadcastHeartbeat(
+            sessionId: "sess-udp-1",
             frameHeartbeat: 7,
             rawWidth: 1179,
             rawHeight: 2556,
@@ -366,24 +368,52 @@ final class V210MultiGameCounterTests: XCTestCase {
             orientationRaw: 6,
             pixelFormatFourCC: "420v",
             skipReason: nil,
-            isBroadcastActive: true
+            isBroadcastActive: true,
+            stage: .preVisionHeartbeat,
+            visionSummary: "准备识图"
         )
-        let envelope = BroadcastWireEnvelope(heartbeat: hb, payload: payload)
-
-        let client = LocalBroadcastLoopbackClient(host: "127.0.0.1", port: server.boundPort)
-        client.send(envelope: envelope, allowDropWhenBusy: false) { result in
-            if case .success(let cfg) = result {
-                box.setConfig(cfg)
+        let preSendExp = expectation(description: "send pre-vision heartbeat")
+        client.send(envelope: BroadcastWireEnvelope(heartbeat: preHB, payload: nil)) { res in
+            if case .failure(let err) = res {
+                XCTFail("先发心跳包不应报错: \(err)")
             }
-            responseExp.fulfill()
+            preSendExp.fulfill()
         }
+        wait(for: [preSendExp, configExp], timeout: 3.0)
 
-        wait(for: [receivedExp, responseExp], timeout: 3.0)
-        XCTAssertEqual(box.receivedEnvelope?.heartbeat.sessionId, "sess-loopback-1")
-        XCTAssertEqual(box.receivedEnvelope?.heartbeat.frameHeartbeat, 7)
-        XCTAssertEqual(box.receivedEnvelope?.heartbeat.pixelFormatFourCC, "420v")
-        XCTAssertEqual(box.receivedEnvelope?.payload?.seq, 1)
-        XCTAssertEqual(box.receivedEnvelope?.payload?.toScreenshotRecognitionReport().confirmedHandCards.count, 3)
+        // 2. 再发识图结果包
+        let report = makeReport(hand: [.three, .two, .ace], leftBadge: 14, rightBadge: 16)
+        let payload = BroadcastRecognitionPayload.from(
+            report: report,
+            seq: 1,
+            sessionId: "sess-udp-1",
+            variant: .wakeng,
+            platform: .weileMiniProgram
+        )
+        let resultHB = BroadcastHeartbeat(
+            sessionId: "sess-udp-1",
+            frameHeartbeat: 7,
+            rawWidth: 1179,
+            rawHeight: 2556,
+            uprightWidth: 2556,
+            uprightHeight: 1179,
+            orientationRaw: 6,
+            pixelFormatFourCC: "420v",
+            skipReason: nil,
+            isBroadcastActive: true,
+            stage: .visionResult,
+            visionSummary: "识图完成: 手牌3张"
+        )
+        client.send(envelope: BroadcastWireEnvelope(heartbeat: resultHB, payload: payload))
+
+        wait(for: [receivedExp], timeout: 3.0)
+        XCTAssertEqual(box.receivedEnvelopes.count, 2)
+        XCTAssertEqual(box.receivedEnvelopes.first?.heartbeat.stage, .preVisionHeartbeat)
+        XCTAssertNil(box.receivedEnvelopes.first?.payload)
+        XCTAssertEqual(box.receivedEnvelopes.last?.heartbeat.stage, .visionResult)
+        XCTAssertEqual(box.receivedEnvelopes.last?.heartbeat.pixelFormatFourCC, "420v")
+        XCTAssertEqual(box.receivedEnvelopes.last?.payload?.seq, 1)
+        XCTAssertEqual(box.receivedEnvelopes.last?.payload?.toScreenshotRecognitionReport().confirmedHandCards.count, 3)
         XCTAssertEqual(box.returnedConfig, expectedConfig)
         #else
         throw XCTSkip("Network.framework unavailable on this platform")
@@ -471,8 +501,9 @@ final class V210MultiGameCounterTests: XCTestCase {
             uprightHeight: 0,
             orientationRaw: 1,
             pixelFormatFourCC: "none",
-            skipReason: "启动首包探测",
-            isBroadcastActive: true
+            skipReason: "UDP 启动包探测",
+            isBroadcastActive: true,
+            stage: .startupProbe
         )
         let probeEnvelope = BroadcastWireEnvelope(heartbeat: probeHeartbeat, payload: nil)
         let expectedCfg = BroadcastSessionConfig(
@@ -496,14 +527,15 @@ final class V210MultiGameCounterTests: XCTestCase {
         let allocatedPort = server.boundPort
         XCTAssertGreaterThan(allocatedPort, 0)
 
-        // 场景 A：活跃监听端口下 sendWithRetries 一次探测成功并取回主 App 配置
+        // 场景 A：活跃 UDP 监听端口下 sendStartupProbeWithRetries 一次探测成功并取回主 App 配置
         let okBox = ProbeResultBox()
-        let okExp = expectation(description: "startup probe succeeds")
+        let okExp = expectation(description: "udp startup probe succeeds")
         let okClient = LocalBroadcastLoopbackClient(host: "127.0.0.1", port: allocatedPort)
-        okClient.sendWithRetries(
+        defer { okClient.close() }
+        okClient.sendStartupProbeWithRetries(
             envelope: probeEnvelope,
             maxAttempts: 3,
-            timeoutInterval: 0.8,
+            timeoutInterval: 0.7,
             retryDelaySeconds: 0.05
         ) { result in
             if case .success(let cfg) = result {
@@ -519,12 +551,13 @@ final class V210MultiGameCounterTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.05)
 
         let failBox = ProbeResultBox()
-        let failExp = expectation(description: "startup probe fails after 3 retries")
+        let failExp = expectation(description: "udp startup probe fails after 3 retries")
         let failClient = LocalBroadcastLoopbackClient(host: "127.0.0.1", port: allocatedPort)
-        failClient.sendWithRetries(
+        defer { failClient.close() }
+        failClient.sendStartupProbeWithRetries(
             envelope: probeEnvelope,
             maxAttempts: 3,
-            timeoutInterval: 0.4,
+            timeoutInterval: 0.25,
             retryDelaySeconds: 0.05
         ) { result in
             if case .failure(let err) = result {

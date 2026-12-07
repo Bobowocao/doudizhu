@@ -1,6 +1,6 @@
 //
 // SampleHandler.swift
-// BroadcastUploadExtension (v2.1.1 - ReplayKit 扩展内轻量纯 Swift 模板识图 + 127.0.0.1 本地回环主通道)
+// BroadcastUploadExtension (v2.1.3 - IPv4 UDP 127.0.0.1:18999 先发心跳再识图 + 异常强弹窗诊断)
 //
 import CoreMedia
 import CoreVideo
@@ -39,6 +39,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
         stateLock.unlock()
 
+        loopbackClient.onConfigUpdated = { [weak self] cfg in
+            self?.updateCachedConfig(cfg)
+        }
+
         if var groupCfg = bridge.readConfig() {
             groupCfg.isActive = true
             bridge.writeConfig(groupCfg)
@@ -53,15 +57,17 @@ final class SampleHandler: RPBroadcastSampleHandler {
             uprightHeight: 0,
             orientationRaw: 1,
             pixelFormatFourCC: "none",
-            skipReason: "扩展已启动，正在探测 127.0.0.1 主App通道",
-            isBroadcastActive: true
+            skipReason: "扩展已启动，UDP(127.0.0.1:18999)首包握手中",
+            isBroadcastActive: true,
+            stage: .startupProbe,
+            visionSummary: nil
         )
         bridge.writeHeartbeat(startHeartbeat)
         let envelope = BroadcastWireEnvelope(heartbeat: startHeartbeat, payload: nil)
-        loopbackClient.sendWithRetries(
+        loopbackClient.sendStartupProbeWithRetries(
             envelope: envelope,
             maxAttempts: 3,
-            timeoutInterval: 1.0,
+            timeoutInterval: 0.7,
             retryDelaySeconds: 0.25
         ) { [weak self] result in
             guard let self else { return }
@@ -69,20 +75,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
             case .success(let remoteConfig):
                 self.updateCachedConfig(remoteConfig)
             case .failure(let error):
-                self.stateLock.lock()
-                let alreadyFinished = self.isBroadcastFinished
-                let currentSid = self.sessionId
-                self.stateLock.unlock()
-                guard !alreadyFinished, currentSid == newSessionId else { return }
-                let nsErr = error as NSError
-                let diagError = NSError(
-                    domain: nsErr.domain,
-                    code: nsErr.code,
-                    userInfo: [
-                        NSLocalizedDescriptionKey: "录屏扩展连接主 App 失败 (code=\(nsErr.code), domain=\(nsErr.domain))。\n请先打开主 App 保持后台画中画/监听运行后再开录屏。\n\(nsErr.localizedDescription)"
-                    ]
+                self.reportFailureAndFinishBroadcast(
+                    error: error,
+                    title: "ReplayKit 扩展启动包连接主 App 失败",
+                    sessionId: newSessionId
                 )
-                self.finishBroadcastWithError(diagError)
             }
         }
     }
@@ -120,10 +117,14 @@ final class SampleHandler: RPBroadcastSampleHandler {
             orientationRaw: 1,
             pixelFormatFourCC: "none",
             skipReason: "录屏已停止",
-            isBroadcastActive: false
+            isBroadcastActive: false,
+            stage: .stopped,
+            visionSummary: nil
         )
         bridge.writeHeartbeat(stopHeartbeat)
-        loopbackClient.send(envelope: BroadcastWireEnvelope(heartbeat: stopHeartbeat, payload: nil), allowDropWhenBusy: false, timeoutInterval: 0.5)
+        loopbackClient.send(envelope: BroadcastWireEnvelope(heartbeat: stopHeartbeat, payload: nil)) { [weak self] _ in
+            self?.loopbackClient.close()
+        }
     }
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
@@ -170,54 +171,56 @@ final class SampleHandler: RPBroadcastSampleHandler {
             stateLock.unlock()
         }
 
-        // 布局预检：若用户尚停留在竖屏界面或尺寸比例非微乐横屏，仍上报心跳诊断但不做无效大图解码
-        guard BGRImageBuffer.isCompatibleUprightDimensions(width: upW, height: upH) else {
-            let skipMsg = upW < upH
+        // 第一步（先发心跳）：无论当前帧是否兼容、尚未跑识图前，先发一条轻量 UDP 心跳给主 App
+        let preCompatible = BGRImageBuffer.isCompatibleUprightDimensions(width: upW, height: upH)
+        let preSkipReason: String? = preCompatible
+            ? nil
+            : (upW < upH
                 ? "竖屏画面(\(upW)x\(upH), rot=\(orientationRaw))等待横屏"
-                : "比例不兼容(\(upW)x\(upH), rot=\(orientationRaw))"
-            let hb = BroadcastHeartbeat(
-                sessionId: sid,
-                frameHeartbeat: hbSeq,
-                rawWidth: rawW,
-                rawHeight: rawH,
-                uprightWidth: upW,
-                uprightHeight: upH,
-                orientationRaw: orientationRaw,
-                pixelFormatFourCC: fourCC,
-                skipReason: skipMsg,
-                isBroadcastActive: true
-            )
-            sendEnvelope(BroadcastWireEnvelope(heartbeat: hb, payload: nil))
+                : "比例不兼容(\(upW)x\(upH), rot=\(orientationRaw))")
+
+        let preHeartbeat = BroadcastHeartbeat(
+            sessionId: sid,
+            frameHeartbeat: hbSeq,
+            rawWidth: rawW,
+            rawHeight: rawH,
+            uprightWidth: upW,
+            uprightHeight: upH,
+            orientationRaw: orientationRaw,
+            pixelFormatFourCC: fourCC,
+            skipReason: preSkipReason,
+            isBroadcastActive: true,
+            stage: .preVisionHeartbeat,
+            visionSummary: preCompatible ? "准备识图(\(activeConfig.variant.shortBadgeTitle)/\(activeConfig.platform.shortLabel))" : nil
+        )
+        sendEnvelope(BroadcastWireEnvelope(heartbeat: preHeartbeat, payload: nil), sessionId: sid)
+
+        guard preCompatible else {
             return
         }
 
         guard let activeRecognizer else {
-            let hb = BroadcastHeartbeat(
-                sessionId: sid,
-                frameHeartbeat: hbSeq,
-                rawWidth: rawW,
-                rawHeight: rawH,
-                uprightWidth: upW,
-                uprightHeight: upH,
-                orientationRaw: orientationRaw,
-                pixelFormatFourCC: fourCC,
-                skipReason: "扩展模板库 known_layout_v1.bin 加载失败",
-                isBroadcastActive: true
+            let err = NSError(
+                domain: "BroadcastUploadExtension.Vision",
+                code: -10,
+                userInfo: [NSLocalizedDescriptionKey: "扩展模板库 known_layout_v1.bin 加载失败"]
             )
-            sendEnvelope(BroadcastWireEnvelope(heartbeat: hb, payload: nil))
+            reportFailureAndFinishBroadcast(error: err, title: "识图初始化失败", sessionId: sid)
             return
         }
 
         let ruleProfile = GameRuleProfile.profile(for: activeConfig.variant)
         let roiProfile = PlatformROIProfile.defaultProfile(for: activeConfig.platform)
 
+        // 第二步（再跑识图）& 第三步（发识图结果包，含 0 张牌状态与耗时）
         autoreleasepool {
             guard let rawBGR = BGRImageBuffer.from(
                 pixelBuffer: pixelBuffer,
                 orientation: orientationRaw,
                 scaleToCalibrated: true
             ) else {
-                let hb = BroadcastHeartbeat(
+                let failSummary = "像素转换失败(fmt=\(fourCC), \(rawW)x\(rawH)->\(upW)x\(upH))"
+                let failHB = BroadcastHeartbeat(
                     sessionId: sid,
                     frameHeartbeat: hbSeq,
                     rawWidth: rawW,
@@ -226,10 +229,12 @@ final class SampleHandler: RPBroadcastSampleHandler {
                     uprightHeight: upH,
                     orientationRaw: orientationRaw,
                     pixelFormatFourCC: fourCC,
-                    skipReason: "像素格式不支持(\(fourCC))",
-                    isBroadcastActive: true
+                    skipReason: failSummary,
+                    isBroadcastActive: true,
+                    stage: .visionResult,
+                    visionSummary: failSummary
                 )
-                sendEnvelope(BroadcastWireEnvelope(heartbeat: hb, payload: nil))
+                sendEnvelope(BroadcastWireEnvelope(heartbeat: failHB, payload: nil), sessionId: sid)
                 return
             }
 
@@ -247,6 +252,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 let nextPayloadSeq = payloadSeq
                 stateLock.unlock()
 
+                let handCount = report.confirmedHandCards.count
+                let leftStr = report.leftRemainingCount.map(String.init) ?? "-"
+                let rightStr = report.rightRemainingCount.map(String.init) ?? "-"
+                let resultSummary = "识图完成(\(String(format: "%.1f", report.processingTimeMs))ms): 手牌\(handCount)张, 桌面[\(report.tableStatus):\(report.tableCards.count)张], 左\(leftStr)/右\(rightStr)"
+
                 let payload = BroadcastRecognitionPayload.from(
                     report: report,
                     seq: nextPayloadSeq,
@@ -254,7 +264,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
                     variant: activeConfig.variant,
                     platform: activeConfig.platform
                 )
-                let hb = BroadcastHeartbeat(
+                let resultHB = BroadcastHeartbeat(
                     sessionId: sid,
                     frameHeartbeat: hbSeq,
                     rawWidth: rawW,
@@ -264,37 +274,51 @@ final class SampleHandler: RPBroadcastSampleHandler {
                     orientationRaw: orientationRaw,
                     pixelFormatFourCC: fourCC,
                     skipReason: nil,
-                    isBroadcastActive: true
+                    isBroadcastActive: true,
+                    stage: .visionResult,
+                    visionSummary: resultSummary
                 )
-                sendEnvelope(BroadcastWireEnvelope(heartbeat: hb, payload: payload))
+                sendEnvelope(BroadcastWireEnvelope(heartbeat: resultHB, payload: payload), sessionId: sid)
             } catch {
-                let hb = BroadcastHeartbeat(
-                    sessionId: sid,
-                    frameHeartbeat: hbSeq,
-                    rawWidth: rawW,
-                    rawHeight: rawH,
-                    uprightWidth: upW,
-                    uprightHeight: upH,
-                    orientationRaw: orientationRaw,
-                    pixelFormatFourCC: fourCC,
-                    skipReason: "识图异常: \(error.localizedDescription)",
-                    isBroadcastActive: true
-                )
-                sendEnvelope(BroadcastWireEnvelope(heartbeat: hb, payload: nil))
+                reportFailureAndFinishBroadcast(error: error, title: "扩展识图异常", sessionId: sid)
             }
         }
     }
 
-    private func sendEnvelope(_ envelope: BroadcastWireEnvelope) {
+    private func sendEnvelope(_ envelope: BroadcastWireEnvelope, sessionId expectedSid: String) {
         bridge.writeHeartbeat(envelope.heartbeat)
         if let payload = envelope.payload {
             bridge.publishPayload(payload)
         }
-        loopbackClient.send(envelope: envelope, allowDropWhenBusy: true) { [weak self] result in
-            if case .success(let remoteConfig) = result {
-                self?.updateCachedConfig(remoteConfig)
+        loopbackClient.send(envelope: envelope) { [weak self] result in
+            if case .failure(let error) = result {
+                self?.reportFailureAndFinishBroadcast(
+                    error: error,
+                    title: "UDP(127.0.0.1:18999) 发送失败",
+                    sessionId: expectedSid
+                )
             }
         }
+    }
+
+    private func reportFailureAndFinishBroadcast(error: Error, title: String, sessionId expectedSid: String) {
+        stateLock.lock()
+        let alreadyFinished = isBroadcastFinished || (sessionId != expectedSid)
+        if !alreadyFinished {
+            isBroadcastFinished = true
+        }
+        stateLock.unlock()
+        guard !alreadyFinished else { return }
+
+        let nsErr = error as NSError
+        let diagError = NSError(
+            domain: nsErr.domain,
+            code: nsErr.code,
+            userInfo: [
+                NSLocalizedDescriptionKey: "\(title) (code=\(nsErr.code), domain=\(nsErr.domain))。\n请确认主 App 在前台/后台画中画保活状态。\n\(nsErr.localizedDescription)"
+            ]
+        )
+        finishBroadcastWithError(diagError)
     }
 
     private func updateCachedConfig(_ config: BroadcastSessionConfig) {

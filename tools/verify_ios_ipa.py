@@ -341,6 +341,7 @@ def verify_ipa_package(path: str | Path) -> dict[str, Any]:
         ext_macho_ok = False
         ext_point_ok = False
         ext_process_mode_ok = False
+        ext_principal_ok = False
         ext_tpl_ok = False
         ext_heavy_models: list[str] = []
         main_app_group = str(plist_data.get("AppGroupIdentifier") or "").strip() if isinstance(plist_data, dict) else ""
@@ -370,6 +371,8 @@ def verify_ipa_package(path: str | Path) -> dict[str, Any]:
                     if isinstance(ns_ext, dict):
                         ext_point_ok = ns_ext.get("NSExtensionPointIdentifier") == "com.apple.broadcast-services-upload"
                         ext_process_mode_ok = ns_ext.get("RPBroadcastProcessMode") == "RPBroadcastProcessModeSampleBuffer"
+                        principal_cls = str(ns_ext.get("NSExtensionPrincipalClass") or "")
+                        ext_principal_ok = principal_cls.endswith(".SampleHandler")
                     ext_app_group = str(ext_plist.get("AppGroupIdentifier") or "").strip()
                     ext_local_net_ok = _has_local_networking(ext_plist)
             except Exception:
@@ -390,17 +393,18 @@ def verify_ipa_package(path: str | Path) -> dict[str, Any]:
             and ext_macho_ok
             and ext_point_ok
             and ext_process_mode_ok
+            and ext_principal_ok
             and ext_tpl_ok
             and (len(ext_heavy_models) == 0)
             and loopback_ats_ok
         )
         add_check(
             "broadcast_extension_and_loopback",
-            "ReplayKit 录屏扩展与轻量视觉隔离及 127.0.0.1 本地回环放行（兼容免费签名）",
+            "ReplayKit 录屏扩展与轻量视觉隔离及 127.0.0.1 UDP 回环放行（兼容免费签名）",
             ext_all_ok,
             (
                 f"ext_exists={ext_exists}, macho={ext_macho_ok}, point={ext_point_ok}, "
-                f"sample_mode={ext_process_mode_ok}, tpl_bin={ext_tpl_ok}, "
+                f"sample_mode={ext_process_mode_ok}, principal={ext_principal_ok}, tpl_bin={ext_tpl_ok}, "
                 f"heavy_models={len(ext_heavy_models)}, local_net={main_local_net_ok}/{ext_local_net_ok}, "
                 f"app_group_fallback={main_app_group or '-'}/{ext_app_group or '-'}"
             ),

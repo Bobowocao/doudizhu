@@ -319,8 +319,41 @@ struct ToolsTabView: View {
                 .buttonStyle(.plain)
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("127.0.0.1 监听：\(inputManager.loopbackServerStatus) · 收帧 \(inputManager.receivedBroadcastFrames)")
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("黑匣子实时日志（UDP 127.0.0.1:18999）")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color.primary)
+                    Spacer()
+                    Button {
+                        UIPasteboard.general.string = inputManager.buildReplayKitDiagnosticSummaryText()
+                        copyNotice = "已复制黑匣子日志（\(inputManager.blackBoxLogs.count) 条）"
+                    } label: {
+                        Label("复制黑匣子", systemImage: "doc.on.doc")
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.accentColor.opacity(0.14))
+                            .foregroundStyle(Color.accentColor)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        inputManager.clearBlackBoxLogs()
+                    } label: {
+                        Text("清空")
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color(.secondarySystemGroupedBackground))
+                            .foregroundStyle(Color.secondary)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Text("UDP：\(inputManager.loopbackServerStatus) · 收帧 \(inputManager.receivedBroadcastFrames)")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(inputManager.isLoopbackServerListening ? Color.green : Color.orange)
                 Text("帧规格：\(inputManager.lastBroadcastFrameResolution) · 识别：\(inputManager.lastBroadcastRecognitionSummary)")
@@ -334,6 +367,32 @@ struct ToolsTabView: View {
                 Text(inputManager.appGroupDiagnosticText)
                     .font(.system(size: 10, weight: .regular, design: .rounded))
                     .foregroundStyle(Color.secondary)
+
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 3) {
+                            ForEach(Array(inputManager.blackBoxLogs.enumerated()), id: \.offset) { idx, line in
+                                Text(line)
+                                    .font(.system(size: 10, weight: .regular, design: .monospaced))
+                                    .foregroundStyle(Color.primary.opacity(0.88))
+                                    .textSelection(.enabled)
+                                    .id(idx)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(height: 150)
+                    .padding(8)
+                    .background(Color(.secondarySystemGroupedBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .onChange(of: inputManager.blackBoxLogs.count) { count in
+                        if count > 0 {
+                            withAnimation(.easeOut(duration: 0.15)) {
+                                proxy.scrollTo(count - 1, anchor: .bottom)
+                            }
+                        }
+                    }
+                }
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
