@@ -290,7 +290,7 @@ struct ToolsTabView: View {
                 Button {
                     let result = DecisionTraceLogger.exportRecent10MinutesText()
                     UIPasteboard.general.string = result.text
-                    copyNotice = "已复制最近10分钟取证日志（\(result.entryCount) 条）"
+                    copyNotice = "已复制最近10分钟取证日志（\(result.count) 条）"
                 } label: {
                     Label("复制10分钟日志", systemImage: "doc.on.doc")
                         .font(.system(size: 12, weight: .semibold, design: .rounded))

@@ -318,11 +318,9 @@ struct StartTabView: View {
                         .font(.system(size: 13, weight: .bold, design: .rounded))
                         .foregroundStyle(Color.primary)
                     Spacer()
-                    if let wp = rec.winPercentInt {
-                        Text("胜率 \(wp)%")
-                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(Color.green)
-                    }
+                    Text("胜率 \(rec.winPercentInt)%")
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color.green)
                 }
             } else {
                 Text(pipeline.lastDecisionText)
