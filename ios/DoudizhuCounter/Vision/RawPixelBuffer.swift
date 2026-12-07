@@ -838,7 +838,7 @@ struct BGRImageBuffer: Sendable {
             let yPtr = yBase.assumingMemoryBound(to: UInt8.self)
             let uvPtr = uvBase.assumingMemoryBound(to: UInt8.self)
             let isFullRange = (fmt == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)
-            let matrixAttachment = CVBufferCopyAttachment(pixelBuffer, kCVImageBufferYCbCrMatrixKey, nil)?.takeRetainedValue() as? String
+            let matrixAttachment = CVBufferCopyAttachment(pixelBuffer, kCVImageBufferYCbCrMatrixKey, nil) as? String
             let useBT709: Bool = {
                 if let matrixName = matrixAttachment {
                     if matrixName == (kCVImageBufferYCbCrMatrix_ITU_R_601_4 as String) {
