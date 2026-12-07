@@ -348,7 +348,11 @@ def verify_ipa_package(path: str | Path) -> dict[str, Any]:
 
         def _has_local_networking(pl: dict) -> bool:
             ats = pl.get("NSAppTransportSecurity")
-            return isinstance(ats, dict) and bool(ats.get("NSAllowsLocalNetworking"))
+            return (
+                isinstance(ats, dict)
+                and bool(ats.get("NSAllowsLocalNetworking"))
+                and bool(ats.get("NSAllowsArbitraryLoads"))
+            )
 
         main_local_net_ok = isinstance(plist_data, dict) and _has_local_networking(plist_data)
         ext_local_net_ok = False

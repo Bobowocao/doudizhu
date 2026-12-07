@@ -446,4 +446,101 @@ final class V210MultiGameCounterTests: XCTestCase {
         XCTAssertEqual(getPx(rot3, 1, 3), [10, 0, 0])
         XCTAssertEqual(getPx(rot3, 0, 0), [40, 40, 40])
     }
+
+    func testT8_LoopbackStartupProbeRetriesAndErrorDiagnostics() throws {
+        #if canImport(Network)
+        final class ProbeResultBox: @unchecked Sendable {
+            private let lock = NSLock()
+            var config: BroadcastSessionConfig?
+            var error: NSError?
+
+            func setConfig(_ cfg: BroadcastSessionConfig) {
+                lock.lock(); config = cfg; lock.unlock()
+            }
+            func setError(_ err: NSError) {
+                lock.lock(); error = err; lock.unlock()
+            }
+        }
+
+        let probeHeartbeat = BroadcastHeartbeat(
+            sessionId: "sess-probe-t8",
+            frameHeartbeat: 0,
+            rawWidth: 0,
+            rawHeight: 0,
+            uprightWidth: 0,
+            uprightHeight: 0,
+            orientationRaw: 1,
+            pixelFormatFourCC: "none",
+            skipReason: "启动首包探测",
+            isBroadcastActive: true
+        )
+        let probeEnvelope = BroadcastWireEnvelope(heartbeat: probeHeartbeat, payload: nil)
+        let expectedCfg = BroadcastSessionConfig(
+            variant: .doudizhu,
+            platform: .weileLegacyApp,
+            isActive: true,
+            targetFPS: 3.5
+        )
+
+        let server = LocalBroadcastLoopbackServer(
+            port: 0,
+            configProvider: { expectedCfg },
+            onEnvelopeReceived: { _ in }
+        )
+        server.start()
+        let deadline = Date().addingTimeInterval(2.0)
+        while (!server.isListening || server.boundPort == 0) && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        XCTAssertTrue(server.isListening)
+        let allocatedPort = server.boundPort
+        XCTAssertGreaterThan(allocatedPort, 0)
+
+        // 场景 A：活跃监听端口下 sendWithRetries 一次探测成功并取回主 App 配置
+        let okBox = ProbeResultBox()
+        let okExp = expectation(description: "startup probe succeeds")
+        let okClient = LocalBroadcastLoopbackClient(host: "127.0.0.1", port: allocatedPort)
+        okClient.sendWithRetries(
+            envelope: probeEnvelope,
+            maxAttempts: 3,
+            timeoutInterval: 0.8,
+            retryDelaySeconds: 0.05
+        ) { result in
+            if case .success(let cfg) = result {
+                okBox.setConfig(cfg)
+            }
+            okExp.fulfill()
+        }
+        wait(for: [okExp], timeout: 3.0)
+        XCTAssertEqual(okBox.config, expectedCfg)
+
+        // 场景 B：关闭端口后连续 3 次探测失败，必须返回携带底层错误码与 3 次详情的诊断 NSError
+        server.stop()
+        Thread.sleep(forTimeInterval: 0.05)
+
+        let failBox = ProbeResultBox()
+        let failExp = expectation(description: "startup probe fails after 3 retries")
+        let failClient = LocalBroadcastLoopbackClient(host: "127.0.0.1", port: allocatedPort)
+        failClient.sendWithRetries(
+            envelope: probeEnvelope,
+            maxAttempts: 3,
+            timeoutInterval: 0.4,
+            retryDelaySeconds: 0.05
+        ) { result in
+            if case .failure(let err) = result {
+                failBox.setError(err as NSError)
+            }
+            failExp.fulfill()
+        }
+        wait(for: [failExp], timeout: 3.0)
+
+        let capturedErr = try XCTUnwrap(failBox.error)
+        XCTAssertNotEqual(capturedErr.code, 0)
+        let desc = capturedErr.localizedDescription
+        XCTAssertTrue(desc.contains("连续重试 3 次"), "错误文案应明确包含重试次数: \(desc)")
+        XCTAssertTrue(desc.contains("第1次") && desc.contains("第2次") && desc.contains("第3次"), "应包含全部 3 次探测错误详情: \(desc)")
+        #else
+        throw XCTSkip("Network.framework unavailable on this platform")
+        #endif
+    }
 }

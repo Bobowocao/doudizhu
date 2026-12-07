@@ -10,6 +10,7 @@ import ReplayKit
 final class SampleHandler: RPBroadcastSampleHandler {
     private let stateLock = NSLock()
     private var isProcessingFrame = false
+    private var isBroadcastFinished = false
     private var lastProcessedTime: CFTimeInterval = 0
     private var sessionId: String = UUID().uuidString
     private var frameHeartbeat: Int = 0
@@ -29,6 +30,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         payloadSeq = 0
         lastProcessedTime = 0
         isProcessingFrame = false
+        isBroadcastFinished = false
         if let groupCfg = bridge.readConfig() {
             cachedConfig = groupCfg
         }
@@ -51,14 +53,36 @@ final class SampleHandler: RPBroadcastSampleHandler {
             uprightHeight: 0,
             orientationRaw: 1,
             pixelFormatFourCC: "none",
-            skipReason: "扩展已启动，等待首帧视频",
+            skipReason: "扩展已启动，正在探测 127.0.0.1 主App通道",
             isBroadcastActive: true
         )
         bridge.writeHeartbeat(startHeartbeat)
         let envelope = BroadcastWireEnvelope(heartbeat: startHeartbeat, payload: nil)
-        loopbackClient.send(envelope: envelope, allowDropWhenBusy: false) { [weak self] result in
-            if case .success(let remoteConfig) = result {
-                self?.updateCachedConfig(remoteConfig)
+        loopbackClient.sendWithRetries(
+            envelope: envelope,
+            maxAttempts: 3,
+            timeoutInterval: 1.0,
+            retryDelaySeconds: 0.25
+        ) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let remoteConfig):
+                self.updateCachedConfig(remoteConfig)
+            case .failure(let error):
+                self.stateLock.lock()
+                let alreadyFinished = self.isBroadcastFinished
+                let currentSid = self.sessionId
+                self.stateLock.unlock()
+                guard !alreadyFinished, currentSid == newSessionId else { return }
+                let nsErr = error as NSError
+                let diagError = NSError(
+                    domain: nsErr.domain,
+                    code: nsErr.code,
+                    userInfo: [
+                        NSLocalizedDescriptionKey: "录屏扩展连接主 App 失败 (code=\(nsErr.code), domain=\(nsErr.domain))。\n请先打开主 App 保持后台画中画/监听运行后再开录屏。\n\(nsErr.localizedDescription)"
+                    ]
+                )
+                self.finishBroadcastWithError(diagError)
             }
         }
     }
@@ -79,6 +103,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
 
         stateLock.lock()
+        isBroadcastFinished = true
         let sid = sessionId
         let hbCount = frameHeartbeat
         recognizer = nil
@@ -98,7 +123,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             isBroadcastActive: false
         )
         bridge.writeHeartbeat(stopHeartbeat)
-        loopbackClient.send(envelope: BroadcastWireEnvelope(heartbeat: stopHeartbeat, payload: nil), allowDropWhenBusy: false)
+        loopbackClient.send(envelope: BroadcastWireEnvelope(heartbeat: stopHeartbeat, payload: nil), allowDropWhenBusy: false, timeoutInterval: 0.5)
     }
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {

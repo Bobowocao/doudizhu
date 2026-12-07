@@ -117,7 +117,7 @@ struct ConfigTabView: View {
                 }
 
                 Section("扩展通信与系统诊断") {
-                    LabeledContent("版本信息", value: "v2.1.1 (Build 43)")
+                    LabeledContent("版本信息", value: "v2.1.2 (Build 44)")
                     LabeledContent("本地回环监听", value: inputManager.loopbackServerStatus)
                     LabeledContent("App Group 状态", value: inputManager.appGroupDiagnosticText)
                     LabeledContent("当前通信通道", value: inputManager.lastBroadcastTransportLabel)

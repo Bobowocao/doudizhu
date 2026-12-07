@@ -701,20 +701,24 @@ final class LocalBroadcastLoopbackServer: @unchecked Sendable {
 #endif
 
 final class LocalBroadcastLoopbackClient: @unchecked Sendable {
-    private let endpointURL: URL
+    let endpointURL: URL
     private let session: URLSession
     private let lock = NSLock()
     private var isRequestInFlight = false
+    private let retryQueue = DispatchQueue(label: "com.doudizhucounter.loopback.probe", qos: .userInitiated)
 
     init(host: String = "127.0.0.1", port: UInt16 = SharedBroadcastBridge.defaultLoopbackPort) {
         self.endpointURL = URL(string: "http://\(host):\(port)/frame")!
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 0.3
-        cfg.timeoutIntervalForResource = 0.3
+        cfg.timeoutIntervalForRequest = 1.5
+        cfg.timeoutIntervalForResource = 1.5
         cfg.waitsForConnectivity = false
         cfg.urlCache = nil
         cfg.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         cfg.httpMaximumConnectionsPerHost = 1
+        cfg.connectionProxyDictionary = [:]
+        cfg.allowsExpensiveNetworkAccess = true
+        cfg.allowsConstrainedNetworkAccess = true
         self.session = URLSession(configuration: cfg)
     }
 
@@ -725,10 +729,15 @@ final class LocalBroadcastLoopbackClient: @unchecked Sendable {
     func send(
         envelope: BroadcastWireEnvelope,
         allowDropWhenBusy: Bool = true,
+        timeoutInterval: TimeInterval = 0.3,
         completion: (@Sendable (Result<BroadcastSessionConfig, Error>) -> Void)? = nil
     ) {
         guard let jsonData = try? JSONEncoder().encode(envelope) else {
-            completion?(.failure(NSError(domain: "LocalBroadcastLoopbackClient", code: -1)))
+            completion?(.failure(NSError(
+                domain: "LocalBroadcastLoopbackClient",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "JSON 编码失败"]
+            )))
             return
         }
 
@@ -744,9 +753,10 @@ final class LocalBroadcastLoopbackClient: @unchecked Sendable {
 
         var request = URLRequest(url: endpointURL)
         request.httpMethod = "POST"
-        request.timeoutInterval = 0.3
+        request.timeoutInterval = timeoutInterval
         request.httpBody = jsonData
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("close", forHTTPHeaderField: "Connection")
 
         let task = session.dataTask(with: request) { [weak self] data, response, error in
             if allowDropWhenBusy, let self {
@@ -760,16 +770,90 @@ final class LocalBroadcastLoopbackClient: @unchecked Sendable {
             }
             if let http = response as? HTTPURLResponse,
                !(200...299).contains(http.statusCode) {
-                completion?(.failure(NSError(domain: "LocalBroadcastLoopbackClient", code: http.statusCode)))
+                completion?(.failure(NSError(
+                    domain: "LocalBroadcastLoopbackClient.HTTP",
+                    code: http.statusCode,
+                    userInfo: [NSLocalizedDescriptionKey: "HTTP 状态码异常: \(http.statusCode)"]
+                )))
                 return
             }
             if let data,
                let config = try? JSONDecoder().decode(BroadcastSessionConfig.self, from: data) {
                 completion?(.success(config))
             } else {
-                completion?(.failure(NSError(domain: "LocalBroadcastLoopbackClient", code: -2)))
+                completion?(.failure(NSError(
+                    domain: "LocalBroadcastLoopbackClient",
+                    code: -2,
+                    userInfo: [NSLocalizedDescriptionKey: "响应体解析 BroadcastSessionConfig 失败"]
+                )))
             }
         }
         task.resume()
+    }
+
+    func sendWithRetries(
+        envelope: BroadcastWireEnvelope,
+        maxAttempts: Int = 3,
+        timeoutInterval: TimeInterval = 1.0,
+        retryDelaySeconds: TimeInterval = 0.25,
+        completion: @escaping @Sendable (Result<BroadcastSessionConfig, Error>) -> Void
+    ) {
+        let clampedAttempts = max(1, maxAttempts)
+        performProbeAttempt(
+            envelope: envelope,
+            attempt: 1,
+            maxAttempts: clampedAttempts,
+            timeoutInterval: timeoutInterval,
+            retryDelaySeconds: retryDelaySeconds,
+            attemptErrors: [],
+            completion: completion
+        )
+    }
+
+    private func performProbeAttempt(
+        envelope: BroadcastWireEnvelope,
+        attempt: Int,
+        maxAttempts: Int,
+        timeoutInterval: TimeInterval,
+        retryDelaySeconds: TimeInterval,
+        attemptErrors: [String],
+        completion: @escaping @Sendable (Result<BroadcastSessionConfig, Error>) -> Void
+    ) {
+        send(envelope: envelope, allowDropWhenBusy: false, timeoutInterval: timeoutInterval) { [weak self] result in
+            switch result {
+            case .success(let config):
+                completion(.success(config))
+            case .failure(let error):
+                let nsErr = error as NSError
+                let entry = "第\(attempt)次[\(nsErr.domain):\(nsErr.code)] \(nsErr.localizedDescription)"
+                let nextErrors = attemptErrors + [entry]
+                if attempt >= maxAttempts {
+                    let endpointStr = self?.endpointURL.absoluteString ?? "http://127.0.0.1:18999/frame"
+                    let message = "无法连接主App本地监听(\(endpointStr))，已连续重试 \(maxAttempts) 次均失败：\n" + nextErrors.joined(separator: "\n")
+                    let wrapped = NSError(
+                        domain: nsErr.domain,
+                        code: nsErr.code,
+                        userInfo: [
+                            NSLocalizedDescriptionKey: message,
+                            NSUnderlyingErrorKey: nsErr,
+                        ]
+                    )
+                    completion(.failure(wrapped))
+                    return
+                }
+                guard let self else { return }
+                self.retryQueue.asyncAfter(deadline: .now() + retryDelaySeconds) {
+                    self.performProbeAttempt(
+                        envelope: envelope,
+                        attempt: attempt + 1,
+                        maxAttempts: maxAttempts,
+                        timeoutInterval: timeoutInterval,
+                        retryDelaySeconds: retryDelaySeconds,
+                        attemptErrors: nextErrors,
+                        completion: completion
+                    )
+                }
+            }
+        }
     }
 }

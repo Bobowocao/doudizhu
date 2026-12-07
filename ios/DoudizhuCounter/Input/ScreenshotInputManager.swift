@@ -313,7 +313,7 @@ final class ScreenshotInputManager: ObservableObject {
     func buildReplayKitDiagnosticSummaryText() -> String {
         let hbStr = lastBroadcastHeartbeatAt?.formatted(date: .omitted, time: .standard) ?? "无"
         return [
-            "=== ReplayKit 跨进程诊断摘要 (v2.1.1 Build 43) ===",
+            "=== ReplayKit 跨进程诊断摘要 (v2.1.2 Build 44) ===",
             "127.0.0.1 监听状态: \(loopbackServerStatus)",
             "App Group 状态: \(appGroupDiagnosticText)",
             "当前通道 / 扩展存活: \(lastBroadcastTransportLabel) / \(isBroadcastExtensionActive ? "推帧中" : "未推帧")",
