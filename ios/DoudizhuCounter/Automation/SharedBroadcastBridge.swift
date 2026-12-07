@@ -160,6 +160,7 @@ struct BroadcastRecognitionPayload: Codable, Equatable, Sendable {
         self.biddingUIMode = biddingUIMode
     }
 
+    #if !EXTENSION_LIGHTWEIGHT_VISION
     static func from(
         report: ScreenshotRecognitionReport,
         seq: Int,
@@ -239,7 +240,7 @@ struct BroadcastRecognitionPayload: Codable, Equatable, Sendable {
         }
         let kitty = publicKittyRaw.compactMap { CardRank(rawValue: $0) }
         return ScreenshotRecognitionReport(
-            engineVersion: "broadcast-ext-posix-udp-v2.1.4",
+            engineVersion: "broadcast-ext-posix-tcp-v2.1.6",
             readings: readings,
             handRanks: handRanks,
             tableStatus: tableStatus,
@@ -264,9 +265,10 @@ struct BroadcastRecognitionPayload: Codable, Equatable, Sendable {
             isFreeLeadTurn: isFreeLeadTurn,
             isCannotBeatVisible: isCannotBeatVisible,
             biddingUIMode: biddingUIMode,
-            visionSourceTag: "[Vision:ExtPOSIXUDP]"
+            visionSourceTag: "[Vision:ExtPOSIXTCP]"
         )
     }
+    #endif
 }
 
 struct BroadcastWireEnvelope: Codable, Equatable, Sendable {
