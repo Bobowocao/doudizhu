@@ -1,6 +1,32 @@
 import XCTest
 @testable import DoudizhuCounterCore
 
+@MainActor
+private final class V210MockAudioRouteInspector: AudioRouteInspecting {
+    var onRouteChanged: (([AudioOutputPortKind]) -> Void)?
+    var currentOutputPorts: [AudioOutputPortKind]
+
+    init(ports: [AudioOutputPortKind]) {
+        self.currentOutputPorts = ports
+    }
+}
+
+@MainActor
+private final class V210MockSpeechSynthesizer: SpeechSynthesizing {
+    private(set) var isSpeaking: Bool = false
+    private(set) var spokenTexts: [String] = []
+
+    func speak(text: String, rate: Float) {
+        _ = rate
+        isSpeaking = true
+        spokenTexts.append(text)
+    }
+
+    func stopSpeakingImmediately() {
+        isSpeaking = false
+    }
+}
+
 final class V210MultiGameCounterTests: XCTestCase {
     private func makeIsolatedDefaults() -> UserDefaults {
         let suiteName = "com.doudizhucounter.tests.\(UUID().uuidString)"
@@ -235,8 +261,8 @@ final class V210MultiGameCounterTests: XCTestCase {
     func testT5_DoudizhuZeroRegressionAndPureCounterIsolation() {
         let defaults = makeIsolatedDefaults()
         let voice = VoiceAdvisorEngine(
-            routeInspector: DefaultSafeAudioRouteInspector(ports: [.builtInSpeaker]),
-            synthesizer: CapturingSpeechSynthesizer()
+            routeInspector: V210MockAudioRouteInspector(ports: [.builtInSpeaker]),
+            synthesizer: V210MockSpeechSynthesizer()
         )
         let pipeline = AutoFramePipeline(
             traceLogURL: nil,
@@ -249,14 +275,14 @@ final class V210MultiGameCounterTests: XCTestCase {
         XCTAssertTrue(pipeline.isSpeakerMuteLockEnabled)
         XCTAssertTrue(voice.isSpeakerMuteLockEnabled)
         let rec = DouZeroRecommendation(
-            kind: .play,
+            kind: .playMove,
             primaryLabel: "三带一",
-            recommendedCards: [.three, .three, .three, .four],
             winProbability: 0.72,
-            isGuaranteedWin: false,
             style: .balanced,
-            fallbackReason: nil,
-            isCannotBeatShortCircuit: false
+            engineBadge: "WP+ResNet",
+            candidateMovesCount: 3,
+            recommendedCards: [.three, .three, .three, .four],
+            alternativeLabel: nil
         )
         let blocked = voice.handleRecommendation(rec, turnToken: "turn-1", mode: .visualAndEarpiece)
         XCTAssertFalse(blocked.didSpeak)
