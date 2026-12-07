@@ -4,8 +4,12 @@
 //
 import Combine
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 enum CaptureSourceKind: String, Codable, Sendable {
+    case replayKitBroadcast = "ReplayKit 连续录屏"
     case appIntent = "快捷指令无痕识图"
     case backgroundPhotoObserver = "后台系统截屏自动捕获"
     case shortcutsBackTap = "快捷指令 / 背部轻点"
@@ -15,6 +19,8 @@ enum CaptureSourceKind: String, Codable, Sendable {
 
     var traceSourceCode: String {
         switch self {
+        case .replayKitBroadcast:
+            return "replaykit"
         case .appIntent, .shortcutsBackTap:
             return "app_intent"
         case .backgroundPhotoObserver:
@@ -183,6 +189,15 @@ final class AutoFramePipeline: ObservableObject {
     @Published private(set) var currentRecommendation: DouZeroRecommendation? = nil
     @Published private(set) var liveSelfHand: [CardRank: Int] = CardRank.emptyCountMap()
     @Published private(set) var lastInferenceMs: Double = 0
+    @Published private(set) var gameVariant: GameVariant = .doudizhu
+    @Published private(set) var platformPreset: PlatformPreset = .weileLegacyApp
+    @Published private(set) var captureChannel: CaptureChannelMode = .shortcuts
+    @Published private(set) var appThemeMode: AppThemeMode = .system
+    @Published private(set) var isNewRoundHapticEnabled: Bool = true
+    @Published private(set) var isSpeakerMuteLockEnabled: Bool = true
+
+    let pureCounter = PureCardCounterEngine()
+    private let broadcastBridge = SharedBroadcastBridge()
 
     var decisionEngine: DouZeroDecisionEngine = DouZeroDecisionEngine()
     var voiceAdvisor: VoiceAdvisorEngine = VoiceAdvisorEngine.shared
@@ -352,6 +367,21 @@ final class AutoFramePipeline: ObservableObject {
         self.isDouZeroEnabled = DouZeroPreferencesStore.loadEnabled(from: preferencesDefaults)
         self.douZeroPlayStyle = DouZeroPreferencesStore.loadUserSelectableStyle(from: preferencesDefaults)
         self.advisorOutputMode = AdvisorOutputModeStore.load(from: preferencesDefaults)
+        let savedVariant = AppPreferencesStore.loadVariant(from: preferencesDefaults)
+        self.gameVariant = savedVariant
+        self.platformPreset = AppPreferencesStore.loadPlatform(from: preferencesDefaults)
+        self.captureChannel = AppPreferencesStore.loadCaptureChannel(from: preferencesDefaults)
+        self.appThemeMode = AppPreferencesStore.loadThemeMode(from: preferencesDefaults)
+        self.isNewRoundHapticEnabled = AppPreferencesStore.loadNewRoundHapticEnabled(from: preferencesDefaults)
+        let muteLock = AppPreferencesStore.loadSpeakerMuteLockEnabled(from: preferencesDefaults)
+        self.isSpeakerMuteLockEnabled = muteLock
+        self.voiceAdvisor.setSpeakerMuteLockEnabled(muteLock)
+        if savedVariant.isPureCounterOnly {
+            self.pureCounter.switchVariant(savedVariant)
+        }
+        self.pureCounter.onRoundDidReset = { [weak self] in
+            self?.triggerNewRoundHapticIfNeeded()
+        }
         clearLegacyPersistedPauseFlags()
     }
 
@@ -3960,5 +3990,148 @@ final class AutoFramePipeline: ObservableObject {
             outcomes.append(out)
         }
         return outcomes
+    }
+
+    // MARK: - v2.1.0 Multi-Game & Dual-Channel Support
+
+    var activeRuleProfile: GameRuleProfile {
+        GameRuleProfile.profile(for: gameVariant)
+    }
+
+    var activeDisplayRanks: [CardRank] {
+        activeRuleProfile.displayRanks
+    }
+
+    var activeAlertBanner: String? {
+        gameVariant.isPureCounterOnly ? pureCounter.alertBanner : reconciliationSummary.pipAlertText
+    }
+
+    func activeDisplayCounts(tracker: GameTrackerState) -> [CardRank: Int] {
+        gameVariant.isPureCounterOnly ? pureCounter.unknownOutsideHand : tracker.activeDisplayCounts
+    }
+
+    func activeDisplayRoundSequence(tracker: GameTrackerState) -> Int {
+        gameVariant.isPureCounterOnly ? pureCounter.roundSequence : tracker.roundSequence
+    }
+
+    func activeDisplayHasSelfHand(tracker: GameTrackerState) -> Bool {
+        gameVariant.isPureCounterOnly ? pureCounter.hasSelfHand : tracker.hasSelfHand
+    }
+
+    func setGameVariant(_ variant: GameVariant, tracker: GameTrackerState) {
+        AppPreferencesStore.saveVariant(variant, to: preferencesDefaults)
+        let changed = (gameVariant != variant)
+        gameVariant = variant
+        if changed {
+            tracker.startNewRound(archiveReason: "切换玩法 \(variant.displayName)")
+            resetPipelineHistory()
+            if variant.isPureCounterOnly {
+                pureCounter.switchVariant(variant)
+            } else {
+                pureCounter.resetRound(reason: "切换至斗地主待命", triggerHaptic: false)
+            }
+            lastDecisionText = "已切换至 \(variant.displayName)（\(variant.shortSubtitle)）"
+        }
+        syncBroadcastConfig(isActive: false)
+    }
+
+    func setPlatformPreset(_ preset: PlatformPreset) {
+        platformPreset = AppPreferencesStore.savePlatform(preset, to: preferencesDefaults)
+        syncBroadcastConfig(isActive: false)
+    }
+
+    func setCaptureChannel(_ mode: CaptureChannelMode) {
+        captureChannel = AppPreferencesStore.saveCaptureChannel(mode, to: preferencesDefaults)
+        syncBroadcastConfig(isActive: false)
+    }
+
+    func setAppThemeMode(_ mode: AppThemeMode) {
+        appThemeMode = AppPreferencesStore.saveThemeMode(mode, to: preferencesDefaults)
+    }
+
+    func setNewRoundHapticEnabled(_ enabled: Bool) {
+        isNewRoundHapticEnabled = AppPreferencesStore.saveNewRoundHapticEnabled(enabled, to: preferencesDefaults)
+    }
+
+    func setSpeakerMuteLockEnabled(_ enabled: Bool) {
+        isSpeakerMuteLockEnabled = AppPreferencesStore.saveSpeakerMuteLockEnabled(enabled, to: preferencesDefaults)
+        voiceAdvisor.setSpeakerMuteLockEnabled(enabled)
+    }
+
+    func syncBroadcastConfig(isActive: Bool, targetFPS: Double = 3.5) {
+        broadcastBridge.writeConfig(
+            BroadcastSessionConfig(
+                variant: gameVariant,
+                platform: platformPreset,
+                isActive: isActive,
+                targetFPS: targetFPS
+            )
+        )
+    }
+
+    func triggerNewRoundHapticIfNeeded() {
+        guard isNewRoundHapticEnabled else { return }
+        #if canImport(UIKit) && os(iOS)
+        let generator = UIImpactFeedbackGenerator(style: .medium)
+        generator.prepare()
+        generator.impactOccurred()
+        #endif
+    }
+
+    func applyUnifiedManualDecrement(
+        rank: CardRank,
+        tracker: GameTrackerState,
+        onStateChanged: (() -> (Bool, Double))? = nil
+    ) {
+        if gameVariant.isPureCounterOnly {
+            if pureCounter.applyManualDecrement(rank: rank) {
+                lastDecisionText = pureCounter.lastStatusSummary
+                _ = onStateChanged?()
+            }
+            return
+        }
+        applyManualQuickDecrement(rank: rank, tracker: tracker, onStateChanged: onStateChanged)
+    }
+
+    func applyUnifiedManualIncrement(
+        rank: CardRank,
+        tracker: GameTrackerState,
+        onStateChanged: (() -> (Bool, Double))? = nil
+    ) {
+        if gameVariant.isPureCounterOnly {
+            if pureCounter.applyManualIncrement(rank: rank) {
+                lastDecisionText = pureCounter.lastStatusSummary
+                _ = onStateChanged?()
+            }
+            return
+        }
+        applyManualQuickIncrement(rank: rank, tracker: tracker, onStateChanged: onStateChanged)
+    }
+
+    @discardableResult
+    func undoUnifiedLastAction(
+        tracker: GameTrackerState,
+        onStateChanged: (() -> (Bool, Double))? = nil
+    ) -> Bool {
+        if gameVariant.isPureCounterOnly {
+            let undone = pureCounter.undoLastManualChange()
+            if undone {
+                lastDecisionText = pureCounter.lastStatusSummary
+                _ = onStateChanged?()
+            }
+            return undone
+        }
+        return undoLastAction(tracker: tracker, onStateChanged: onStateChanged)
+    }
+
+    func resetUnifiedRound(tracker: GameTrackerState, reason: String = "手动重置") {
+        if gameVariant.isPureCounterOnly {
+            pureCounter.resetRound(reason: reason, triggerHaptic: true)
+            lastDecisionText = pureCounter.lastStatusSummary
+        } else {
+            tracker.startNewRound(archiveReason: reason)
+            resetPipelineHistory()
+            triggerNewRoundHapticIfNeeded()
+        }
     }
 }

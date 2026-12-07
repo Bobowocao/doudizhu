@@ -24,8 +24,10 @@ let package = Package(
                 "PiP",
                 "Input",
                 "AppIntents",
+                "BroadcastExtension",
                 "ShareExtension",
                 "Resources/Assets.xcassets",
+                "Resources/DoudizhuCounter.entitlements",
                 "Resources/Info.plist",
                 "Resources/known_layout_v1.bin",
                 "Resources/known_layout_v1_meta.json",
@@ -83,6 +85,7 @@ let package = Package(
                 "V122AntiSelfLockoutTests.swift",
                 "V200GoldenReplayTests.swift",
                 "V201CleanupAuditTests.swift",
+                "V210MultiGameCounterTests.swift",
             ],
             resources: [
                 .copy("Fixtures"),

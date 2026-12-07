@@ -1,0 +1,281 @@
+import XCTest
+@testable import DoudizhuCounterCore
+
+final class V210MultiGameCounterTests: XCTestCase {
+    private func makeIsolatedDefaults() -> UserDefaults {
+        let suiteName = "com.doudizhucounter.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        return defaults
+    }
+
+    private func makeReport(
+        hand: [CardRank],
+        leftBadge: Int? = nil,
+        rightBadge: Int? = nil,
+        plays: [TableSeatPlay] = [],
+        tableStatus: String? = nil,
+        fingerprint: String? = nil
+    ) -> ScreenshotRecognitionReport {
+        let resolvedStatus = tableStatus ?? (plays.isEmpty ? "empty" : "visible")
+        let allTableCards = plays.flatMap(\.cards)
+        let fp = fingerprint ?? plays.map { "\($0.seat.rawValue):\($0.cards.map(\.rawValue).joined(separator: ","))" }.joined(separator: "|")
+        return ScreenshotRecognitionReport(
+            engineVersion: "v2.1.0-test",
+            readings: hand.enumerated().map { idx, rank in
+                RecognizedCardReading(
+                    id: UUID(),
+                    rank: rank,
+                    count: 1,
+                    box: IntRect(x: 120 + idx * 80, y: 740, width: 60, height: 90),
+                    confidence: 0.98,
+                    margin: 0.30,
+                    gameRegion: .hand,
+                    sourceLabel: "v2.1.0-sim",
+                    recognizedAt: Date(),
+                    status: .confirmed,
+                    anomalyNote: nil
+                )
+            },
+            handRanks: hand.map { Optional($0) },
+            tableStatus: resolvedStatus,
+            tableCards: allTableCards,
+            tableBox: plays.first?.box,
+            tableGuide: nil,
+            tableFingerprint: fp.isEmpty ? nil : fp,
+            tablePlays: plays,
+            leftRemainingCount: leftBadge,
+            rightRemainingCount: rightBadge,
+            publicKittyDetected: [],
+            normalized: true,
+            imageWidth: 2556,
+            imageHeight: 1179,
+            sourceLabel: "v2.1.0-sim",
+            recognizedAt: Date(),
+            processingTimeMs: 4.5,
+            anomalyState: nil
+        )
+    }
+
+    func testT1_GameVariantRulesAndPiPDisplayOrder() {
+        let ddz = GameRuleProfile.profile(for: .doudizhu)
+        let wk = GameRuleProfile.profile(for: .wakeng)
+        let sd = GameRuleProfile.profile(for: .sandai)
+
+        XCTAssertEqual(ddz.totalCards, 54)
+        XCTAssertTrue(ddz.hasJokers)
+        XCTAssertTrue(ddz.allowsAI)
+        XCTAssertTrue(ddz.allowsVoice)
+        XCTAssertEqual(ddz.displayRanks.count, 15)
+
+        XCTAssertEqual(wk.totalCards, 52)
+        XCTAssertFalse(wk.hasJokers)
+        XCTAssertFalse(wk.allowsAI)
+        XCTAssertFalse(wk.allowsVoice)
+        XCTAssertEqual(wk.maxCount(for: .bigJoker), 0)
+        XCTAssertEqual(wk.maxCount(for: .smallJoker), 0)
+        XCTAssertEqual(wk.maxCount(for: .three), 4)
+        XCTAssertEqual(wk.initialCountMap().values.reduce(0, +), 52)
+
+        XCTAssertEqual(sd.totalCards, 51)
+        XCTAssertFalse(sd.hasJokers)
+        XCTAssertFalse(sd.allowsAI)
+        XCTAssertFalse(sd.allowsVoice)
+        XCTAssertEqual(sd.maxCount(for: .bigJoker), 0)
+        XCTAssertEqual(sd.maxCount(for: .smallJoker), 0)
+        XCTAssertEqual(sd.maxCount(for: .three), 3)
+        XCTAssertEqual(sd.initialCountMap().values.reduce(0, +), 51)
+
+        // 用户确认的陕西挖坑/三代 13 列头牌顺序：3 | 2 | A | K | Q | J | 10 | 9 | 8 | 7 | 6 | 5 | 4
+        let expectedOrder: [CardRank] = [
+            .three, .two, .ace, .king, .queen, .jack, .ten,
+            .nine, .eight, .seven, .six, .five, .four,
+        ]
+        XCTAssertEqual(wk.displayRanks, expectedOrder)
+        XCTAssertEqual(sd.displayRanks, expectedOrder)
+
+        // 三代点 3 剩余满 3 张在进局阈值下高亮红色炸弹威胁；20 张阶段高亮关闭
+        var sandaiLateCounts = sd.initialCountMap()
+        sandaiLateCounts[.three] = 3
+        sandaiLateCounts[.two] = 1
+        for rank in CardRank.allCases where rank != .three && rank != .two {
+            sandaiLateCounts[rank] = min(sandaiLateCounts[rank] ?? 0, 2)
+        }
+        XCTAssertEqual(
+            PiPThreatStyleResolver.threatLevel(for: .three, counts: sandaiLateCounts, hasSelfHand: true, variant: .sandai),
+            .fourBomb
+        )
+
+        XCTAssertEqual(
+            PiPBoardHeaderFormatter.format(roundSequence: 2, landlordSeat: .unknown, totalRemaining: 32, isPaused: false, variant: .wakeng),
+            "挖坑·第2局·余32"
+        )
+        XCTAssertEqual(
+            PiPBoardHeaderFormatter.format(roundSequence: 5, landlordSeat: .unknown, totalRemaining: 28, isPaused: false, variant: .sandai),
+            "三代·第5局·余28"
+        )
+    }
+
+    @MainActor
+    func testT2_WakengFullRoundBiddingLockAndKittyMerge() {
+        let engine = PureCardCounterEngine(variant: .wakeng)
+        let initial16: [CardRank] = [
+            .four, .four, .five, .five, .six, .six, .seven, .seven,
+            .eight, .nine, .ten, .jack, .queen, .king, .ace, .two,
+        ]
+
+        // 1. 首帧 16 张进入叫分锁定期，外余 52 - 16 = 36
+        let f1 = engine.processReport(makeReport(hand: initial16, leftBadge: 16, rightBadge: 16))
+        XCTAssertEqual(f1.phase, .bidding)
+        XCTAssertEqual(engine.unknownOutsideHandTotal, 36)
+
+        // 2. 叫分阶段气泡干扰（如上家显示“单3/单2”叫分气泡且角标仍 16/16），严禁误扣
+        let biddingNoise = [TableSeatPlay(seat: .left, status: "visible", cards: [.three], box: IntRect(x: 420, y: 260, width: 80, height: 100), fingerprint: "bid-3", minConfidence: 0.9, minMargin: 0.2, isCoreMLRescued: false)]
+        let f2 = engine.processReport(makeReport(hand: initial16, leftBadge: 16, rightBadge: 16, plays: biddingNoise))
+        XCTAssertEqual(f2.phase, .bidding)
+        XCTAssertEqual(engine.unknownOutsideHandTotal, 36)
+        XCTAssertEqual(engine.opponentPlayedTotal, 0)
+
+        // 3. 己方叫分拿到 4 张底牌（16 -> 20），平滑合入初始锚点且不触发换局，外余 32 张
+        let kitty4: [CardRank] = [.three, .ace, .king, .four]
+        let f3 = engine.processReport(makeReport(hand: initial16 + kitty4, leftBadge: 16, rightBadge: 16))
+        XCTAssertTrue(f3.didMergeKitty)
+        XCTAssertFalse(f3.didResetRound)
+        XCTAssertEqual(f3.phase, .playing)
+        XCTAssertEqual(engine.initialSelfHandTotal, 20)
+        XCTAssertEqual(engine.unknownOutsideHandTotal, 32)
+        XCTAssertEqual(engine.unknownOutsideHand[.four], 1) // 总4张 - 手中3张(.four) = 1
+
+        // 4. 下家打出挖坑 4-5-6 顺子，外余 29 张且与角标 16+13=29 对账零误差
+        let rightSeq = [
+            TableSeatPlay(seat: .right, status: "visible", cards: [.four, .five, .six], box: IntRect(x: 1750, y: 260, width: 220, height: 110), fingerprint: "r-456", minConfidence: 0.95, minMargin: 0.25, isCoreMLRescued: false)
+        ]
+        let f4 = engine.processReport(makeReport(hand: initial16 + kitty4, leftBadge: 16, rightBadge: 13, plays: rightSeq))
+        XCTAssertTrue(f4.didMutate)
+        XCTAssertEqual(engine.unknownOutsideHandTotal, 29)
+        XCTAssertEqual(engine.unknownOutsideHand[.four], 0)
+        XCTAssertEqual(engine.missingDelta, 0)
+        XCTAssertNil(engine.alertBanner)
+    }
+
+    @MainActor
+    func testT3_SandaiFullRoundThreeCapAndNoBiddingLock() {
+        let engine = PureCardCounterEngine(variant: .sandai)
+        let hand17: [CardRank] = [
+            .three, .three, .two, .ace, .ace, .king, .queen, .jack, .ten,
+            .nine, .eight, .seven, .six, .five, .four, .four, .seven,
+        ]
+
+        // 1. 首帧 17 张无叫分锁，直接进入 .playing，外余 51 - 17 = 34，点数 3 外余 = 3 - 2 = 1
+        let f1 = engine.processReport(makeReport(hand: hand17, leftBadge: nil, rightBadge: nil))
+        XCTAssertEqual(f1.phase, .playing)
+        XCTAssertEqual(engine.unknownOutsideHandTotal, 34)
+        XCTAssertEqual(engine.unknownOutsideHand[.three], 1)
+
+        // 2. 连续 2 帧无角标自动判定为无角标亲友房，绝不报假漏牌
+        let f2 = engine.processReport(makeReport(hand: hand17, leftBadge: nil, rightBadge: nil))
+        XCTAssertTrue(engine.isBadgeHiddenRoom)
+        XCTAssertEqual(engine.missingDelta, 0)
+        XCTAssertNil(engine.alertBanner)
+        XCTAssertEqual(f2.phase, .playing)
+
+        // 3. 左家打出三代自由三带两单（8-8-8-5-9）与幽灵大王干扰，大王应被过滤且点数8/5/9准确扣减
+        let play = [
+            TableSeatPlay(seat: .left, status: "visible", cards: [.eight, .eight, .eight, .five, .nine, .bigJoker], box: IntRect(x: 420, y: 260, width: 280, height: 110), fingerprint: "l-88859", minConfidence: 0.94, minMargin: 0.25, isCoreMLRescued: false)
+        ]
+        let f3 = engine.processReport(makeReport(hand: hand17, leftBadge: nil, rightBadge: nil, plays: play))
+        XCTAssertTrue(f3.didMutate)
+        XCTAssertEqual(engine.opponentPlayedCards[.eight], 3)
+        XCTAssertEqual(engine.opponentPlayedCards[.five], 1)
+        XCTAssertEqual(engine.opponentPlayedCards[.nine], 1)
+        XCTAssertEqual(engine.opponentPlayedCards[.bigJoker] ?? 0, 0)
+        XCTAssertEqual(engine.unknownOutsideHandTotal, 29)
+        XCTAssertEqual(engine.unknownOutsideHand[.eight], 0)
+
+        // 4. 再出 3 张点 3 也不应将总消费超出 3 张上限
+        let extraThrees = [
+            TableSeatPlay(seat: .right, status: "visible", cards: [.three, .three], box: IntRect(x: 1750, y: 260, width: 160, height: 110), fingerprint: "r-33", minConfidence: 0.95, minMargin: 0.25, isCoreMLRescued: false)
+        ]
+        _ = engine.processReport(makeReport(hand: hand17, leftBadge: nil, rightBadge: nil, plays: extraThrees))
+        XCTAssertEqual(engine.opponentPlayedCards[.three], 1) // 3上限 - 手中2 = 最多1
+        XCTAssertEqual(engine.unknownOutsideHand[.three], 0)
+    }
+
+    func testT4_PlatformROIProfileAndSharedBroadcastBridge() throws {
+        let legacy = PlatformROIProfile.defaultProfile(for: .weileLegacyApp)
+        XCTAssertEqual(legacy.resolvedHandRect(width: 2556, height: 1179), IntRect(x: 80, y: 622, width: 2420, height: 441))
+        XCTAssertEqual(legacy.resolvedTableRect(width: 2556, height: 1179), IntRect(x: 350, y: 195, width: 1870, height: 423))
+        XCTAssertEqual(legacy.resolvedLeftBadgeRect(width: 2556, height: 1179), IntRect(x: 305, y: 258, width: 70, height: 98))
+        XCTAssertEqual(legacy.resolvedRightBadgeRect(width: 2556, height: 1179), IntRect(x: 2180, y: 258, width: 70, height: 98))
+
+        let mini = PlatformROIProfile.defaultProfile(for: .weileMiniProgram)
+        let jsonData = try mini.encodeJSON()
+        let decoded = try PlatformROIProfile.decode(from: jsonData)
+        XCTAssertEqual(decoded, mini)
+
+        let defaults = makeIsolatedDefaults()
+        let bridge = SharedBroadcastBridge(userDefaults: defaults)
+        let cfg = BroadcastSessionConfig(variant: .sandai, platform: .weileMiniProgram, isActive: true, targetFPS: 3.5)
+        bridge.writeConfig(cfg)
+        XCTAssertEqual(bridge.readConfig(), cfg)
+
+        let report = makeReport(hand: [.three, .two, .ace], leftBadge: 14, rightBadge: 17)
+        bridge.nextSequenceAndPublishPayload { seq in
+            BroadcastRecognitionPayload.from(report: report, seq: seq, variant: .sandai, platform: .weileMiniProgram)
+        }
+        let consumed = bridge.consumeLatestPayloadIfNewer(lastConsumedSeq: 0)
+        XCTAssertNotNil(consumed)
+        XCTAssertEqual(consumed?.seq, 1)
+        XCTAssertEqual(consumed?.variantRaw, GameVariant.sandai.rawValue)
+        XCTAssertEqual(consumed?.platformRaw, PlatformPreset.weileMiniProgram.rawValue)
+        XCTAssertNil(bridge.consumeLatestPayloadIfNewer(lastConsumedSeq: 1))
+    }
+
+    @MainActor
+    func testT5_DoudizhuZeroRegressionAndPureCounterIsolation() {
+        let defaults = makeIsolatedDefaults()
+        let voice = VoiceAdvisorEngine(
+            routeInspector: DefaultSafeAudioRouteInspector(ports: [.builtInSpeaker]),
+            synthesizer: CapturingSpeechSynthesizer()
+        )
+        let pipeline = AutoFramePipeline(
+            traceLogURL: nil,
+            preferencesDefaults: defaults,
+            voiceAdvisor: voice
+        )
+        let tracker = GameTrackerState()
+
+        // 默认外放静音锁严格生效，防止未戴耳机泄密；关闭锁才放行
+        XCTAssertTrue(pipeline.isSpeakerMuteLockEnabled)
+        XCTAssertTrue(voice.isSpeakerMuteLockEnabled)
+        let rec = DouZeroRecommendation(
+            kind: .play,
+            primaryLabel: "三带一",
+            recommendedCards: [.three, .three, .three, .four],
+            winProbability: 0.72,
+            isGuaranteedWin: false,
+            style: .balanced,
+            fallbackReason: nil,
+            isCannotBeatShortCircuit: false
+        )
+        let blocked = voice.handleRecommendation(rec, turnToken: "turn-1", mode: .visualAndEarpiece)
+        XCTAssertFalse(blocked.didSpeak)
+
+        pipeline.setSpeakerMuteLockEnabled(false)
+        XCTAssertFalse(voice.isSpeakerMuteLockEnabled)
+        let spoken = voice.handleRecommendation(rec, turnToken: "turn-2", mode: .visualAndEarpiece)
+        XCTAssertTrue(spoken.didSpeak)
+
+        // 切换模式时清空各自账本，且纯记牌模式下不产生任何 AI 推荐或语音
+        pipeline.setGameVariant(.wakeng, tracker: tracker)
+        XCTAssertEqual(pipeline.gameVariant, .wakeng)
+        XCTAssertNil(pipeline.currentRecommendation)
+        XCTAssertTrue(pipeline.pureCounter.applyManualDecrement(rank: .ace))
+        XCTAssertEqual(pipeline.activeDisplayCounts(tracker: tracker)[.ace], 3)
+
+        pipeline.setGameVariant(.sandai, tracker: tracker)
+        XCTAssertEqual(pipeline.gameVariant, .sandai)
+        XCTAssertEqual(pipeline.activeDisplayCounts(tracker: tracker)[.three], 3)
+        XCTAssertEqual(pipeline.activeDisplayCounts(tracker: tracker)[.ace], 4)
+    }
+}

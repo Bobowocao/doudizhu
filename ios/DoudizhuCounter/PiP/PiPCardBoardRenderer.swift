@@ -27,6 +27,7 @@ enum PiPCardBoardRenderer {
         rightPlayConfirmationText: String? = nil,
         subtitle: String? = nil,
         alertBanner: String? = nil,
+        gameVariant: GameVariant = .doudizhu,
         timestamp: CMTime
     ) -> CMSampleBuffer? {
         _ = remainingKitty
@@ -52,7 +53,8 @@ enum PiPCardBoardRenderer {
             isDisguiseMode: isDisguiseMode,
             rightPlayConfirmationText: rightPlayConfirmationText,
             subtitle: subtitle,
-            alertBanner: alertBanner
+            alertBanner: alertBanner,
+            gameVariant: gameVariant
         )
         CVPixelBufferUnlockBaseAddress(buffer, [])
         guard drew else { return nil }
@@ -107,7 +109,8 @@ enum PiPCardBoardRenderer {
         isDisguiseMode: Bool,
         rightPlayConfirmationText: String?,
         subtitle: String?,
-        alertBanner: String?
+        alertBanner: String?,
+        gameVariant: GameVariant = .doudizhu
     ) -> Bool {
         _ = viewMode
         guard let context = CGContext(
@@ -134,7 +137,8 @@ enum PiPCardBoardRenderer {
         UIGraphicsPushContext(context)
         defer { UIGraphicsPopContext() }
 
-        let showSplitAI = (preset == .slim7to1 && isDouZeroEnabled)
+        let ruleProfile = GameRuleProfile.profile(for: gameVariant)
+        let showSplitAI = (preset == .slim7to1 && isDouZeroEnabled && ruleProfile.allowsAI)
         let leftZoneWidth = showSplitAI ? PiPCoreGraphicsBackdropRenderer.leftBoardWidthWithAI : canvasSize.width
 
         // 4px top status strip over counter area
@@ -152,12 +156,13 @@ enum PiPCardBoardRenderer {
         let headerBandH: CGFloat = showSplitAI ? PiPCoreGraphicsBackdropRenderer.headerHeightWithAI : 24
         let boardHeight: CGFloat = preset == .standard16to9 ? 220 : (canvasSize.height - headerBandH)
         let topOffset: CGFloat = preset == .standard16to9 ? (canvasSize.height - boardHeight) / 2 : headerBandH
-        let totalRemaining = counts.values.reduce(0, +)
+        let totalRemaining = ruleProfile.displayRanks.reduce(0) { $0 + (counts[$1] ?? 0) }
         let headerText = PiPBoardHeaderFormatter.format(
             roundSequence: roundSequence,
             landlordSeat: landlordSeat,
             totalRemaining: totalRemaining,
-            isPaused: isPaused
+            isPaused: isPaused,
+            variant: gameVariant
         )
 
         let outlineColor = UIColor(white: 0.03, alpha: 0.96)
@@ -218,7 +223,9 @@ enum PiPCardBoardRenderer {
             topOffset: topOffset,
             boardHeight: boardHeight,
             titleFontSize: preset == .slim7to1 ? (showSplitAI ? 35 : 38) : 44,
-            countFontSize: preset == .slim7to1 ? (showSplitAI ? 42 : 44) : 50
+            countFontSize: preset == .slim7to1 ? (showSplitAI ? 42 : 44) : 50,
+            ranks: ruleProfile.displayRanks,
+            variant: gameVariant
         )
 
         if showSplitAI {

@@ -58,7 +58,11 @@ enum OpponentCountRecognizer {
         ("9", "AAAKNF55jZaRinpRHQQAAAAJOH2rusDBvcC9ml8iBAAGMYnE0K6Sf4CVsbyqbCEDHGe70a5pPyosQmyixqRVEDSS07ltHQcEBAkfabzChihSsdKOMQAAAAAAADSayrNWacHHZhIAAAAAAAAbdsLOfnPHv1IJAAAAAAAAC1a02oxzyMFVCgAAAAAAAAhRs+CRZsPPdR4AAAAAAAAfeMfgkU2u1JxOEQEAAAAKS6bd45QsiszCjkUeCgsWNHfD7embC0uex8KWdmFkbHKRxOfkmAEPWa7e4dfO0cenlq7V2pAAABlTg5SWk4x0UEqAxduQAAABCyM0OzwvFggUYrzajAAAAAABAwQFAwAAFnnGzXYBDRsSBAAAAAAAAC+f0rpcDkVwXi4GAAAAAA1gxdaePxdpsa58NBEJCxdGmdrEcx0SZsjgwHtPPERilcnZpEQIBTKIwNG7pJierby2lFYTAQAEL3m31NbV1tC4gDsNAAAAAAYkVXiEh4Z8YTEIAAAA"),
     ])
 
-    static func recognize(calibratedBuffer: BGRImageBuffer) -> OpponentCountsResult {
+    static func recognize(
+        calibratedBuffer: BGRImageBuffer,
+        leftROI: IntRect = leftBadgeROI,
+        rightROI: IntRect = rightBadgeROI
+    ) -> OpponentCountsResult {
         guard calibratedBuffer.width == BGRImageBuffer.calibratedWidth,
               calibratedBuffer.height == BGRImageBuffer.calibratedHeight else {
             let err = OpponentCountReading(
@@ -70,8 +74,8 @@ enum OpponentCountRecognizer {
             return OpponentCountsResult(left: err, right: err)
         }
         return OpponentCountsResult(
-            left: recognizeBadge(in: calibratedBuffer, roi: leftBadgeROI),
-            right: recognizeBadge(in: calibratedBuffer, roi: rightBadgeROI)
+            left: recognizeBadge(in: calibratedBuffer, roi: leftROI),
+            right: recognizeBadge(in: calibratedBuffer, roi: rightROI)
         )
     }
 

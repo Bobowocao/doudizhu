@@ -92,6 +92,19 @@ struct RawLayoutResult: Sendable {
 }
 
 final class KnownLayoutCardRecognizer: @unchecked Sendable {
+    #if EXTENSION_LIGHTWEIGHT_VISION
+    let engineVersion = "known-layout-v2-ext-lightweight"
+    private let bank: TemplateBank
+    private let minMargin = 0.10
+
+    init(templateBank: TemplateBank) {
+        self.bank = templateBank
+    }
+
+    convenience init(bundle: Bundle = .main) throws {
+        self.init(templateBank: try TemplateBank.loadFromBundle(bundle))
+    }
+    #else
     let engineVersion = "known-layout-v2-dual-coreml"
     private let bank: TemplateBank
     private let coreMLEngine: CoreMLCardVisionEngine?
@@ -105,10 +118,14 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
     convenience init(bundle: Bundle = .main, coreMLEngine: CoreMLCardVisionEngine? = .shared) throws {
         self.init(templateBank: try TemplateBank.loadFromBundle(bundle), coreMLEngine: coreMLEngine)
     }
+    #endif
 
     func recognizeCompatible(
         buffer: BGRImageBuffer,
-        skipCoreMLWhenBothBadgesMissing: Bool = true
+        skipCoreMLWhenBothBadgesMissing: Bool = true,
+        ruleProfile: GameRuleProfile = .profile(for: .doudizhu),
+        roiProfile: PlatformROIProfile = .defaultProfile(for: .weileLegacyApp),
+        skipActionButtonsScan: Bool = false
     ) throws -> RawLayoutResult {
         guard buffer.isCompatibleLayout else {
             throw NSError(
@@ -125,15 +142,24 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             ? buffer.resized(toWidth: BGRImageBuffer.calibratedWidth, height: BGRImageBuffer.calibratedHeight)
             : buffer
 
-        let opponentCounts = OpponentCountRecognizer.recognize(calibratedBuffer: calibrated)
+        let opponentCounts = OpponentCountRecognizer.recognize(
+            calibratedBuffer: calibrated,
+            leftROI: roiProfile.resolvedLeftBadgeRect(),
+            rightROI: roiProfile.resolvedRightBadgeRect()
+        )
+        #if EXTENSION_LIGHTWEIGHT_VISION
+        let allowCoreML = false
+        #else
         let suppressCoreMLForMissingBadges = skipCoreMLWhenBothBadgesMissing
             && opponentCounts.left.count == nil
             && opponentCounts.right.count == nil
         let allowCoreML = !suppressCoreMLForMissingBadges
+        #endif
 
-        let handROI = calibrated.crop(x: 80, y: 622, width: 2420, height: 441)
-        let tplHand = detectGlyphs(roi: handROI, offsetX: 80, offsetY: 622)
-        let rawTable = detectTable(image: calibrated, allowCoreML: allowCoreML)
+        let handRect = roiProfile.resolvedHandRect()
+        let handROI = calibrated.crop(x: handRect.x, y: handRect.y, width: handRect.width, height: handRect.height)
+        let tplHand = detectGlyphs(roi: handROI, offsetX: handRect.x, offsetY: handRect.y, allowJokers: ruleProfile.hasJokers)
+        let rawTable = detectTable(image: calibrated, allowCoreML: allowCoreML, ruleProfile: ruleProfile, roiProfile: roiProfile)
         let handOutcome = applyHandDualEngineRescueIfNeeded(
             tplHand: tplHand,
             handROI: handROI,
@@ -141,7 +167,9 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             isSettlement: rawTable.status == "settlement",
             allowCoreML: allowCoreML
         )
-        let rawHand = handOutcome.hand
+        let rawHand = (!ruleProfile.hasJokers || ruleProfile.variant != .doudizhu)
+            ? Self.enforceRuleProfileHandLimits(handOutcome.hand, ruleProfile: ruleProfile)
+            : handOutcome.hand
         let handRescued = handOutcome.rescued
         let handRescueMs = handOutcome.elapsedMs
         let handRescueMinConf = handOutcome.minConf
@@ -160,42 +188,65 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             }
             return "[Vision:Template]"
         }()
-        let landlordHat = LandlordIdentityRecognizer.detectHat(in: calibrated)
-        let publicKittyResult = PublicKittyRecognizer.recognize(
-            in: calibrated,
-            templateBank: bank,
-            doublingStageCards: rawTable.publicKittyDetected
-        )
-        let hasOppTable = rawTable.plays.contains {
-            ($0.seat == .left || $0.seat == .right) && $0.status == "visible" && !$0.cards.isEmpty
-        }
-        let hasSelfTable = rawTable.plays.contains {
-            $0.seat == .selfSeat && $0.status == "visible" && !$0.cards.isEmpty
-        }
-        let validHandCount = rawHand.compactMap(\.rank).count
-        let leftNilOr17 = (opponentCounts.left.count == nil || opponentCounts.left.count == 17)
-        let rightNilOr17 = (opponentCounts.right.count == nil || opponentCounts.right.count == 17)
-        let isStrictSeventeenOpening = (validHandCount == 17)
-            && (opponentCounts.left.count == 17)
-            && (opponentCounts.right.count == 17)
-        let allowScoreModeContext = (validHandCount == 17 || validHandCount == 0) && leftNilOr17 && rightNilOr17
 
-        let buttonSignals = scanActionButtonSignals(
-            in: calibrated,
-            hasOpponentTablePlay: hasOppTable,
-            hasSelfTablePlay: hasSelfTable,
-            isSettlement: rawTable.status == "settlement",
-            isDoublingKittyEnlarged: (publicKittyResult?.source == .doublingCenterEnlarged),
-            isStrictSeventeenOpening: isStrictSeventeenOpening,
-            allowScoreModeContext: allowScoreModeContext
-        )
-        let isBiddingOrDoubling = (publicKittyResult?.source == .doublingCenterEnlarged) || buttonSignals.isBiddingOrDoubling
-        let isSelfActionTurn = !isBiddingOrDoubling && buttonSignals.isSelfActionTurn
-        let isFreeLeadTurn = isSelfActionTurn && buttonSignals.isFreeLead
-        let isCannotBeatVisible = buttonSignals.isCannotBeat
-        let selfTurnHitFeatures = isBiddingOrDoubling ? [] : buttonSignals.hitFeatures
-        let biddingUIMode = buttonSignals.biddingUIMode
+        let shouldSkipDouZeroVisualMeta = skipActionButtonsScan || !ruleProfile.allowsAI
+        let landlordHat: LandlordHatDetectionResult
+        let publicKittyResult: PublicKittyDetectionResult?
+        let isBiddingOrDoubling: Bool
+        let isSelfActionTurn: Bool
+        let isFreeLeadTurn: Bool
+        let isCannotBeatVisible: Bool
+        let selfTurnHitFeatures: [String]
+        let biddingUIMode: BiddingUIMode
 
+        if shouldSkipDouZeroVisualMeta {
+            landlordHat = LandlordHatDetectionResult(detectedSeat: .unknown, confidence: 0, selfScore: 0, leftScore: 0, rightScore: 0)
+            publicKittyResult = nil
+            isBiddingOrDoubling = false
+            isSelfActionTurn = false
+            isFreeLeadTurn = false
+            isCannotBeatVisible = false
+            selfTurnHitFeatures = []
+            biddingUIMode = .waitingPreview
+        } else {
+            landlordHat = LandlordIdentityRecognizer.detectHat(in: calibrated)
+            publicKittyResult = PublicKittyRecognizer.recognize(
+                in: calibrated,
+                templateBank: bank,
+                doublingStageCards: rawTable.publicKittyDetected
+            )
+            let hasOppTable = rawTable.plays.contains {
+                ($0.seat == .left || $0.seat == .right) && $0.status == "visible" && !$0.cards.isEmpty
+            }
+            let hasSelfTable = rawTable.plays.contains {
+                $0.seat == .selfSeat && $0.status == "visible" && !$0.cards.isEmpty
+            }
+            let validHandCount = rawHand.compactMap(\.rank).count
+            let leftNilOr17 = (opponentCounts.left.count == nil || opponentCounts.left.count == 17)
+            let rightNilOr17 = (opponentCounts.right.count == nil || opponentCounts.right.count == 17)
+            let isStrictSeventeenOpening = (validHandCount == 17)
+                && (opponentCounts.left.count == 17)
+                && (opponentCounts.right.count == 17)
+            let allowScoreModeContext = (validHandCount == 17 || validHandCount == 0) && leftNilOr17 && rightNilOr17
+
+            let buttonSignals = scanActionButtonSignals(
+                in: calibrated,
+                hasOpponentTablePlay: hasOppTable,
+                hasSelfTablePlay: hasSelfTable,
+                isSettlement: rawTable.status == "settlement",
+                isDoublingKittyEnlarged: (publicKittyResult?.source == .doublingCenterEnlarged),
+                isStrictSeventeenOpening: isStrictSeventeenOpening,
+                allowScoreModeContext: allowScoreModeContext
+            )
+            isBiddingOrDoubling = (publicKittyResult?.source == .doublingCenterEnlarged) || buttonSignals.isBiddingOrDoubling
+            isSelfActionTurn = !isBiddingOrDoubling && buttonSignals.isSelfActionTurn
+            isFreeLeadTurn = isSelfActionTurn && buttonSignals.isFreeLead
+            isCannotBeatVisible = buttonSignals.isCannotBeat
+            selfTurnHitFeatures = isBiddingOrDoubling ? [] : buttonSignals.hitFeatures
+            biddingUIMode = buttonSignals.biddingUIMode
+        }
+
+        let calibratedGuide = roiProfile.resolvedTableRect()
         if !normalized {
             return RawLayoutResult(
                 hand: rawHand,
@@ -212,7 +263,7 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
                 normalized: false,
                 sourceWidth: srcW,
                 sourceHeight: srcH,
-                tableGuide: BGRImageBuffer.calibratedTableGuide,
+                tableGuide: calibratedGuide,
                 visionSourceTag: visionTag,
                 coreMLRescueElapsedMs: didAnyRescue ? totalRescueMs : nil,
                 coreMLRescueMinConfidence: combinedRescueMinConf
@@ -221,7 +272,7 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
 
         let sx = Double(srcW) / Double(BGRImageBuffer.calibratedWidth)
         let sy = Double(srcH) / Double(BGRImageBuffer.calibratedHeight)
-        let cg = BGRImageBuffer.calibratedTableGuide
+        let cg = calibratedGuide
         let gx0 = max(0, min(srcW - 1, Int(floor(Double(cg.x) * sx))))
         let gy0 = max(0, min(srcH - 1, Int(floor(Double(cg.y) * sy))))
         let gx1 = max(gx0 + 1, min(srcW, Int(ceil(Double(cg.x + cg.width) * sx))))
@@ -326,25 +377,26 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         return IntRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
     }
 
-    private func detectGlyphs(roi: BGRImageBuffer, offsetX: Int, offsetY: Int) -> [RawGlyphDetection] {
+    private func detectGlyphs(roi: BGRImageBuffer, offsetX: Int, offsetY: Int, allowJokers: Bool = true) -> [RawGlyphDetection] {
         let candidates = HandGlyphLocator.locateWithoutWarmOverlays(roi: roi)
         var detections: [RawGlyphDetection] = []
         detections.reserveCapacity(candidates.count)
+        let excludedCodes: Set<String> = allowJokers ? [] : ["BJ", "SJ"]
 
         for cand in candidates {
             let box = cand.box
             let outBox = IntRect(x: box.x + offsetX, y: box.y + offsetY, width: box.width, height: box.height)
             let crop = roi.crop(x: box.x, y: box.y, width: box.width, height: box.height)
             guard let feat = TemplateBank.extractFeature(crop: crop),
-                  let match = bank.match(feature: feat) else {
+                  let match = bank.match(feature: feat, excludingCodes: excludedCodes) else {
                 detections.append(RawGlyphDetection(box: outBox, rank: nil, bestCode: nil, score: 0, margin: 0))
                 continue
             }
 
             var resolvedRank: CardRank?
-            if match.bestCode == "BJ" || match.bestCode == "SJ" {
+            if allowJokers && (match.bestCode == "BJ" || match.bestCode == "SJ") {
                 resolvedRank = JokerEvidenceInspector.inspect(roi: roi, box: box).rank
-            } else if match.bestCode == "J" && box.height <= 45 && box.width <= 26 {
+            } else if allowJokers && match.bestCode == "J" && box.height <= 45 && box.width <= 26 {
                 // Resized smaller screenshots can shrink red/black JOKER 'J' stem so it hits "J"; probe stacked O-K-E-R below it.
                 if let detectedJoker = probeStackedLettersBelowNarrowJoker(roi: roi, stemBox: box) {
                     resolvedRank = detectedJoker
@@ -352,7 +404,10 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
                     resolvedRank = CardRank(rawValue: match.bestCode)
                 }
             } else if match.margin >= minMargin {
-                resolvedRank = CardRank(rawValue: match.bestCode)
+                let candidateRank = CardRank(rawValue: match.bestCode)
+                if allowJokers || (candidateRank != .bigJoker && candidateRank != .smallJoker) {
+                    resolvedRank = candidateRank
+                }
             }
             detections.append(RawGlyphDetection(
                 box: outBox,
@@ -391,9 +446,15 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         }
     }
 
-    private func detectTable(image: BGRImageBuffer, allowCoreML: Bool = true) -> RawTableReading {
-        // Settlement check: pale mean >= 0.30 inside [30:175, 850:1690]
-        let settleROI = image.crop(x: 850, y: 30, width: 840, height: 145)
+    private func detectTable(
+        image: BGRImageBuffer,
+        allowCoreML: Bool = true,
+        ruleProfile: GameRuleProfile = .profile(for: .doudizhu),
+        roiProfile: PlatformROIProfile = .defaultProfile(for: .weileLegacyApp)
+    ) -> RawTableReading {
+        // Settlement check: pale mean >= 0.30 inside calibrated settlement ROI
+        let settleRect = roiProfile.resolvedSettlementRect()
+        let settleROI = image.crop(x: settleRect.x, y: settleRect.y, width: settleRect.width, height: settleRect.height)
         var settlePale = 0
         let settleTotal = settleROI.width * settleROI.height
         for i in 0..<settleTotal {
@@ -406,11 +467,10 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             return RawTableReading(status: "settlement", cards: [], glyphs: [], box: nil, fingerprint: nil, plays: [])
         }
 
-        let left = 350
-        let top = 195
-        let right = 2220
-        let bottom = 618
-        let tblROI = image.crop(x: left, y: top, width: right - left, height: bottom - top)
+        let tblRect = roiProfile.resolvedTableRect()
+        let left = tblRect.x
+        let top = tblRect.y
+        let tblROI = image.crop(x: tblRect.x, y: tblRect.y, width: tblRect.width, height: tblRect.height)
         let pxCount = tblROI.width * tblROI.height
         var paleMask = [UInt8](repeating: 0, count: pxCount)
         for i in 0..<pxCount {
@@ -432,9 +492,15 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             }
         }
 
+        #if EXTENSION_LIGHTWEIGHT_VISION
+        if groups.isEmpty {
+            return RawTableReading(status: "empty", cards: [], glyphs: [], box: nil, fingerprint: nil, plays: [])
+        }
+        #else
         if groups.isEmpty && (!allowCoreML || coreMLEngine == nil) {
             return RawTableReading(status: "empty", cards: [], glyphs: [], box: nil, fingerprint: nil, plays: [])
         }
+        #endif
         groups.sort { ($0.x, $0.y) < ($1.x, $1.y) }
 
         var plays: [RawTableSeatPlay] = []
@@ -443,11 +509,19 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             let gx = gBox.x - 4
             let gy = gBox.y - 9
             let gROI = image.crop(x: gx, y: gy, width: gBox.width + 8, height: 260)
-            let rawGlyphs = detectGlyphs(roi: gROI, offsetX: gx, offsetY: gy)
+            let rawGlyphs = detectGlyphs(roi: gROI, offsetX: gx, offsetY: gy, allowJokers: ruleProfile.hasJokers)
             var glyphs = filterTableGlyphs(rawGlyphs, groupBox: gBox)
-            let seat = classifyTableSeat(x: gBox.x, width: gBox.width)
+            let seat = roiProfile.classifySeat(x: gBox.x, width: gBox.width, frameWidth: image.width)
             if seat == .right && glyphs.contains(where: { $0.rank == nil }) && hasRightRedEnvelopeOverlay(image: image, groupBox: gBox) {
                 glyphs = recoverRightRedEnvelopeGlyphs(glyphs, in: image, groupBox: gBox)
+            }
+            if !ruleProfile.hasJokers {
+                glyphs = glyphs.map { g in
+                    if g.rank == .bigJoker || g.rank == .smallJoker {
+                        return RawGlyphDetection(box: g.box, rank: nil, bestCode: g.bestCode, score: g.score, margin: g.margin)
+                    }
+                    return g
+                }
             }
             let cards = glyphs.compactMap(\.rank)
             let isVisible = !glyphs.isEmpty && cards.count == glyphs.count
@@ -468,7 +542,7 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             ))
         }
 
-        if isCenterEnlargedKittyDisplay(plays: plays) {
+        if ruleProfile.allowsAI && isCenterEnlargedKittyDisplay(plays: plays) {
             let kitty = plays.flatMap(\.cards)
             return RawTableReading(
                 status: "empty",
@@ -487,24 +561,28 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         var rescueMinConfs: [Double] = []
         var coreMLAttemptedZones = 0
         var coreMLAttemptedMs = 0.0
+        #if !EXTENSION_LIGHTWEIGHT_VISION
         if allowCoreML, let cnn = coreMLEngine {
             for idx in plays.indices {
                 let play = plays[idx]
-                let isIllegalPartial = !play.cards.isEmpty && (DoudizhuRules.classify(play.cards) == nil)
+                let isIllegalPartial = ruleProfile.allowsAI && !play.cards.isEmpty && (DoudizhuRules.classify(play.cards) == nil)
                 guard play.status != "visible" || (isIllegalPartial && cnn.hasStrongVFXEnergy(in: image, seat: play.seat)) else { continue }
                 let scanT0 = CFAbsoluteTimeGetCurrent()
                 let rescued = cnn.rescueTableSeat(in: image, seat: play.seat, groupBox: play.box)
                 coreMLAttemptedZones += 1
                 coreMLAttemptedMs += (CFAbsoluteTimeGetCurrent() - scanT0) * 1000.0
                 if let rescued {
+                    let filteredGlyphs = ruleProfile.hasJokers ? rescued.glyphs : rescued.glyphs.filter { $0.rank != .bigJoker && $0.rank != .smallJoker }
+                    let filteredCards = filteredGlyphs.compactMap(\.rank)
+                    guard !filteredCards.isEmpty else { continue }
                     let fpROI = image.crop(x: play.box.x, y: play.box.y, width: play.box.width, height: min(play.box.height, 200))
                     let digest = SHA256.hash(data: Data(fpROI.bytes))
                     let fp = digest.map { String(format: "%02x", $0) }.joined()
                     plays[idx] = RawTableSeatPlay(
                         seat: play.seat,
                         status: "visible",
-                        cards: rescued.cards,
-                        glyphs: rescued.glyphs,
+                        cards: filteredCards,
+                        glyphs: filteredGlyphs,
                         box: play.box,
                         fingerprint: fp,
                         isCoreMLRescued: true
@@ -523,9 +601,12 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
                 coreMLAttemptedZones += 1
                 coreMLAttemptedMs += (CFAbsoluteTimeGetCurrent() - scanT0) * 1000.0
                 guard let rescued else { continue }
-                let minX = max(350, (rescued.glyphs.map(\.box.x).min() ?? 450) - 6)
-                let minY = max(195, (rescued.glyphs.map(\.box.y).min() ?? 265) - 6)
-                let maxX = min(2220, (rescued.glyphs.map { $0.box.x + $0.box.width }.max() ?? (minX + 120)) + 40)
+                let filteredGlyphs = ruleProfile.hasJokers ? rescued.glyphs : rescued.glyphs.filter { $0.rank != .bigJoker && $0.rank != .smallJoker }
+                let filteredCards = filteredGlyphs.compactMap(\.rank)
+                guard !filteredCards.isEmpty else { continue }
+                let minX = max(350, (filteredGlyphs.map(\.box.x).min() ?? 450) - 6)
+                let minY = max(195, (filteredGlyphs.map(\.box.y).min() ?? 265) - 6)
+                let maxX = min(2220, (filteredGlyphs.map { $0.box.x + $0.box.width }.max() ?? (minX + 120)) + 40)
                 let maxY = min(618, minY + 165)
                 let gBox = IntRect(x: minX, y: minY, width: max(75, maxX - minX), height: max(120, maxY - minY))
                 let fpROI = image.crop(x: gBox.x, y: gBox.y, width: gBox.width, height: min(gBox.height, 200))
@@ -534,8 +615,8 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
                 let rescuedSeatPlay = RawTableSeatPlay(
                     seat: seat,
                     status: "visible",
-                    cards: rescued.cards,
-                    glyphs: rescued.glyphs,
+                    cards: filteredCards,
+                    glyphs: filteredGlyphs,
                     box: gBox,
                     fingerprint: fp,
                     isCoreMLRescued: true
@@ -553,6 +634,7 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
                 plays.sort { ($0.box.x, $0.box.y) < ($1.box.x, $1.box.y) }
             }
         }
+        #endif
 
         if plays.isEmpty {
             return RawTableReading(
@@ -650,10 +732,19 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
     func buildReport(
         from buffer: BGRImageBuffer,
         sourceLabel: String,
-        skipCoreMLWhenBothBadgesMissing: Bool = true
+        skipCoreMLWhenBothBadgesMissing: Bool = true,
+        ruleProfile: GameRuleProfile = .profile(for: .doudizhu),
+        roiProfile: PlatformROIProfile = .defaultProfile(for: .weileLegacyApp),
+        skipActionButtonsScan: Bool = false
     ) throws -> ScreenshotRecognitionReport {
         let startTime = CFAbsoluteTimeGetCurrent()
-        let raw = try recognizeCompatible(buffer: buffer, skipCoreMLWhenBothBadgesMissing: skipCoreMLWhenBothBadgesMissing)
+        let raw = try recognizeCompatible(
+            buffer: buffer,
+            skipCoreMLWhenBothBadgesMissing: skipCoreMLWhenBothBadgesMissing,
+            ruleProfile: ruleProfile,
+            roiProfile: roiProfile,
+            skipActionButtonsScan: skipActionButtonsScan
+        )
         let now = Date()
         var readings: [RecognizedCardReading] = []
 
@@ -789,6 +880,26 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         return warmFirePx >= 1500 || (brightFlashPx >= 6000 && warmFirePx >= 950)
     }
 
+    internal static func enforceRuleProfileHandLimits(
+        _ detections: [RawGlyphDetection],
+        ruleProfile: GameRuleProfile
+    ) -> [RawGlyphDetection] {
+        var counts = CardRank.emptyCountMap()
+        return detections.map { det in
+            guard let rank = det.rank else { return det }
+            let cap = ruleProfile.maxCount(for: rank)
+            guard cap > 0 else {
+                return RawGlyphDetection(box: det.box, rank: nil, bestCode: det.bestCode, score: det.score, margin: det.margin)
+            }
+            let cur = counts[rank] ?? 0
+            if cur >= cap {
+                return RawGlyphDetection(box: det.box, rank: nil, bestCode: det.bestCode, score: det.score, margin: det.margin)
+            }
+            counts[rank] = cur + 1
+            return det
+        }
+    }
+
     private func applyHandDualEngineRescueIfNeeded(
         tplHand: [RawGlyphDetection],
         handROI: BGRImageBuffer,
@@ -796,6 +907,9 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         isSettlement: Bool,
         allowCoreML: Bool = true
     ) -> (hand: [RawGlyphDetection], rescued: Bool, elapsedMs: Double, minConf: Double?, attemptedZones: Int, attemptedMs: Double) {
+        #if EXTENSION_LIGHTWEIGHT_VISION
+        return (tplHand, false, 0.0, nil, 0, 0.0)
+        #else
         guard allowCoreML, !isSettlement, let cnn = coreMLEngine else {
             return (tplHand, false, 0.0, nil, 0, 0.0)
         }
@@ -823,8 +937,10 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
 
         let outcome = Self.mergeHandDetections(tplHand: tplHand, rescuedDetections: rescued.detections)
         return (outcome.hand, outcome.rescued, rescued.elapsedMs, outcome.minConf, 1, scanMs)
+        #endif
     }
 
+    #if !EXTENSION_LIGHTWEIGHT_VISION
     internal static func mergeHandDetections(
         tplHand: [RawGlyphDetection],
         rescuedDetections: [RawGlyphDetection]
@@ -910,6 +1026,7 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         let effectiveMinConf: Double? = upgradedConfs.min() ?? (didRescue ? sanitizedRescued.map(\.score).min() : nil)
         return (finalMerged, didRescue, effectiveMinConf)
     }
+    #endif
 
     private struct ActionZoneCounts {
         var brightBlue = 0

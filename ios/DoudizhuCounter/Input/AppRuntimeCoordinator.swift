@@ -170,6 +170,27 @@ final class AppRuntimeCoordinator {
 
     private func restorePiPNow(pip: PiPManager, tracker: GameTrackerState, pipeline: AutoFramePipeline) {
         boundInputManager?.startBackgroundScreenshotMonitor()
+        if pipeline.gameVariant.isPureCounterOnly {
+            let pure = pipeline.pureCounter
+            pip.restorePiP(
+                counts: pure.unknownOutsideHand,
+                roundSequence: pure.roundSequence,
+                viewMode: .unknownOutsideHand,
+                landlordSeat: .unknown,
+                hasSelfHand: pure.hasSelfHand,
+                liveSelfHand: pure.liveSelfHand,
+                remainingKitty: [],
+                timerBanner: boundAutoCaptureTimer?.currentBanner ?? .idle,
+                recommendation: nil,
+                isDouZeroEnabled: false,
+                playStyle: pipeline.douZeroPlayStyle,
+                isHardFuse: false,
+                alertBanner: pure.alertBanner,
+                rightPlayConfirmationText: nil,
+                gameVariant: pipeline.gameVariant
+            )
+            return
+        }
         let liveHand = pipeline.liveSelfHand.values.reduce(0, +) > 0 ? pipeline.liveSelfHand : tracker.knownHand
         pip.restorePiP(
             counts: tracker.unknownOutsideHand,
@@ -185,7 +206,8 @@ final class AppRuntimeCoordinator {
             playStyle: pipeline.douZeroPlayStyle,
             isHardFuse: pipeline.isHardLedgerFuseForAI,
             alertBanner: pipeline.reconciliationSummary.pipAlertText,
-            rightPlayConfirmationText: pipeline.pipRightPlayConfirmationText
+            rightPlayConfirmationText: pipeline.pipRightPlayConfirmationText,
+            gameVariant: .doudizhu
         )
     }
 
@@ -330,6 +352,40 @@ final class AppRuntimeCoordinator {
 
         let sizeStr = "\(buffer.width)×\(buffer.height)"
         do {
+            if activePipeline.gameVariant.isPureCounterOnly {
+                let report = try autoreleasepool {
+                    try recognizer.buildReport(
+                        from: buffer,
+                        sourceLabel: sourceLabel,
+                        ruleProfile: activePipeline.activeRuleProfile,
+                        roiProfile: PlatformROIProfile.defaultProfile(for: activePipeline.platformPreset),
+                        skipActionButtonsScan: true
+                    )
+                }
+                _ = activePipeline.pureCounter.processReport(report, receivedAt: receivedAt)
+                if let pip = activePiP {
+                    let pure = activePipeline.pureCounter
+                    _ = pip.bindSession(
+                        roundId: pure.roundId,
+                        roundSequence: pure.roundSequence,
+                        counts: pure.unknownOutsideHand,
+                        viewMode: .unknownOutsideHand,
+                        landlordSeat: .unknown,
+                        hasSelfHand: pure.hasSelfHand,
+                        liveSelfHand: pure.liveSelfHand,
+                        remainingKitty: [],
+                        recommendation: nil,
+                        isDouZeroEnabled: false,
+                        playStyle: activePipeline.douZeroPlayStyle,
+                        isHardFuse: false,
+                        alertBanner: pure.alertBanner,
+                        rightPlayConfirmationText: nil,
+                        gameVariant: activePipeline.gameVariant
+                    )
+                }
+                return nil
+            }
+
             let outcome = try autoreleasepool {
                 try activePipeline.processRawBuffer(
                     buffer,
@@ -359,7 +415,8 @@ final class AppRuntimeCoordinator {
                         playStyle: activePipeline.douZeroPlayStyle,
                         isHardFuse: activePipeline.isHardLedgerFuseForAI,
                         alertBanner: activePipeline.reconciliationSummary.pipAlertText,
-                        rightPlayConfirmationText: activePipeline.pipRightPlayConfirmationText
+                        rightPlayConfirmationText: activePipeline.pipRightPlayConfirmationText,
+                        gameVariant: .doudizhu
                     )
                 }
             }

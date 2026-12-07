@@ -6,6 +6,9 @@ import Foundation
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
+#if canImport(CoreVideo)
+import CoreVideo
+#endif
 #if canImport(ImageIO)
 import ImageIO
 #endif
@@ -500,6 +503,86 @@ struct BGRImageBuffer: Sendable {
         }
         guard let cg = normalized.cgImage else { return nil }
         return from(cgImage: cg)
+    }
+    #endif
+
+    #if canImport(CoreVideo)
+    /// Broadcast Extension 专用：直接从 ReplayKit `CVPixelBuffer` 提取低内存 `BGRImageBuffer`（支持 32BGRA 与 420v/420f）。
+    static func from(pixelBuffer: CVPixelBuffer) -> BGRImageBuffer? {
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        guard width > 0, height > 0 else { return nil }
+
+        let fmt = CVPixelBufferGetPixelFormatType(pixelBuffer)
+        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+
+        if fmt == kCVPixelFormatType_32BGRA {
+            guard let base = CVPixelBufferGetBaseAddress(pixelBuffer) else { return nil }
+            let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+            let srcPtr = base.assumingMemoryBound(to: UInt8.self)
+            var bgr = [UInt8](repeating: 0, count: width * height * 3)
+            bgr.withUnsafeMutableBufferPointer { dstPtr in
+                for y in 0..<height {
+                    let rowStart = y * bytesPerRow
+                    let dstRow = y * width * 3
+                    for x in 0..<width {
+                        let s = rowStart + x * 4
+                        let d = dstRow + x * 3
+                        dstPtr[d] = srcPtr[s]
+                        dstPtr[d + 1] = srcPtr[s + 1]
+                        dstPtr[d + 2] = srcPtr[s + 2]
+                    }
+                }
+            }
+            return BGRImageBuffer(width: width, height: height, bytes: bgr)
+        }
+
+        if (fmt == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange || fmt == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
+           CVPixelBufferGetPlaneCount(pixelBuffer) >= 2,
+           let yBase = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0),
+           let uvBase = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 1) {
+            let yStride = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0)
+            let uvStride = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 1)
+            let yPtr = yBase.assumingMemoryBound(to: UInt8.self)
+            let uvPtr = uvBase.assumingMemoryBound(to: UInt8.self)
+            let isFullRange = (fmt == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)
+
+            var bgr = [UInt8](repeating: 0, count: width * height * 3)
+            bgr.withUnsafeMutableBufferPointer { dstPtr in
+                for y in 0..<height {
+                    let yRow = y * yStride
+                    let uvRow = (y >> 1) * uvStride
+                    let dstRow = y * width * 3
+                    for x in 0..<width {
+                        let rawY = Int(yPtr[yRow + x])
+                        let uvOffset = uvRow + (x & ~1)
+                        let cb = Int(uvPtr[uvOffset]) - 128
+                        let cr = Int(uvPtr[uvOffset + 1]) - 128
+
+                        let rVal: Int
+                        let gVal: Int
+                        let bVal: Int
+                        if isFullRange {
+                            rVal = rawY + ((1436 * cr) >> 10)
+                            gVal = rawY - ((352 * cb + 731 * cr) >> 10)
+                            bVal = rawY + ((1815 * cb) >> 10)
+                        } else {
+                            let c = max(0, rawY - 16) * 298
+                            rVal = (c + 409 * cr + 128) >> 8
+                            gVal = (c - 100 * cb - 208 * cr + 128) >> 8
+                            bVal = (c + 516 * cb + 128) >> 8
+                        }
+                        let d = dstRow + x * 3
+                        dstPtr[d] = UInt8(max(0, min(255, bVal)))
+                        dstPtr[d + 1] = UInt8(max(0, min(255, gVal)))
+                        dstPtr[d + 2] = UInt8(max(0, min(255, rVal)))
+                    }
+                }
+            }
+            return BGRImageBuffer(width: width, height: height, bytes: bgr)
+        }
+        return nil
     }
     #endif
 }

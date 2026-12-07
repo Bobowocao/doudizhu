@@ -220,6 +220,7 @@ final class VoiceAdvisorEngine: ObservableObject {
     @Published private(set) var activeRouteSummary: String = "未连接耳机"
     @Published private(set) var lastVoiceStatusText: String = "待命"
     @Published private(set) var lastSpokenText: String? = nil
+    @Published private(set) var isSpeakerMuteLockEnabled: Bool = true
 
     private let routeInspector: any AudioRouteInspecting
     private let synthesizer: any SpeechSynthesizing
@@ -240,6 +241,14 @@ final class VoiceAdvisorEngine: ObservableObject {
 
         self.routeInspector.onRouteChanged = { [weak self] ports in
             self?.handleRouteChange(ports: ports)
+        }
+        refreshRouteStatus()
+    }
+
+    func setSpeakerMuteLockEnabled(_ enabled: Bool) {
+        isSpeakerMuteLockEnabled = enabled
+        if enabled && !isEarpieceConnected {
+            synthesizer.stopSpeakingImmediately()
         }
         refreshRouteStatus()
     }
@@ -306,11 +315,13 @@ final class VoiceAdvisorEngine: ObservableObject {
         }
 
         let ports = routeInspector.currentOutputPorts
-        guard Self.isSafeEarpieceRoute(ports) else {
-            synthesizer.stopSpeakingImmediately()
-            let outcome = VoiceSpeechOutcome.blockedNoEarpiece(ports.first)
-            lastVoiceStatusText = outcome.logSummary
-            return outcome
+        if isSpeakerMuteLockEnabled {
+            guard Self.isSafeEarpieceRoute(ports) else {
+                synthesizer.stopSpeakingImmediately()
+                let outcome = VoiceSpeechOutcome.blockedNoEarpiece(ports.first)
+                lastVoiceStatusText = outcome.logSummary
+                return outcome
+            }
         }
 
         let moveKey = Self.moveIdentityKey(for: rec)

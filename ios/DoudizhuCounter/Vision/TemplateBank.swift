@@ -196,11 +196,14 @@ final class TemplateBank: @unchecked Sendable {
         )
     }
 
-    func match(feature: [Float]) -> TemplateMatchScore? {
+    func match(feature: [Float], excludingCodes: Set<String> = []) -> TemplateMatchScore? {
         guard feature.count == 1280, !templatesByRank.isEmpty else { return nil }
         var scores: [(String, Double)] = []
         scores.reserveCapacity(templatesByRank.count)
         for (rank, refs) in templatesByRank {
+            if !excludingCodes.isEmpty && excludingCodes.contains(rank) {
+                continue
+            }
             var bestForRank = -Double.infinity
             for ref in refs {
                 var dot: Double = 0

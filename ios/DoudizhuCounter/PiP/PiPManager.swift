@@ -46,6 +46,7 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
     private var lastIsHardFuse: Bool = false
     private var lastAlertBanner: String? = nil
     private var lastRightPlayConfirmationText: String? = nil
+    private var lastGameVariant: GameVariant = AppPreferencesStore.loadVariant()
     private var observers: [NSObjectProtocol] = []
     private var keepaliveTimer: Timer?
     private let pauseLock = NSLock()
@@ -202,6 +203,7 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
         alertBanner: String? = nil,
         rightPlayConfirmationText: String? = nil,
         shouldUpdateRightConfirmation: Bool = false,
+        gameVariant: GameVariant? = nil,
         flushBeforeEnqueue: Bool = false
     ) -> (Bool, Double) {
         let t0 = CFAbsoluteTimeGetCurrent()
@@ -217,10 +219,11 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
         if let isDouZeroEnabled { lastIsDouZeroEnabled = isDouZeroEnabled }
         if let playStyle { lastDouZeroStyle = playStyle }
         if let isHardFuse { lastIsHardFuse = isHardFuse }
+        if let gameVariant { lastGameVariant = gameVariant }
 
         // Hard zero-stale defense right before rendering onto PiP displayLayer.
         let safeRecommendation: DouZeroRecommendation? = {
-            guard let rec = lastRecommendation else { return nil }
+            guard lastGameVariant == .doudizhu, let rec = lastRecommendation else { return nil }
             let liveTotal = lastLiveSelfHand.values.reduce(0, +)
             if liveTotal > 0 && !DouZeroDecisionEngine.isRecommendationStillValid(rec, forHand: lastLiveSelfHand) {
                 lastRecommendation = nil
@@ -253,6 +256,7 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
             rightPlayConfirmationText: shouldUpdateRightConfirmation ? rightPlayConfirmationText : lastRightPlayConfirmationText,
             subtitle: subtitle,
             alertBanner: alertBanner ?? lastAlertBanner,
+            gameVariant: lastGameVariant,
             timestamp: pts
         ) {
             if flushBeforeEnqueue {
@@ -352,7 +356,8 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
         recommendation: DouZeroRecommendation? = nil,
         isDouZeroEnabled: Bool? = nil,
         playStyle: DouZeroPlayStyle? = nil,
-        isHardFuse: Bool? = nil
+        isHardFuse: Bool? = nil,
+        gameVariant: GameVariant? = nil
     ) {
         lastCounts = initialCounts
         if let roundSequence { lastRoundSequence = roundSequence }
@@ -363,6 +368,7 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
         if let isDouZeroEnabled { lastIsDouZeroEnabled = isDouZeroEnabled }
         if let playStyle { lastDouZeroStyle = playStyle }
         if let isHardFuse { lastIsHardFuse = isHardFuse }
+        if let gameVariant { lastGameVariant = gameVariant }
         isDisguiseMode = false
 
         lifecycleController.start()
@@ -413,7 +419,8 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
         playStyle: DouZeroPlayStyle? = nil,
         isHardFuse: Bool? = nil,
         alertBanner: String? = nil,
-        rightPlayConfirmationText: String? = nil
+        rightPlayConfirmationText: String? = nil,
+        gameVariant: GameVariant? = nil
     ) {
         if let landlordSeat { lastLandlordSeat = landlordSeat }
         if let liveSelfHand { lastLiveSelfHand = liveSelfHand }
@@ -429,7 +436,8 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
             recommendation: recommendation,
             isDouZeroEnabled: isDouZeroEnabled,
             playStyle: playStyle,
-            isHardFuse: isHardFuse
+            isHardFuse: isHardFuse,
+            gameVariant: gameVariant
         )
     }
 
@@ -482,7 +490,8 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
         playStyle: DouZeroPlayStyle? = nil,
         isHardFuse: Bool? = nil,
         alertBanner: String? = nil,
-        rightPlayConfirmationText: String? = nil
+        rightPlayConfirmationText: String? = nil,
+        gameVariant: GameVariant? = nil
     ) -> (Bool, Double) {
         boundSessionId = roundId
         lastCounts = counts
@@ -498,6 +507,7 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
         if let isDouZeroEnabled { lastIsDouZeroEnabled = isDouZeroEnabled }
         if let playStyle { lastDouZeroStyle = playStyle }
         if let isHardFuse { lastIsHardFuse = isHardFuse }
+        if let gameVariant { lastGameVariant = gameVariant }
         lastRecommendation = recommendation
 
         guard lifecycleController.isUserArmed || UIApplication.shared.applicationState == .active else {
@@ -519,7 +529,8 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
             isHardFuse: lastIsHardFuse,
             alertBanner: alertBanner,
             rightPlayConfirmationText: rightPlayConfirmationText,
-            shouldUpdateRightConfirmation: true
+            shouldUpdateRightConfirmation: true,
+            gameVariant: lastGameVariant
         )
     }
 

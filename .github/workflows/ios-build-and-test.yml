@@ -76,6 +76,9 @@ jobs:
           for mc in DouZeroResNet_landlord.mlmodelc DouZeroResNet_landlord_up.mlmodelc DouZeroResNet_landlord_down.mlmodelc; do
             test -d "$PWD/build_device/DoudizhuCounter.app/$mc"
           done
+          test -d "$PWD/build_device/DoudizhuCounter.app/PlugIns/BroadcastUploadExtension.appex"
+          test -f "$PWD/build_device/DoudizhuCounter.app/PlugIns/BroadcastUploadExtension.appex/known_layout_v1.bin"
+          test "$(find "$PWD/build_device/DoudizhuCounter.app/PlugIns/BroadcastUploadExtension.appex" \( -name "*.mlmodelc" -o -name "douzero_wp_*.bin" \) | wc -l)" -eq 0
           /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" "$PWD/build_device/DoudizhuCounter.app/Info.plist" | grep -q "audio"
           mkdir -p "$PWD/build_ipa/Payload"
           cp -R "$PWD/build_device/DoudizhuCounter.app" "$PWD/build_ipa/Payload/"

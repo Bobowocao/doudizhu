@@ -58,6 +58,7 @@ struct DoudizhuCounterApp: App {
                             pip?.updateAutoCaptureTimerBanner(banner)
                         }
                         pipeline.onRecommendationUpdatedWithForce = { [weak pip, weak pipeline, weak tracker] recommendation, forceRefresh in
+                            guard pipeline?.gameVariant == .doudizhu else { return }
                             let liveHand = (pipeline?.liveSelfHand.values.reduce(0, +) ?? 0) > 0
                                 ? pipeline?.liveSelfHand
                                 : tracker?.knownHand
@@ -70,6 +71,7 @@ struct DoudizhuCounterApp: App {
                             )
                         }
                         pipeline.onRecommendationUpdated = { [weak pip, weak pipeline, weak tracker] recommendation in
+                            guard pipeline?.gameVariant == .doudizhu else { return }
                             let liveHand = (pipeline?.liveSelfHand.values.reduce(0, +) ?? 0) > 0
                                 ? pipeline?.liveSelfHand
                                 : tracker?.knownHand
@@ -97,23 +99,10 @@ struct DoudizhuCounterApp: App {
                             tracker.reset()
                         }
                         pipeline.clearLegacyPersistedPauseFlags()
+                        pipeline.syncBroadcastConfig(isActive: false)
+                        inputManager.consumeLatestBroadcastPayloadIfAvailable()
                         inputManager.consumePendingInbox(tracker: tracker, pipeline: pipeline, pip: pip)
-                        _ = pip.bindSession(
-                            roundId: tracker.roundId,
-                            roundSequence: tracker.roundSequence,
-                            counts: tracker.activeDisplayCounts,
-                            viewMode: tracker.viewMode,
-                            landlordSeat: pipeline.landlordSeat,
-                            hasSelfHand: tracker.hasSelfHand,
-                            liveSelfHand: pipeline.liveSelfHand,
-                            remainingKitty: pipeline.landlordGuaranteedKitty,
-                            recommendation: pipeline.currentRecommendation,
-                            isDouZeroEnabled: pipeline.isDouZeroEnabled,
-                            playStyle: pipeline.douZeroPlayStyle,
-                            isHardFuse: pipeline.isHardLedgerFuseForAI,
-                            alertBanner: pipeline.reconciliationSummary.pipAlertText,
-                            rightPlayConfirmationText: pipeline.pipRightPlayConfirmationText
-                        )
+                        _ = inputManager.bindActivePiPSession(tracker: tracker, pipeline: pipeline, pip: pip)
                         AppRuntimeCoordinator.shared.consumePendingRestorePiPIfNeeded()
                     }
                 }
@@ -125,22 +114,23 @@ struct DoudizhuCounterApp: App {
             switch newPhase {
             case .active:
                 pipeline.clearLegacyPersistedPauseFlags()
+                inputManager.consumeLatestBroadcastPayloadIfAvailable()
                 inputManager.consumePendingInbox(tracker: tracker, pipeline: pipeline, pip: pip)
                 AppRuntimeCoordinator.shared.consumePendingRestorePiPIfNeeded()
                 pip.handleAppDidBecomeActive(
-                    counts: tracker.activeDisplayCounts,
-                    roundSequence: tracker.roundSequence,
+                    counts: pipeline.activeDisplayCounts(tracker: tracker),
+                    roundSequence: pipeline.activeDisplayRoundSequence(tracker: tracker),
                     viewMode: tracker.viewMode,
-                    hasSelfHand: tracker.hasSelfHand
+                    hasSelfHand: pipeline.activeDisplayHasSelfHand(tracker: tracker)
                 )
             case .background:
                 calculator.handleAppDidEnterBackground()
                 try? SessionPersistence.save(pipeline.makeCombinedSnapshot(tracker: tracker))
                 pip.handleAppDidEnterBackground(
-                    counts: tracker.activeDisplayCounts,
-                    roundSequence: tracker.roundSequence,
+                    counts: pipeline.activeDisplayCounts(tracker: tracker),
+                    roundSequence: pipeline.activeDisplayRoundSequence(tracker: tracker),
                     viewMode: tracker.viewMode,
-                    hasSelfHand: tracker.hasSelfHand
+                    hasSelfHand: pipeline.activeDisplayHasSelfHand(tracker: tracker)
                 )
             case .inactive:
                 break

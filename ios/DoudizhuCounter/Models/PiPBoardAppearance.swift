@@ -120,10 +120,18 @@ enum PiPThreatStyleResolver {
         textGlowBlur: 0
     )
 
-    static func shouldEnableThreatHighlight(hasSelfHand: Bool, counts: [CardRank: Int]) -> Bool {
+    static func shouldEnableThreatHighlight(
+        hasSelfHand: Bool,
+        counts: [CardRank: Int],
+        variant: GameVariant = .doudizhu
+    ) -> Bool {
         guard hasSelfHand else { return false }
         let total = counts.values.reduce(0, +)
-        return total <= 37
+        switch variant {
+        case .doudizhu: return total <= 37
+        case .wakeng: return total <= 36
+        case .sandai: return total <= 34
+        }
     }
 
     static func isRocketThreat(counts: [CardRank: Int]) -> Bool {
@@ -133,13 +141,17 @@ enum PiPThreatStyleResolver {
     static func threatLevel(
         for rank: CardRank,
         counts: [CardRank: Int],
-        hasSelfHand: Bool = true
+        hasSelfHand: Bool = true,
+        variant: GameVariant = .doudizhu
     ) -> PiPCellThreatLevel {
         let count = counts[rank] ?? 0
         guard count > 0 else { return .zero }
-        if shouldEnableThreatHighlight(hasSelfHand: hasSelfHand, counts: counts) {
-            if (rank == .bigJoker || rank == .smallJoker) && isRocketThreat(counts: counts) {
+        if shouldEnableThreatHighlight(hasSelfHand: hasSelfHand, counts: counts, variant: variant) {
+            if variant == .doudizhu && (rank == .bigJoker || rank == .smallJoker) && isRocketThreat(counts: counts) {
                 return .rocket
+            }
+            if variant == .sandai && rank == .three && count == 3 {
+                return .fourBomb
             }
             if rank != .bigJoker && rank != .smallJoker && count == 4 {
                 return .fourBomb
@@ -151,9 +163,10 @@ enum PiPThreatStyleResolver {
     static func theme(
         for rank: CardRank,
         counts: [CardRank: Int],
-        hasSelfHand: Bool = true
+        hasSelfHand: Bool = true,
+        variant: GameVariant = .doudizhu
     ) -> PiPCellVisualTheme {
-        switch threatLevel(for: rank, counts: counts, hasSelfHand: hasSelfHand) {
+        switch threatLevel(for: rank, counts: counts, hasSelfHand: hasSelfHand, variant: variant) {
         case .fourBomb: return fourBombTheme
         case .rocket: return rocketTheme
         case .normal: return normalTheme
@@ -167,11 +180,20 @@ enum PiPBoardHeaderFormatter {
         roundSequence: Int,
         landlordSeat: LandlordSeat,
         totalRemaining: Int,
-        isPaused: Bool
+        isPaused: Bool,
+        variant: GameVariant = .doudizhu
     ) -> String {
-        var parts = ["第\(roundSequence)局"]
-        if let badge = landlordSeat.shortPiPBadge {
-            parts.append(badge)
+        var parts: [String] = []
+        switch variant {
+        case .doudizhu:
+            parts.append("第\(roundSequence)局")
+            if let badge = landlordSeat.shortPiPBadge {
+                parts.append(badge)
+            }
+        case .wakeng:
+            parts.append("挖坑·第\(roundSequence)局")
+        case .sandai:
+            parts.append("三代·第\(roundSequence)局")
         }
         parts.append("余\(totalRemaining)")
         if isPaused {
@@ -495,11 +517,11 @@ enum PiPCoreGraphicsBackdropRenderer {
         canvasSize: CGSize = singleRowCanvasSize,
         areaWidth: CGFloat? = nil,
         topOffset: CGFloat = 24,
-        boardHeight: CGFloat = 176
+        boardHeight: CGFloat = 176,
+        ranks: [CardRank] = CardRank.allCases
     ) -> CGRect {
         let effectiveWidth = areaWidth ?? canvasSize.width
-        let ranks = CardRank.allCases
-        let colWidth = effectiveWidth / CGFloat(ranks.count)
+        let colWidth = effectiveWidth / CGFloat(max(1, ranks.count))
         let idx = ranks.firstIndex(of: rank) ?? 0
         let hInset: CGFloat = effectiveWidth < 1400 ? 2.5 : 3.5
         return CGRect(
@@ -603,19 +625,22 @@ enum PiPCoreGraphicsBackdropRenderer {
         topOffset: CGFloat = 24,
         boardHeight: CGFloat = 176,
         titleFontSize: CGFloat = 38,
-        countFontSize: CGFloat = 44
+        countFontSize: CGFloat = 44,
+        ranks: [CardRank] = CardRank.allCases,
+        variant: GameVariant = .doudizhu
     ) {
         let effectiveWidth = areaWidth ?? canvasSize.width
-        for rank in CardRank.allCases {
+        for rank in ranks {
             let cellRect = singleRowCellRect(
                 for: rank,
                 canvasSize: canvasSize,
                 areaWidth: effectiveWidth,
                 topOffset: topOffset,
-                boardHeight: boardHeight
+                boardHeight: boardHeight,
+                ranks: ranks
             )
             let count = counts[rank] ?? 0
-            let theme = PiPThreatStyleResolver.theme(for: rank, counts: counts, hasSelfHand: hasSelfHand)
+            let theme = PiPThreatStyleResolver.theme(for: rank, counts: counts, hasSelfHand: hasSelfHand, variant: variant)
             let corner: CGFloat = effectiveWidth < 1400 ? 8 : 10
             let cellPath = CGPath(roundedRect: cellRect, cornerWidth: corner, cornerHeight: corner, transform: nil)
 
@@ -973,7 +998,9 @@ enum PiPCoreGraphicsBackdropRenderer {
         playStyle: DouZeroPlayStyle = .balanced,
         isHardFuse: Bool = false,
         isDisguiseMode: Bool = false,
-        rightPlayConfirmationText: String? = nil
+        rightPlayConfirmationText: String? = nil,
+        visibleRanks: [CardRank] = CardRank.allCases,
+        variant: GameVariant = .doudizhu
     ) -> CVPixelBuffer? {
         let canvasSize = singleRowCanvasSize
         guard let buffer = makePixelBuffer(size: canvasSize) else { return nil }
@@ -1103,7 +1130,9 @@ enum PiPCoreGraphicsBackdropRenderer {
                 in: context,
                 counts: counts,
                 hasSelfHand: hasSelfHand,
-                canvasSize: canvasSize
+                canvasSize: canvasSize,
+                ranks: visibleRanks,
+                variant: variant
             )
         }
         return buffer

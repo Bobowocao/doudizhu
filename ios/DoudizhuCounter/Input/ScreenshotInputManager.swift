@@ -28,9 +28,13 @@ final class ScreenshotInputManager: ObservableObject {
     @Published private(set) var statusMessage: String = "第 1 局标准 54 张就绪 · 串行队列零丢帧"
     @Published private(set) var pendingQueueCount: Int = 0
     @Published var presentReviewSheet: Bool = false
+    @Published private(set) var lastBroadcastSeq: Int = 0
+    @Published private(set) var lastBroadcastHeartbeatAt: Date? = nil
+    @Published private(set) var isBroadcastExtensionActive: Bool = false
 
     let screenshotMonitor = BackgroundScreenshotMonitor()
 
+    private let broadcastBridge = SharedBroadcastBridge()
     private let recognizer: KnownLayoutCardRecognizer?
     var sharedRecognizer: KnownLayoutCardRecognizer? { recognizer }
     private var imageQueue: [QueuedImageTask] = []
@@ -49,6 +53,9 @@ final class ScreenshotInputManager: ObservableObject {
         if let observer = inboxObserver {
             NotificationCenter.default.removeObserver(observer)
         }
+        #if os(iOS)
+        broadcastBridge.unregisterDarwinObserver()
+        #endif
     }
 
     static var inboxDirectoryURL: URL? {
@@ -94,6 +101,119 @@ final class ScreenshotInputManager: ObservableObject {
                 }
             }
         }
+
+        #if os(iOS)
+        broadcastBridge.registerDarwinObserver { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.consumeLatestBroadcastPayloadIfAvailable()
+            }
+        }
+        #endif
+    }
+
+    func resetBroadcastSessionCursor() {
+        lastBroadcastSeq = 0
+        broadcastBridge.resetSequence()
+        lastBroadcastHeartbeatAt = nil
+        isBroadcastExtensionActive = false
+    }
+
+    func refreshBroadcastExtensionStatus() {
+        let cfg = broadcastBridge.readConfig()
+        isBroadcastExtensionActive = cfg.isActive
+        if let hb = broadcastBridge.lastExtensionHeartbeat {
+            lastBroadcastHeartbeatAt = hb
+        }
+    }
+
+    func consumeLatestBroadcastPayloadIfAvailable() {
+        refreshBroadcastExtensionStatus()
+        guard let payload = broadcastBridge.consumeLatestPayloadIfNewer(lastConsumedSeq: lastBroadcastSeq) else {
+            return
+        }
+        lastBroadcastSeq = payload.seq
+        lastBroadcastHeartbeatAt = broadcastBridge.lastExtensionHeartbeat ?? Date()
+        let report = payload.toScreenshotRecognitionReport()
+        // 丢弃超过 20 秒的跨会话陈旧残留帧，防止冷启动误扣
+        guard abs(Date().timeIntervalSince(report.recognizedAt)) <= 20.0 else {
+            return
+        }
+        guard let tracker = boundTracker,
+              let pipeline = boundPipeline,
+              let pip = boundPiP else {
+            return
+        }
+
+        previousReport = lastReport
+        lastReport = report
+        lastComparison = FrameComparisonEngine.compare(previous: previousReport, current: report)
+
+        if pipeline.gameVariant.isPureCounterOnly {
+            let pureOutcome = pipeline.pureCounter.processReport(report, receivedAt: report.recognizedAt)
+            _ = bindActivePiPSession(tracker: tracker, pipeline: pipeline, pip: pip)
+            statusMessage = "[ReplayKit·\(pipeline.gameVariant.shortBadgeTitle)] 第\(pipeline.pureCounter.roundSequence)局 · \(pureOutcome.deductedSummary)（\(String(format: "%.1f", report.processingTimeMs)) ms）"
+            return
+        }
+
+        let outcome = pipeline.processReport(
+            report,
+            tracker: tracker,
+            sourceKind: .replayKitBroadcast,
+            actorHint: nil,
+            receivedAt: report.recognizedAt,
+            decodeMs: 0
+        ) {
+            self.bindActivePiPSession(tracker: tracker, pipeline: pipeline, pip: pip)
+        }
+        lastOutcome = outcome
+        let ms = String(format: "%.1f", outcome.diagnostic.totalMs)
+        statusMessage = "[ReplayKit·斗地主] 第\(tracker.roundSequence)局 · \(outcome.decision.rawValue)：\(outcome.summary)（总 \(ms) ms）"
+    }
+
+    @discardableResult
+    func bindActivePiPSession(
+        tracker: GameTrackerState,
+        pipeline: AutoFramePipeline,
+        pip: PiPManager
+    ) -> (Bool, Double) {
+        if pipeline.gameVariant.isPureCounterOnly {
+            let pure = pipeline.pureCounter
+            return pip.bindSession(
+                roundId: pure.roundId,
+                roundSequence: pure.roundSequence,
+                counts: pure.unknownOutsideHand,
+                viewMode: .unknownOutsideHand,
+                landlordSeat: .unknown,
+                hasSelfHand: pure.hasSelfHand,
+                liveSelfHand: pure.liveSelfHand,
+                remainingKitty: [],
+                recommendation: nil,
+                isDouZeroEnabled: false,
+                playStyle: pipeline.douZeroPlayStyle,
+                isHardFuse: false,
+                alertBanner: pure.alertBanner,
+                rightPlayConfirmationText: nil,
+                gameVariant: pipeline.gameVariant
+            )
+        }
+        try? SessionPersistence.save(pipeline.makeCombinedSnapshot(tracker: tracker))
+        return pip.bindSession(
+            roundId: tracker.roundId,
+            roundSequence: tracker.roundSequence,
+            counts: tracker.activeDisplayCounts,
+            viewMode: tracker.viewMode,
+            landlordSeat: pipeline.landlordSeat,
+            hasSelfHand: tracker.hasSelfHand,
+            liveSelfHand: pipeline.liveSelfHand,
+            remainingKitty: pipeline.landlordGuaranteedKitty,
+            recommendation: pipeline.currentRecommendation,
+            isDouZeroEnabled: pipeline.isDouZeroEnabled,
+            playStyle: pipeline.douZeroPlayStyle,
+            isHardFuse: pipeline.isHardLedgerFuseForAI,
+            alertBanner: pipeline.reconciliationSummary.pipAlertText,
+            rightPlayConfirmationText: pipeline.pipRightPlayConfirmationText,
+            gameVariant: .doudizhu
+        )
     }
 
     func toggleBackgroundScreenshotMonitor() {
@@ -117,6 +237,7 @@ final class ScreenshotInputManager: ObservableObject {
     }
 
     func handleBackgroundHeartbeat() {
+        consumeLatestBroadcastPayloadIfAvailable()
         guard let tracker = boundTracker,
               let pipeline = boundPipeline,
               let pip = boundPiP else { return }
@@ -237,20 +358,15 @@ final class ScreenshotInputManager: ObservableObject {
                 pip.setProcessingPaused(nextPaused, counts: tracker.activeDisplayCounts, roundSequence: tracker.roundSequence, viewMode: tracker.viewMode, hasSelfHand: tracker.hasSelfHand)
                 statusMessage = nextPaused ? "快捷指令：已暂停处理（牌库保持不变）" : "快捷指令：已恢复处理"
             } else if name == "cmd_reset_deck.txt" {
-                tracker.startNewRound(archiveReason: "快捷指令重置")
-                pipeline.resetPipelineHistory()
-                SessionPersistence.clear()
-                _ = pip.bindSession(
-                    roundId: tracker.roundId,
-                    roundSequence: tracker.roundSequence,
-                    counts: tracker.activeDisplayCounts,
-                    viewMode: tracker.viewMode,
-                    landlordSeat: pipeline.landlordSeat,
-                    hasSelfHand: false,
-                    remainingKitty: [],
-                    alertBanner: nil
-                )
-                statusMessage = "快捷指令：已重置为第 \(tracker.roundSequence) 局标准 54 张"
+                pipeline.resetUnifiedRound(tracker: tracker, reason: "快捷指令重置")
+                if !pipeline.gameVariant.isPureCounterOnly {
+                    SessionPersistence.clear()
+                }
+                _ = bindActivePiPSession(tracker: tracker, pipeline: pipeline, pip: pip)
+                let label = pipeline.gameVariant.isPureCounterOnly
+                    ? "\(pipeline.gameVariant.shortBadgeTitle)\(pipeline.activeRuleProfile.totalCards)张"
+                    : "标准 54 张"
+                statusMessage = "快捷指令：已重置为第 \(pipeline.activeDisplayRoundSequence(tracker: tracker)) 局\(label)"
             }
         }
 
@@ -353,10 +469,45 @@ final class ScreenshotInputManager: ObservableObject {
         }
 
         do {
-            let report = try await recognizer.recognize(image: task.image, sourceLabel: task.sourceLabel)
+            let report: ScreenshotRecognitionReport
+            if pipeline.gameVariant.isPureCounterOnly {
+                guard let buffer = BGRImageBuffer.from(uiImage: task.image) else {
+                    throw NSError(
+                        domain: "KnownLayoutCardRecognizer",
+                        code: 2,
+                        userInfo: [NSLocalizedDescriptionKey: "无法将截图解码为像素缓冲"]
+                    )
+                }
+                report = try recognizer.buildReport(
+                    from: buffer,
+                    sourceLabel: task.sourceLabel,
+                    ruleProfile: pipeline.activeRuleProfile,
+                    roiProfile: PlatformROIProfile.defaultProfile(for: pipeline.platformPreset),
+                    skipActionButtonsScan: true
+                )
+            } else if pipeline.platformPreset == .weileMiniProgram,
+                      let buffer = BGRImageBuffer.from(uiImage: task.image) {
+                report = try recognizer.buildReport(
+                    from: buffer,
+                    sourceLabel: task.sourceLabel,
+                    ruleProfile: .profile(for: .doudizhu),
+                    roiProfile: PlatformROIProfile.defaultProfile(for: .weileMiniProgram),
+                    skipActionButtonsScan: false
+                )
+            } else {
+                report = try await recognizer.recognize(image: task.image, sourceLabel: task.sourceLabel)
+            }
             previousReport = lastReport
             lastReport = report
             lastComparison = FrameComparisonEngine.compare(previous: previousReport, current: report)
+
+            if pipeline.gameVariant.isPureCounterOnly {
+                let pureOutcome = pipeline.pureCounter.processReport(report, receivedAt: task.receivedAt)
+                _ = bindActivePiPSession(tracker: tracker, pipeline: pipeline, pip: pip)
+                let ms = String(format: "%.1f", report.processingTimeMs)
+                statusMessage = "[\(task.sourceKind.rawValue)·\(pipeline.gameVariant.shortBadgeTitle)] 第\(pipeline.pureCounter.roundSequence)局 · \(pureOutcome.deductedSummary)（纯记牌 \(ms) ms）"
+                return
+            }
 
             let outcome = pipeline.processReport(
                 report,
@@ -366,23 +517,7 @@ final class ScreenshotInputManager: ObservableObject {
                 receivedAt: task.receivedAt,
                 decodeMs: task.decodeMs
             ) {
-                try? SessionPersistence.save(pipeline.makeCombinedSnapshot(tracker: tracker))
-                return pip.bindSession(
-                    roundId: tracker.roundId,
-                    roundSequence: tracker.roundSequence,
-                    counts: tracker.activeDisplayCounts,
-                    viewMode: tracker.viewMode,
-                    landlordSeat: pipeline.landlordSeat,
-                    hasSelfHand: tracker.hasSelfHand,
-                    liveSelfHand: pipeline.liveSelfHand,
-                    remainingKitty: pipeline.landlordGuaranteedKitty,
-                    recommendation: pipeline.currentRecommendation,
-                    isDouZeroEnabled: pipeline.isDouZeroEnabled,
-                    playStyle: pipeline.douZeroPlayStyle,
-                    isHardFuse: pipeline.isHardLedgerFuseForAI,
-                    alertBanner: pipeline.reconciliationSummary.pipAlertText,
-                    rightPlayConfirmationText: pipeline.pipRightPlayConfirmationText
-                )
+                self.bindActivePiPSession(tracker: tracker, pipeline: pipeline, pip: pip)
             }
             lastOutcome = outcome
             let ms = String(format: "%.1f", outcome.diagnostic.totalMs)

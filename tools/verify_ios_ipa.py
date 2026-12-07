@@ -332,24 +332,65 @@ def verify_ipa_package(path: str | Path) -> dict[str, Any]:
             else f"missing={wp_missing}, invalid={wp_invalid}, manifest={wp_manifest_ok}",
         )
 
-        # Verify free Apple ID signing compatibility
-        appex_entries = [n for n in names if ".appex/" in n or n.endswith(".appex")]
-        embedded_prov = [n for n in names if n.endswith("embedded.mobileprovision")]
-        entitlement_hits: list[str] = []
-        for n in names:
-            if n.endswith(".entitlements") or "archived-expanded-entitlements.xcent" in n:
-                raw = zf.read(n).decode("utf-8", errors="ignore")
-                if "com.apple.security.application-groups" in raw:
-                    entitlement_hits.append(n)
+        # Verify ReplayKit BroadcastUploadExtension (.appex), lightweight vision isolation, and shared App Group
+        ext_prefix = f"{app_prefix}PlugIns/BroadcastUploadExtension.appex/" if app_prefix else ""
+        ext_info_path = f"{ext_prefix}Info.plist"
+        ext_exists = bool(ext_prefix) and (ext_info_path in names)
 
-        free_compat_ok = (len(appex_entries) == 0) and (len(entitlement_hits) == 0)
+        ext_plist: dict = {}
+        ext_macho_ok = False
+        ext_point_ok = False
+        ext_process_mode_ok = False
+        ext_tpl_ok = False
+        ext_heavy_models: list[str] = []
+        main_app_group = str(plist_data.get("AppGroupIdentifier") or "").strip() if isinstance(plist_data, dict) else ""
+        ext_app_group = ""
+
+        if ext_exists:
+            try:
+                ext_plist = plistlib.loads(zf.read(ext_info_path))
+                if isinstance(ext_plist, dict):
+                    ext_exe = str(ext_plist.get("CFBundleExecutable") or "BroadcastUploadExtension")
+                    ext_exe_path = f"{ext_prefix}{ext_exe}"
+                    if ext_exe_path in names:
+                        ext_bytes = zf.read(ext_exe_path)
+                        ext_macho_ok = len(ext_bytes) > 4096 and ext_bytes[:4] in VALID_MACHO_MAGICS
+                    ns_ext = ext_plist.get("NSExtension") or {}
+                    if isinstance(ns_ext, dict):
+                        ext_point_ok = ns_ext.get("NSExtensionPointIdentifier") == "com.apple.broadcast-services-upload"
+                        ext_process_mode_ok = ns_ext.get("RPBroadcastProcessMode") == "RPBroadcastProcessModeSampleBuffer"
+                    ext_app_group = str(ext_plist.get("AppGroupIdentifier") or "").strip()
+            except Exception:
+                ext_plist = {}
+
+            ext_tpl_path = f"{ext_prefix}known_layout_v1.bin"
+            ext_tpl_ok = (ext_tpl_path in names) and (zf.getinfo(ext_tpl_path).file_size > 1000)
+            ext_heavy_models = [
+                n
+                for n in names
+                if n.startswith(ext_prefix)
+                and (".mlmodelc" in n or "douzero_wp_" in n)
+            ]
+
+        app_group_expected = "group.com.doudizhucounter.shared"
+        app_group_ok = (main_app_group == app_group_expected) and (ext_app_group == app_group_expected)
+        ext_all_ok = (
+            ext_exists
+            and ext_macho_ok
+            and ext_point_ok
+            and ext_process_mode_ok
+            and ext_tpl_ok
+            and (len(ext_heavy_models) == 0)
+            and app_group_ok
+        )
         add_check(
-            "free_apple_id_compat",
-            "免费个人 Apple ID 签名兼容性（无 ShareExtension / App Group 权限）",
-            free_compat_ok,
+            "broadcast_extension_and_app_group",
+            "ReplayKit 录屏扩展与轻量视觉隔离及 App Group 一致性",
+            ext_all_ok,
             (
-                f"appex={len(appex_entries)}, app_group_entitlements={len(entitlement_hits)}, "
-                f"embedded.mobileprovision={len(embedded_prov)}"
+                f"ext_exists={ext_exists}, macho={ext_macho_ok}, point={ext_point_ok}, "
+                f"sample_mode={ext_process_mode_ok}, tpl_bin={ext_tpl_ok}, "
+                f"heavy_models={len(ext_heavy_models)}, app_group={main_app_group or '-'}/{ext_app_group or '-'}"
             ),
         )
 

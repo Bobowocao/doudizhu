@@ -7,8 +7,8 @@ settings:
   base:
     SWIFT_VERSION: "5.9"
     TARGETED_DEVICE_FAMILY: "1" # iPhone (iPhone 15 priority)
-    MARKETING_VERSION: "2.0.1"
-    CURRENT_PROJECT_VERSION: "41"
+    MARKETING_VERSION: "2.1.0"
+    CURRENT_PROJECT_VERSION: "42"
     COREML_CODEGEN_LANGUAGE: None
 targets:
   DoudizhuCounter:
@@ -46,12 +46,52 @@ targets:
         buildPhase: resources
       - path: Resources/DouZeroWeights/douzero_weights_manifest.json
         buildPhase: resources
+    dependencies:
+      - target: BroadcastUploadExtension
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.doudizhucounter.alpha
         INFOPLIST_FILE: Resources/Info.plist
         GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: Resources/DoudizhuCounter.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+
+  BroadcastUploadExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: BroadcastExtension/SampleHandler.swift
+      - path: Models/CardRank.swift
+      - path: Models/GameVariant.swift
+      - path: Models/LandlordIdentity.swift
+      - path: Vision/PerceptionContract.swift
+      - path: Vision/RawPixelBuffer.swift
+      - path: Vision/PlatformROIProfile.swift
+      - path: Vision/TemplateBank.swift
+      - path: Vision/HandGlyphLocator.swift
+      - path: Vision/JokerEvidenceInspector.swift
+      - path: Vision/OpponentCountRecognizer.swift
+      - path: Vision/LandlordIdentityRecognizer.swift
+      - path: Vision/PublicKittyRecognizer.swift
+      - path: Vision/CardRecognizerProtocol.swift
+      - path: Vision/KnownLayoutCardRecognizer.swift
+      - path: Automation/SharedBroadcastBridge.swift
+      - path: Resources/known_layout_v1.bin
+        buildPhase: resources
+      - path: Resources/known_layout_v1_meta.json
+        buildPhase: resources
+    dependencies:
+      - sdk: ReplayKit.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.doudizhucounter.alpha.BroadcastUpload
+        INFOPLIST_FILE: BroadcastExtension/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: BroadcastExtension/BroadcastUploadExtension.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) EXTENSION_LIGHTWEIGHT_VISION"
+        SKIP_INSTALL: YES
 schemes:
   DoudizhuCounter:
     build:
