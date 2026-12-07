@@ -10,7 +10,7 @@ on:
 jobs:
   macos-swift-and-ios-alpha-ipa:
     name: macOS Swift Consistency Tests & iPhone 15 Alpha .ipa
-    runs-on: macos-15-intel
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
