@@ -319,7 +319,7 @@ struct ToolsTabView: View {
                 Button {
                     let res = CompactGameArchiveStore.shared.exportJSONLText()
                     UIPasteboard.general.string = res.text
-                    copyNotice = "已复制紧凑战绩（\(res.roundCount) 局）"
+                    copyNotice = "已复制紧凑战绩（\(res.count) 局）"
                 } label: {
                     Label("复制紧凑战绩", systemImage: "archivebox")
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
