@@ -655,15 +655,18 @@ final class V210MultiGameCounterTests: XCTestCase {
         // 3. 验证 computeHealthMetrics 在 1918x886 上的亮度与桌面中心 BGR 统计
         let w = 1918
         let h = 886
+        let roiProfile = PlatformROIProfile.defaultProfile(for: .weileLegacyApp)
+        let handRect = roiProfile.resolvedHandRect(width: w, height: h)
+        let topRect = roiProfile.resolvedSettlementRect(width: w, height: h)
         var raw = [UInt8](repeating: 0, count: w * h * 3)
         for y in 0..<h {
             let bVal: UInt8
             let gVal: UInt8
             let rVal: UInt8
-            if y < 180 {
+            if y < topRect.y + topRect.height {
                 // 顶部：深绿/暗色顶栏
                 bVal = 25; gVal = 65; rVal = 20
-            } else if y >= 480 {
+            } else if y >= handRect.y {
                 // 底部：高亮度手牌白牌区
                 bVal = 220; gVal = 220; rVal = 220
             } else {
@@ -679,10 +682,9 @@ final class V210MultiGameCounterTests: XCTestCase {
             }
         }
         let img = BGRImageBuffer(width: w, height: h, bytes: raw)
-        let roiProfile = PlatformROIProfile.defaultProfile(for: .weileLegacyApp)
         let metrics = img.computeHealthMetrics(
-            handRect: roiProfile.resolvedHandRect(width: w, height: h),
-            topRect: roiProfile.resolvedSettlementRect(width: w, height: h)
+            handRect: handRect,
+            topRect: topRect
         )
         XCTAssertEqual(metrics.bottomHandAvgLuma, 220)
         XCTAssertLessThan(metrics.topSettlementAvgLuma, 60)
