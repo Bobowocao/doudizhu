@@ -908,14 +908,14 @@ final class V210MultiGameCounterTests: XCTestCase {
             }
         }
 
-        // 2. 在左家出牌区合成上下两排共 12 张大牌：
-        //    上排 8 张（y=260..420, x=455..1155）：[7,6,5] + [7,6,5,4,3]
-        //    下排 4 张（y=358..518, x=455..847）：[7,6] + [4,3]（上下交错重叠 62px）
+        // 2. 在左家出牌区使用 f05 真实完整牌高 250px 合成上下两排共 12 张大牌：
+        //    上排 8 张（y=261..511, x=455..1155）：[7,6,5] + [7,6,5,4,3]
+        //    下排 4 张（y=365..615, x=455..847）：[7,6] + [4,3]（合并连通域高度约 354px，对齐真机双排几何）
         var canvasBytes = base2556.bytes
-        pastePatch(&canvasBytes, dstW: 2556, src: base2556, srcRect: IntRect(x: 455, y: 260, width: 225, height: 160), dstX: 455, dstY: 260)
-        pastePatch(&canvasBytes, dstW: 2556, src: base2556, srcRect: IntRect(x: 455, y: 260, width: 475, height: 160), dstX: 680, dstY: 260)
-        pastePatch(&canvasBytes, dstW: 2556, src: base2556, srcRect: IntRect(x: 455, y: 260, width: 155, height: 160), dstX: 455, dstY: 358)
-        pastePatch(&canvasBytes, dstW: 2556, src: base2556, srcRect: IntRect(x: 688, y: 260, width: 237, height: 160), dstX: 610, dstY: 358)
+        pastePatch(&canvasBytes, dstW: 2556, src: base2556, srcRect: IntRect(x: 455, y: 261, width: 225, height: 250), dstX: 455, dstY: 261)
+        pastePatch(&canvasBytes, dstW: 2556, src: base2556, srcRect: IntRect(x: 455, y: 261, width: 475, height: 250), dstX: 680, dstY: 261)
+        pastePatch(&canvasBytes, dstW: 2556, src: base2556, srcRect: IntRect(x: 455, y: 261, width: 155, height: 250), dstX: 455, dstY: 365)
+        pastePatch(&canvasBytes, dstW: 2556, src: base2556, srcRect: IntRect(x: 688, y: 261, width: 237, height: 250), dstX: 610, dstY: 365)
         let multiRow12Buf = BGRImageBuffer(width: 2556, height: 1179, bytes: canvasBytes)
 
         // 3. 场景 A（干净双排 12 张大牌）：必须完整检出全部 12 张且 detectedRows == 2
@@ -927,7 +927,7 @@ final class V210MultiGameCounterTests: XCTestCase {
 
         // 4. 场景 B（第 2 排叠加彩色橙红特效破坏纯模板 paleMask，但角标差值 21->9=12 触发扩框低阈值 CoreML 强校验）
         var vfxBytes = multiRow12Buf.bytes
-        for y in 350..<480 {
+        for y in 358..<500 {
             let rowOff = y * 2556
             for x in 445..<860 {
                 let p = (rowOff + x) * 3

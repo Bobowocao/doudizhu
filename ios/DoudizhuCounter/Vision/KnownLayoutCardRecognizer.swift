@@ -555,14 +555,14 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         allowJokers: Bool,
         scale: Double
     ) -> [RawGlyphDetection] {
-        let minMultiRowHeight = Self.scaledPx(175, scale: scale)
+        let minMultiRowHeight = Self.scaledPx(275, scale: scale)
         guard gBox.height >= minMultiRowHeight else { return existingGlyphs }
 
         let padX = Self.scaledPx(4, scale: scale)
         let padY = Self.scaledPx(9, scale: scale)
         let gROIHeight = Self.scaledPx(260, scale: scale)
-        let startOffset = Self.scaledPx(74, scale: scale)
-        let endOffset = max(startOffset + 1, gBox.height - Self.scaledPx(65, scale: scale))
+        let startOffset = Self.scaledPx(80, scale: scale)
+        let endOffset = max(startOffset + 1, gBox.height - Self.scaledPx(130, scale: scale))
         let stepY = Self.scaledPx(24, scale: scale)
         let bandProbeH = Self.scaledPx(45, scale: scale)
         let maxRelY = Self.scaledPx(45, scale: scale)

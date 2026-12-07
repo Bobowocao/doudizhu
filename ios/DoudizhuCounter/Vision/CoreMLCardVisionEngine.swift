@@ -215,7 +215,8 @@ final class CoreMLCardVisionEngine: @unchecked Sendable {
     static let expandedLowMinTop1Confidence = 0.68
     static let expandedLowMinTop1Margin = 0.12
     static let handNmsDistX = 76.0
-    static let tableNmsDistX = 34.0
+    static let tableNmsDistX = 44.0
+    static let tableDenseNmsDistX = 32.0
     static let tableNmsDistY = 48.0
 
     private let repository: CardRankCNNRepository
@@ -285,7 +286,7 @@ final class CoreMLCardVisionEngine: @unchecked Sendable {
         let strideX = expandedLowThreshold ? 5 : 6
         let minConf = expandedLowThreshold ? Self.expandedLowMinTop1Confidence : Self.minTop1Confidence
         let minMargin = expandedLowThreshold ? Self.expandedLowMinTop1Margin : Self.minTop1Margin
-        let nmsDistX = expandedLowThreshold ? 32.0 : Self.tableNmsDistX
+        let nmsDistX = expandedLowThreshold ? Self.tableDenseNmsDistX : Self.tableNmsDistX
         let nmsDistY = Self.tableNmsDistY
 
         var yRows: [Int] = []
@@ -320,40 +321,39 @@ final class CoreMLCardVisionEngine: @unchecked Sendable {
                 }
             }
         } else if let gb = groupBox {
-            xStart = max(330, gb.x - 16)
-            xEnd = min(calibrated.width - 180 - winW, gb.x + gb.width + 16 - winW)
-            let anchoredY = max(190, min(calibrated.height - winH, gb.y + 4))
+            xStart = max(350, gb.x - 16)
+            xEnd = min(2220 - winW, gb.x + gb.width + 16 - winW)
+            let anchoredY = max(195, min(calibrated.height - winH, gb.y + 4))
             yRows.append(anchoredY)
             if (seat == .left || seat == .right), abs(anchoredY - 265) > 8 {
                 yRows.append(265)
             }
-            // 大牌折两排/三排时追加扫描下方行基线
-            if gb.height >= 175 {
-                let secondY = max(195, min(calibrated.height - winH, gb.y + max(84, gb.height / 2)))
+            // 大牌折两排/三排时（单排牌高 225~255px）才追加扫描下方行基线
+            if gb.height >= 275 {
+                let secondY = max(195, min(calibrated.height - winH, gb.y + max(96, gb.height - 246)))
                 if yRows.allSatisfy({ abs($0 - secondY) >= 24 }) {
                     yRows.append(secondY)
                 }
             }
-            if gb.height >= 285 {
+            if gb.height >= 390 {
                 let thirdY = max(195, min(calibrated.height - winH, gb.y + gb.height - winH + 6))
                 if yRows.allSatisfy({ abs($0 - thirdY) >= 24 }) {
                     yRows.append(thirdY)
                 }
             }
         } else {
-            let seatRect = roiProfile.resolvedSeatTablePlayRect(for: seat, width: calibrated.width, height: calibrated.height)
             switch seat {
             case .left:
-                xStart = min(410, seatRect.x)
-                xEnd = max(1040, seatRect.x + seatRect.width) - winW
-                yRows = [265, 350]
+                xStart = 410
+                xEnd = 1040 - winW
+                yRows = [265]
             case .right:
-                xStart = min(1350, seatRect.x)
-                xEnd = max(2000, seatRect.x + seatRect.width) - winW
-                yRows = [265, 350]
+                xStart = 1350
+                xEnd = 2000 - winW
+                yRows = [265]
             case .selfSeat:
-                xStart = min(860, seatRect.x)
-                xEnd = max(1580, seatRect.x + seatRect.width) - winW
+                xStart = 860
+                xEnd = 1580 - winW
                 yRows = [288, 370]
             }
         }
