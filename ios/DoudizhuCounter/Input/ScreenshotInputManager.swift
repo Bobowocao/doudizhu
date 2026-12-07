@@ -57,6 +57,9 @@ final class ScreenshotInputManager: ObservableObject {
     private let broadcastBridge = SharedBroadcastBridge()
     private let loopbackConfigLock = NSLock()
     private nonisolated(unsafe) var latestLoopbackConfig = BroadcastSessionConfig()
+    private let replayKitVisionQueue = DispatchQueue(label: "com.doudizhucounter.replaykit.vision", qos: .userInitiated)
+    private var pendingTCPVideoFrame: (frame: BroadcastIncomingFrame, transport: String)?
+    private var isProcessingTCPVideoFrame: Bool = false
     #if canImport(Darwin)
     private var loopbackServer: LocalBroadcastLoopbackServer?
     #endif
@@ -187,16 +190,20 @@ final class ScreenshotInputManager: ObservableObject {
                 self.loopbackConfigLock.unlock()
                 return snapshot
             },
-            onEnvelopeReceived: { [weak self] envelope in
-                Task { @MainActor [weak self] in
-                    self?.handleIncomingBroadcastEnvelope(envelope, transport: "POSIX UDP 127.0.0.1:\(SharedBroadcastBridge.defaultLoopbackPort)")
-                }
-            },
+            onEnvelopeReceived: { _ in },
             onStateChanged: { [weak self] statusDesc, isReady in
                 Task { @MainActor [weak self] in
                     self?.loopbackServerStatus = statusDesc
                     self?.isLoopbackServerListening = isReady
                     self?.appendBlackBoxLog("监听状态变更: \(statusDesc) (ready=\(isReady))")
+                }
+            },
+            onFrameReceived: { [weak self] incoming in
+                Task { @MainActor [weak self] in
+                    self?.handleIncomingTCPFrame(
+                        incoming,
+                        transport: "POSIX TCP 127.0.0.1:\(SharedBroadcastBridge.defaultLoopbackPort)"
+                    )
                 }
             }
         )
@@ -266,6 +273,170 @@ final class ScreenshotInputManager: ObservableObject {
         handleIncomingBroadcastEnvelope(BroadcastWireEnvelope(heartbeat: fallbackHB, payload: payload), transport: "AppGroup备用")
     }
 
+    func handleIncomingTCPFrame(_ incoming: BroadcastIncomingFrame, transport: String) {
+        guard let jpegData = incoming.jpegData, !jpegData.isEmpty else {
+            handleIncomingBroadcastEnvelope(incoming.envelope, transport: transport)
+            return
+        }
+
+        let hb = incoming.envelope.heartbeat
+        lastBroadcastTransportLabel = transport
+        receivedBroadcastFrames = max(receivedBroadcastFrames + 1, hb.frameHeartbeat)
+        isBroadcastExtensionActive = hb.isBroadcastActive
+        lastBroadcastHeartbeatAt = Date(timeIntervalSince1970: hb.timestampEpoch)
+        if hb.rawWidth > 0 && hb.rawHeight > 0 {
+            lastBroadcastFrameResolution = "\(hb.rawWidth)×\(hb.rawHeight) → 正立 \(hb.uprightWidth)×\(hb.uprightHeight)"
+        }
+        if hb.pixelFormatFourCC != "none" {
+            lastBroadcastPixelFormat = hb.pixelFormatFourCC
+        }
+        lastBroadcastOrientationRaw = hb.orientationRaw
+        lastBroadcastSkipReason = hb.skipReason
+
+        let resTag = hb.rawWidth > 0
+            ? "\(hb.rawWidth)x\(hb.rawHeight)->\(hb.uprightWidth)x\(hb.uprightHeight),rot=\(hb.orientationRaw),\(hb.pixelFormatFourCC)"
+            : "无帧"
+        let stageNote = hb.visionSummary ?? "收到JPEG(\(jpegData.count)B)"
+        appendBlackBoxLog("[\(transport)][\(hb.stage.rawValue)#\(hb.frameHeartbeat)] \(resTag) | \(stageNote)")
+
+        pendingTCPVideoFrame = (frame: incoming, transport: transport)
+        drainPendingTCPVideoFrameIfNeeded()
+    }
+
+    private func drainPendingTCPVideoFrameIfNeeded() {
+        guard !isProcessingTCPVideoFrame,
+              let next = pendingTCPVideoFrame else {
+            return
+        }
+        pendingTCPVideoFrame = nil
+        isProcessingTCPVideoFrame = true
+
+        guard let recognizer else {
+            isProcessingTCPVideoFrame = false
+            appendBlackBoxLog("[错误] 主 App 视觉引擎未初始化，无法解码 TCP 图像帧")
+            return
+        }
+
+        let jpegData = next.frame.jpegData ?? Data()
+        let hb = next.frame.envelope.heartbeat
+        let activeConfig = latestLoopbackConfigSnapshot()
+        let prevBadges = boundPipeline?.activeOpponentBadges ?? (nil, nil)
+        let isPure = activeConfig.variant.isPureCounterOnly
+        let ruleProfile = GameRuleProfile.profile(for: activeConfig.variant)
+        let roiProfile = PlatformROIProfile.defaultProfile(for: activeConfig.platform)
+
+        replayKitVisionQueue.async { [weak self] in
+            let decodeT0 = CFAbsoluteTimeGetCurrent()
+            let decodedBGR = BGRImageBuffer.decode(imageData: jpegData)
+            let decodeMs = (CFAbsoluteTimeGetCurrent() - decodeT0) * 1000.0
+
+            guard let bgr = decodedBGR else {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.appendBlackBoxLog("[错误] TCP JPEG(#\(hb.frameHeartbeat)) 解码失败 bytes=\(jpegData.count)")
+                    self.isProcessingTCPVideoFrame = false
+                    self.drainPendingTCPVideoFrameIfNeeded()
+                }
+                return
+            }
+
+            do {
+                let report = try recognizer.buildReport(
+                    from: bgr,
+                    sourceLabel: "ReplayKit·TCP#\(hb.frameHeartbeat)",
+                    skipCoreMLWhenBothBadgesMissing: false,
+                    ruleProfile: ruleProfile,
+                    roiProfile: roiProfile,
+                    skipActionButtonsScan: isPure,
+                    previousOpponentBadges: prevBadges
+                )
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.applyBroadcastRecognitionReport(
+                        report,
+                        decodeMs: decodeMs,
+                        seq: hb.frameHeartbeat,
+                        sessionId: hb.sessionId
+                    )
+                    self.isProcessingTCPVideoFrame = false
+                    self.drainPendingTCPVideoFrameIfNeeded()
+                }
+            } catch {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.appendBlackBoxLog("[异常] 主 App 满血识图失败(#\(hb.frameHeartbeat)): \(error.localizedDescription)")
+                    self.isProcessingTCPVideoFrame = false
+                    self.drainPendingTCPVideoFrameIfNeeded()
+                }
+            }
+        }
+    }
+
+    private func latestLoopbackConfigSnapshot() -> BroadcastSessionConfig {
+        loopbackConfigLock.lock()
+        let snap = latestLoopbackConfig
+        loopbackConfigLock.unlock()
+        return snap
+    }
+
+    private func applyBroadcastRecognitionReport(
+        _ report: ScreenshotRecognitionReport,
+        decodeMs: Double,
+        seq: Int,
+        sessionId: String
+    ) {
+        if !sessionId.isEmpty {
+            lastBroadcastSessionId = sessionId
+        }
+        lastBroadcastSeq = max(lastBroadcastSeq, seq)
+
+        let handCount = report.confirmedHandCards.count
+        let oppLeft = report.leftRemainingCount.map(String.init) ?? "-"
+        let oppRight = report.rightRemainingCount.map(String.init) ?? "-"
+        let tableDesc = report.tableCards.isEmpty ? report.tableStatus : report.tableCards.map(\.displayTitle).joined()
+        let coreMLMsText = report.coreMLRescueElapsedMs.map { String(format: "%.1fms", $0) } ?? "未触发"
+        let summaryLine = "手牌\(handCount)张 | 桌面:\(tableDesc)(\(report.tableCards.count)张, rows=\(report.detectedTableRows)) | 左\(oppLeft)/右\(oppRight) | 解码=\(String(format: "%.1f", decodeMs))ms, 识图=\(String(format: "%.1f", report.processingTimeMs))ms, CoreML识图耗时=\(coreMLMsText)"
+        lastBroadcastRecognitionSummary = summaryLine
+        appendBlackBoxLog("[满血识图#\(seq)] \(summaryLine) \(report.visionSourceTag)")
+        for rescueLog in report.badgeDeltaRescueLogs {
+            appendBlackBoxLog(rescueLog)
+        }
+
+        guard let tracker = boundTracker,
+              let pipeline = boundPipeline,
+              let pip = boundPiP else {
+            appendBlackBoxLog("[警告] 主 App 满血识图完成但 tracker/pipeline/pip 尚未绑定")
+            return
+        }
+
+        previousReport = lastReport
+        lastReport = report
+        lastComparison = FrameComparisonEngine.compare(previous: previousReport, current: report)
+
+        if pipeline.gameVariant.isPureCounterOnly {
+            let pureOutcome = pipeline.pureCounter.processReport(report, receivedAt: report.recognizedAt)
+            let pipResult = bindActivePiPSession(tracker: tracker, pipeline: pipeline, pip: pip)
+            statusMessage = "[ReplayKit·\(pipeline.gameVariant.shortBadgeTitle)] 第\(pipeline.pureCounter.roundSequence)局 · \(pureOutcome.deductedSummary)（\(String(format: "%.1f", report.processingTimeMs)) ms）"
+            appendBlackBoxLog("[PiP刷新·\(pipeline.gameVariant.shortBadgeTitle)] \(pureOutcome.deductedSummary) (enqueued=\(pipResult.0))")
+            return
+        }
+
+        let outcome = pipeline.processReport(
+            report,
+            tracker: tracker,
+            sourceKind: .replayKitBroadcast,
+            actorHint: nil,
+            receivedAt: report.recognizedAt,
+            decodeMs: decodeMs
+        ) {
+            self.bindActivePiPSession(tracker: tracker, pipeline: pipeline, pip: pip)
+        }
+        lastOutcome = outcome
+        let ms = String(format: "%.1f", outcome.diagnostic.totalMs)
+        statusMessage = "[ReplayKit·斗地主] 第\(tracker.roundSequence)局 · \(outcome.decision.rawValue)：\(outcome.summary)（总 \(ms) ms）"
+        appendBlackBoxLog("[PiP刷新·斗地主] \(outcome.decision.rawValue): \(outcome.summary) (\(ms)ms)")
+    }
+
     func handleIncomingBroadcastEnvelope(_ envelope: BroadcastWireEnvelope, transport: String) {
         let hb = envelope.heartbeat
         lastBroadcastTransportLabel = transport
@@ -319,7 +490,7 @@ final class ScreenshotInputManager: ObservableObject {
         if let vSummary = hb.visionSummary, !vSummary.isEmpty {
             lastBroadcastRecognitionSummary = vSummary
         } else {
-            lastBroadcastRecognitionSummary = "手牌\(handCount)张 | 桌面:\(tableDesc) | 左\(oppLeft)/右\(oppRight) (\(String(format: "%.1f", report.processingTimeMs))ms)"
+            lastBroadcastRecognitionSummary = "手牌\(handCount)张 | 桌面:\(tableDesc)(\(report.tableCards.count)张, rows=\(report.detectedTableRows)) | 左\(oppLeft)/右\(oppRight) (\(String(format: "%.1f", report.processingTimeMs))ms)"
         }
 
         guard let tracker = boundTracker,
@@ -378,8 +549,8 @@ final class ScreenshotInputManager: ObservableObject {
     func buildReplayKitDiagnosticSummaryText() -> String {
         let hbStr = lastBroadcastHeartbeatAt?.formatted(date: .omitted, time: .standard) ?? "无"
         return [
-            "=== ReplayKit 跨进程诊断摘要 (v2.1.5 Build 47) ===",
-            "UDP 监听状态: \(loopbackServerStatus)",
+            "=== ReplayKit 跨进程诊断摘要 (v2.1.6 Build 48) ===",
+            "TCP 监听状态: \(loopbackServerStatus)",
             "App Group 状态: \(appGroupDiagnosticText)",
             "当前通道 / 扩展存活: \(lastBroadcastTransportLabel) / \(isBroadcastExtensionActive ? "推帧中" : "未推帧")",
             "扩展最近心跳: \(hbStr)",
@@ -692,6 +863,7 @@ final class ScreenshotInputManager: ObservableObject {
         }
 
         do {
+            let prevBadges = pipeline.activeOpponentBadges
             let report: ScreenshotRecognitionReport
             if pipeline.gameVariant.isPureCounterOnly {
                 guard let buffer = BGRImageBuffer.from(uiImage: task.image) else {
@@ -706,7 +878,8 @@ final class ScreenshotInputManager: ObservableObject {
                     sourceLabel: task.sourceLabel,
                     ruleProfile: pipeline.activeRuleProfile,
                     roiProfile: PlatformROIProfile.defaultProfile(for: pipeline.platformPreset),
-                    skipActionButtonsScan: true
+                    skipActionButtonsScan: true,
+                    previousOpponentBadges: prevBadges
                 )
             } else if pipeline.platformPreset == .weileMiniProgram,
                       let buffer = BGRImageBuffer.from(uiImage: task.image) {
@@ -715,7 +888,17 @@ final class ScreenshotInputManager: ObservableObject {
                     sourceLabel: task.sourceLabel,
                     ruleProfile: .profile(for: .doudizhu),
                     roiProfile: PlatformROIProfile.defaultProfile(for: .weileMiniProgram),
-                    skipActionButtonsScan: false
+                    skipActionButtonsScan: false,
+                    previousOpponentBadges: prevBadges
+                )
+            } else if let buffer = BGRImageBuffer.from(uiImage: task.image) {
+                report = try recognizer.buildReport(
+                    from: buffer,
+                    sourceLabel: task.sourceLabel,
+                    ruleProfile: .profile(for: .doudizhu),
+                    roiProfile: PlatformROIProfile.defaultProfile(for: .weileLegacyApp),
+                    skipActionButtonsScan: false,
+                    previousOpponentBadges: prevBadges
                 )
             } else {
                 report = try await recognizer.recognize(image: task.image, sourceLabel: task.sourceLabel)

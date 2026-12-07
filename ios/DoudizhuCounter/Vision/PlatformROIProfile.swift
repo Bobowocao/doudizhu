@@ -63,8 +63,96 @@ struct PlatformROIProfile: Equatable, Codable, Sendable {
     let settlementArea: NormalizedROIRect
     let leftBadgeArea: NormalizedROIRect
     let rightBadgeArea: NormalizedROIRect
+    let leftTablePlayArea: NormalizedROIRect
+    let rightTablePlayArea: NormalizedROIRect
+    let selfTablePlayArea: NormalizedROIRect
     let leftSeatMaxXRatio: Double
     let rightSeatMinXRatio: Double
+
+    enum CodingKeys: String, CodingKey {
+        case preset
+        case referenceWidth
+        case referenceHeight
+        case handArea
+        case tableArea
+        case settlementArea
+        case leftBadgeArea
+        case rightBadgeArea
+        case leftTablePlayArea
+        case rightTablePlayArea
+        case selfTablePlayArea
+        case leftSeatMaxXRatio
+        case rightSeatMinXRatio
+    }
+
+    init(
+        preset: PlatformPreset,
+        referenceWidth: Int,
+        referenceHeight: Int,
+        handArea: NormalizedROIRect,
+        tableArea: NormalizedROIRect,
+        settlementArea: NormalizedROIRect,
+        leftBadgeArea: NormalizedROIRect,
+        rightBadgeArea: NormalizedROIRect,
+        leftTablePlayArea: NormalizedROIRect? = nil,
+        rightTablePlayArea: NormalizedROIRect? = nil,
+        selfTablePlayArea: NormalizedROIRect? = nil,
+        leftSeatMaxXRatio: Double,
+        rightSeatMinXRatio: Double
+    ) {
+        let fallback = Self.defaultSeatAreas(for: preset)
+        self.preset = preset
+        self.referenceWidth = referenceWidth
+        self.referenceHeight = referenceHeight
+        self.handArea = handArea
+        self.tableArea = tableArea
+        self.settlementArea = settlementArea
+        self.leftBadgeArea = leftBadgeArea
+        self.rightBadgeArea = rightBadgeArea
+        self.leftTablePlayArea = leftTablePlayArea ?? fallback.left
+        self.rightTablePlayArea = rightTablePlayArea ?? fallback.right
+        self.selfTablePlayArea = selfTablePlayArea ?? fallback.selfSeat
+        self.leftSeatMaxXRatio = leftSeatMaxXRatio
+        self.rightSeatMinXRatio = rightSeatMinXRatio
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let preset = try c.decode(PlatformPreset.self, forKey: .preset)
+        let fallback = Self.defaultSeatAreas(for: preset)
+        self.preset = preset
+        self.referenceWidth = try c.decode(Int.self, forKey: .referenceWidth)
+        self.referenceHeight = try c.decode(Int.self, forKey: .referenceHeight)
+        self.handArea = try c.decode(NormalizedROIRect.self, forKey: .handArea)
+        self.tableArea = try c.decode(NormalizedROIRect.self, forKey: .tableArea)
+        self.settlementArea = try c.decode(NormalizedROIRect.self, forKey: .settlementArea)
+        self.leftBadgeArea = try c.decode(NormalizedROIRect.self, forKey: .leftBadgeArea)
+        self.rightBadgeArea = try c.decode(NormalizedROIRect.self, forKey: .rightBadgeArea)
+        self.leftTablePlayArea = try c.decodeIfPresent(NormalizedROIRect.self, forKey: .leftTablePlayArea) ?? fallback.left
+        self.rightTablePlayArea = try c.decodeIfPresent(NormalizedROIRect.self, forKey: .rightTablePlayArea) ?? fallback.right
+        self.selfTablePlayArea = try c.decodeIfPresent(NormalizedROIRect.self, forKey: .selfTablePlayArea) ?? fallback.selfSeat
+        self.leftSeatMaxXRatio = try c.decode(Double.self, forKey: .leftSeatMaxXRatio)
+        self.rightSeatMinXRatio = try c.decode(Double.self, forKey: .rightSeatMinXRatio)
+    }
+
+    private static func defaultSeatAreas(
+        for preset: PlatformPreset
+    ) -> (left: NormalizedROIRect, right: NormalizedROIRect, selfSeat: NormalizedROIRect) {
+        switch preset {
+        case .weileLegacyApp:
+            return (
+                left: NormalizedROIRect(x: 0.140, y: 0.175, width: 0.375, height: 0.350),
+                right: NormalizedROIRect(x: 0.485, y: 0.175, width: 0.385, height: 0.350),
+                selfSeat: NormalizedROIRect(x: 0.240, y: 0.210, width: 0.520, height: 0.325)
+            )
+        case .weileMiniProgram:
+            return (
+                left: NormalizedROIRect(x: 0.130, y: 0.170, width: 0.385, height: 0.360),
+                right: NormalizedROIRect(x: 0.485, y: 0.170, width: 0.390, height: 0.360),
+                selfSeat: NormalizedROIRect(x: 0.230, y: 0.200, width: 0.540, height: 0.335)
+            )
+        }
+    }
 
     /// 精确像素级直返保障：`.weileLegacyApp` 命中标定分辨率时返回历史标定整型坐标，确保 0 像素误差
     func resolvedHandRect(width: Int = 2556, height: Int = 1179) -> IntRect {
@@ -100,6 +188,29 @@ struct PlatformROIProfile: Equatable, Codable, Sendable {
             return IntRect(x: 2180, y: 258, width: 70, height: 98)
         }
         return rightBadgeArea.toPixelRect(width: width, height: height)
+    }
+
+    /// 双排大牌/超长牌专用分座位 ROI（覆盖 10~12+ 张折成两排的出牌区）
+    func resolvedSeatTablePlayRect(for seat: PlayerSeat, width: Int = 2556, height: Int = 1179) -> IntRect {
+        switch seat {
+        case .left:
+            return leftTablePlayArea.toPixelRect(width: width, height: height)
+        case .right:
+            return rightTablePlayArea.toPixelRect(width: width, height: height)
+        case .selfSeat:
+            return selfTablePlayArea.toPixelRect(width: width, height: height)
+        }
+    }
+
+    func resolvedExpandedTableRect(width: Int = 2556, height: Int = 1179) -> IntRect {
+        let l = leftTablePlayArea.toPixelRect(width: width, height: height)
+        let r = rightTablePlayArea.toPixelRect(width: width, height: height)
+        let s = selfTablePlayArea.toPixelRect(width: width, height: height)
+        let minX = min(l.x, min(r.x, s.x))
+        let minY = min(l.y, min(r.y, s.y))
+        let maxX = max(l.x + l.width, max(r.x + r.width, s.x + s.width))
+        let maxY = max(l.y + l.height, max(r.y + r.height, s.y + s.height))
+        return IntRect(x: minX, y: minY, width: max(1, maxX - minX), height: max(1, maxY - minY))
     }
 
     func classifySeat(x: Int, width boxWidth: Int, frameWidth: Int = 2556) -> PlayerSeat {

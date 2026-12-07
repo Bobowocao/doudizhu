@@ -256,6 +256,14 @@ final class AutoFramePipeline: ObservableObject {
         SelfPlayerRole.derived(from: landlordSeat)
     }
 
+    /// 当前活跃模式的对手余牌角标快照（用于主 App 满血识图角标差值零漏牌强校验）
+    var activeOpponentBadges: (left: Int?, right: Int?) {
+        if gameVariant.isPureCounterOnly {
+            return (pureCounter.leftRemainingCount, pureCounter.rightRemainingCount)
+        }
+        return (exclusionEngine.lastValidLeftCount, exclusionEngine.lastValidRightCount)
+    }
+
     var isHardLedgerFuseForAI: Bool {
         // v2.0.1 连根拔除一切账本矛盾熔断拦截，极端异常下自动回退 WP+ResNet 直觉主脑，斗零保持 100% 在线
         false

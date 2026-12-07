@@ -7,8 +7,8 @@ settings:
   base:
     SWIFT_VERSION: "5.9"
     TARGETED_DEVICE_FAMILY: "1" # iPhone (iPhone 15 priority)
-    MARKETING_VERSION: "2.1.5"
-    CURRENT_PROJECT_VERSION: "47"
+    MARKETING_VERSION: "2.1.6"
+    CURRENT_PROJECT_VERSION: "48"
     COREML_CODEGEN_LANGUAGE: None
 targets:
   DoudizhuCounter:
@@ -67,21 +67,9 @@ targets:
       - path: Models/GameVariant.swift
       - path: Models/LandlordIdentity.swift
       - path: Vision/PerceptionContract.swift
-      - path: Vision/RawPixelBuffer.swift
       - path: Vision/PlatformROIProfile.swift
-      - path: Vision/TemplateBank.swift
-      - path: Vision/HandGlyphLocator.swift
-      - path: Vision/JokerEvidenceInspector.swift
-      - path: Vision/OpponentCountRecognizer.swift
-      - path: Vision/LandlordIdentityRecognizer.swift
-      - path: Vision/PublicKittyRecognizer.swift
-      - path: Vision/CardRecognizerProtocol.swift
-      - path: Vision/KnownLayoutCardRecognizer.swift
+      - path: Vision/RawPixelBuffer.swift
       - path: Automation/SharedBroadcastBridge.swift
-      - path: Resources/known_layout_v1.bin
-        buildPhase: resources
-      - path: Resources/known_layout_v1_meta.json
-        buildPhase: resources
     dependencies:
       - sdk: ReplayKit.framework
       - sdk: Network.framework

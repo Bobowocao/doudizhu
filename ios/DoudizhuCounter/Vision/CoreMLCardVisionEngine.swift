@@ -172,6 +172,21 @@ struct CoreMLRescueSeatResult: Sendable {
     let cards: [CardRank]
     let elapsedMs: Double
     let minConfidence: Double
+    let detectedRows: Int
+
+    init(
+        glyphs: [RawGlyphDetection],
+        cards: [CardRank],
+        elapsedMs: Double,
+        minConfidence: Double,
+        detectedRows: Int = 1
+    ) {
+        self.glyphs = glyphs
+        self.cards = cards
+        self.elapsedMs = elapsedMs
+        self.minConfidence = minConfidence
+        self.detectedRows = max(1, detectedRows)
+    }
 }
 
 struct CoreMLRescueHandResult: Sendable {
@@ -197,8 +212,11 @@ final class CoreMLCardVisionEngine: @unchecked Sendable {
 
     static let minTop1Confidence = 0.85
     static let minTop1Margin = 0.25
+    static let expandedLowMinTop1Confidence = 0.68
+    static let expandedLowMinTop1Margin = 0.12
     static let handNmsDistX = 76.0
-    static let tableNmsDistX = 44.0
+    static let tableNmsDistX = 34.0
+    static let tableNmsDistY = 48.0
 
     private let repository: CardRankCNNRepository
 
@@ -252,7 +270,11 @@ final class CoreMLCardVisionEngine: @unchecked Sendable {
     func rescueTableSeat(
         in calibrated: BGRImageBuffer,
         seat: PlayerSeat,
-        groupBox: IntRect?
+        groupBox: IntRect?,
+        roiProfile: PlatformROIProfile = .defaultProfile(for: .weileLegacyApp),
+        expandedLowThreshold: Bool = false,
+        expectedCardCount: Int? = nil,
+        requireLegalDoudizhuPattern: Bool = true
     ) -> CoreMLRescueSeatResult? {
         #if canImport(CoreML)
         guard let model = try? repository.loadModel() else { return nil }
@@ -260,38 +282,83 @@ final class CoreMLCardVisionEngine: @unchecked Sendable {
 
         let winW = Self.tblWinW
         let winH = Self.tblWinH
-        let strideX = 6
+        let strideX = expandedLowThreshold ? 5 : 6
+        let minConf = expandedLowThreshold ? Self.expandedLowMinTop1Confidence : Self.minTop1Confidence
+        let minMargin = expandedLowThreshold ? Self.expandedLowMinTop1Margin : Self.minTop1Margin
+        let nmsDistX = expandedLowThreshold ? 32.0 : Self.tableNmsDistX
+        let nmsDistY = Self.tableNmsDistY
 
         var yRows: [Int] = []
         let xStart: Int
         let xEnd: Int
 
-        if let gb = groupBox {
-            xStart = max(350, gb.x - 16)
-            xEnd = min(2220 - winW, gb.x + gb.width + 16 - winW)
-            let anchoredY = max(195, min(calibrated.height - winH, gb.y + 4))
+        if expandedLowThreshold {
+            let seatRect = roiProfile.resolvedSeatTablePlayRect(for: seat, width: calibrated.width, height: calibrated.height)
+            var scanMinX = seatRect.x
+            var scanMinY = seatRect.y
+            var scanMaxX = seatRect.x + seatRect.width
+            var scanMaxY = seatRect.y + seatRect.height
+            if let gb = groupBox {
+                scanMinX = min(scanMinX, gb.x - 40)
+                scanMinY = min(scanMinY, gb.y - 30)
+                scanMaxX = max(scanMaxX, gb.x + gb.width + 40)
+                scanMaxY = max(scanMaxY, gb.y + gb.height + 30)
+            }
+            let safeMinX = max(300, scanMinX)
+            let safeMaxX = min(calibrated.width - 140, scanMaxX)
+            let safeMinY = max(185, scanMinY)
+            let safeMaxY = min(min(calibrated.height, 628), scanMaxY)
+            xStart = safeMinX
+            xEnd = safeMaxX - winW
+            let yLimit = safeMaxY - winH
+            if yLimit >= safeMinY {
+                for wy in stride(from: safeMinY, through: yLimit, by: 28) {
+                    yRows.append(wy)
+                }
+                if let lastY = yRows.last, (yLimit - lastY) >= 12 {
+                    yRows.append(yLimit)
+                }
+            }
+        } else if let gb = groupBox {
+            xStart = max(330, gb.x - 16)
+            xEnd = min(calibrated.width - 180 - winW, gb.x + gb.width + 16 - winW)
+            let anchoredY = max(190, min(calibrated.height - winH, gb.y + 4))
             yRows.append(anchoredY)
             if (seat == .left || seat == .right), abs(anchoredY - 265) > 8 {
                 yRows.append(265)
             }
+            // 大牌折两排/三排时追加扫描下方行基线
+            if gb.height >= 175 {
+                let secondY = max(195, min(calibrated.height - winH, gb.y + max(84, gb.height / 2)))
+                if yRows.allSatisfy({ abs($0 - secondY) >= 24 }) {
+                    yRows.append(secondY)
+                }
+            }
+            if gb.height >= 285 {
+                let thirdY = max(195, min(calibrated.height - winH, gb.y + gb.height - winH + 6))
+                if yRows.allSatisfy({ abs($0 - thirdY) >= 24 }) {
+                    yRows.append(thirdY)
+                }
+            }
         } else {
+            let seatRect = roiProfile.resolvedSeatTablePlayRect(for: seat, width: calibrated.width, height: calibrated.height)
             switch seat {
             case .left:
-                xStart = 410
-                xEnd = 1040 - winW
-                yRows = [265]
+                xStart = min(410, seatRect.x)
+                xEnd = max(1040, seatRect.x + seatRect.width) - winW
+                yRows = [265, 350]
             case .right:
-                xStart = 1350
-                xEnd = 2000 - winW
-                yRows = [265]
+                xStart = min(1350, seatRect.x)
+                xEnd = max(2000, seatRect.x + seatRect.width) - winW
+                yRows = [265, 350]
             case .selfSeat:
-                xStart = 860
-                xEnd = 1580 - winW
+                xStart = min(860, seatRect.x)
+                xEnd = max(1580, seatRect.x + seatRect.width) - winW
                 yRows = [288, 370]
             }
         }
 
-        guard xStart <= xEnd else { return nil }
+        guard xStart <= xEnd, !yRows.isEmpty else { return nil }
         var windows: [IntRect] = []
         windows.reserveCapacity(((xEnd - xStart) / strideX + 1) * yRows.count)
         for wy in yRows {
@@ -300,23 +367,36 @@ final class CoreMLCardVisionEngine: @unchecked Sendable {
             }
         }
 
-        let hits = evaluateSlidingWindows(model: model, calibrated: calibrated, windows: windows)
-        let kept = apply1DNMS(hits: hits, minDistX: Self.tableNmsDistX)
+        let hits = evaluateSlidingWindows(
+            model: model,
+            calibrated: calibrated,
+            windows: windows,
+            minConfidence: minConf,
+            minMargin: minMargin
+        )
+        let kept = apply2DRowAwareNMS(hits: hits, minDistX: nmsDistX, minDistY: nmsDistY)
         let cards = kept.compactMap(\.rank)
-        guard !cards.isEmpty, DoudizhuRules.classify(cards) != nil else {
-            return nil
+        guard !cards.isEmpty else { return nil }
+        if requireLegalDoudizhuPattern && DoudizhuRules.classify(cards) == nil {
+            if let exp = expectedCardCount, exp >= 4, cards.count >= max(3, exp - 2) {
+                // 允许非标准残缺/跨模式大牌通过角标强校验路径
+            } else {
+                return nil
+            }
         }
 
+        let rows = Self.clusterRowCount(for: kept)
         let elapsed = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
-        let minConf = kept.map(\.score).min() ?? Self.minTop1Confidence
+        let minDetectedConf = kept.map(\.score).min() ?? minConf
         return CoreMLRescueSeatResult(
             glyphs: kept,
             cards: cards,
             elapsedMs: elapsed,
-            minConfidence: minConf
+            minConfidence: minDetectedConf,
+            detectedRows: rows
         )
         #else
-        _ = calibrated; _ = seat; _ = groupBox
+        _ = calibrated; _ = seat; _ = groupBox; _ = roiProfile; _ = expandedLowThreshold; _ = expectedCardCount; _ = requireLegalDoudizhuPattern
         return nil
         #endif
     }
@@ -341,7 +421,13 @@ final class CoreMLCardVisionEngine: @unchecked Sendable {
             }
         }
 
-        let hits = evaluateSlidingWindows(model: model, calibrated: calibrated, windows: windows)
+        let hits = evaluateSlidingWindows(
+            model: model,
+            calibrated: calibrated,
+            windows: windows,
+            minConfidence: Self.minTop1Confidence,
+            minMargin: Self.minTop1Margin
+        )
         let kept = Self.enforceSingleDeckHandLimits(
             apply1DNMS(hits: hits, minDistX: Self.handNmsDistX)
         )
@@ -389,12 +475,54 @@ final class CoreMLCardVisionEngine: @unchecked Sendable {
         return kept
     }
 
+    static func clusterRowCount(for detections: [RawGlyphDetection], rowGap: Double = 46.0) -> Int {
+        guard !detections.isEmpty else { return 0 }
+        let sortedByY = detections.sorted { ($0.box.y, $0.box.x) < ($1.box.y, $1.box.x) }
+        var rowAnchors: [Double] = []
+        for det in sortedByY {
+            let cy = Double(det.box.y) + Double(det.box.height) * 0.5
+            if let last = rowAnchors.last, abs(cy - last) <= rowGap {
+                continue
+            }
+            rowAnchors.append(cy)
+        }
+        return max(1, rowAnchors.count)
+    }
+
+    static func orderDetectionsByRow(_ detections: [RawGlyphDetection], rowGap: Double = 46.0) -> [RawGlyphDetection] {
+        guard !detections.isEmpty else { return [] }
+        let sortedByY = detections.sorted {
+            let cy0 = Double($0.box.y) + Double($0.box.height) * 0.5
+            let cy1 = Double($1.box.y) + Double($1.box.height) * 0.5
+            if abs(cy0 - cy1) > rowGap { return cy0 < cy1 }
+            return $0.box.x < $1.box.x
+        }
+        var rows: [[RawGlyphDetection]] = []
+        var rowMeanY: [Double] = []
+        for det in sortedByY {
+            let cy = Double(det.box.y) + Double(det.box.height) * 0.5
+            if let lastY = rowMeanY.last, abs(cy - lastY) <= rowGap, !rows.isEmpty {
+                let idx = rows.count - 1
+                rows[idx].append(det)
+                let count = Double(rows[idx].count)
+                rowMeanY[idx] = (rowMeanY[idx] * (count - 1.0) + cy) / count
+            } else {
+                rows.append([det])
+                rowMeanY.append(cy)
+            }
+        }
+        return rows.flatMap { row in
+            row.sorted { $0.box.x < $1.box.x }
+        }
+    }
+
     // MARK: - Private Batch Inference & 1D NMS
 
     #if canImport(CoreML)
     private struct WindowHit {
         let box: IntRect
         let centerX: Double
+        let centerY: Double
         let rank: CardRank
         let code: String
         let top1: Double
@@ -404,7 +532,9 @@ final class CoreMLCardVisionEngine: @unchecked Sendable {
     private func evaluateSlidingWindows(
         model: MLModel,
         calibrated: BGRImageBuffer,
-        windows: [IntRect]
+        windows: [IntRect],
+        minConfidence: Double = CoreMLCardVisionEngine.minTop1Confidence,
+        minMargin: Double = CoreMLCardVisionEngine.minTop1Margin
     ) -> [WindowHit] {
         guard !windows.isEmpty else { return [] }
         var hits: [WindowHit] = []
@@ -413,7 +543,14 @@ final class CoreMLCardVisionEngine: @unchecked Sendable {
             let count = min(Self.maxBatchSize, windows.count - start)
             let chunk = windows[start..<(start + count)]
             autoreleasepool {
-                guard let batchHits = runWindowChunk(model: model, calibrated: calibrated, windows: chunk, count: count) else {
+                guard let batchHits = runWindowChunk(
+                    model: model,
+                    calibrated: calibrated,
+                    windows: chunk,
+                    count: count,
+                    minConfidence: minConfidence,
+                    minMargin: minMargin
+                ) else {
                     return
                 }
                 hits.append(contentsOf: batchHits)
@@ -427,7 +564,9 @@ final class CoreMLCardVisionEngine: @unchecked Sendable {
         model: MLModel,
         calibrated: BGRImageBuffer,
         windows: ArraySlice<IntRect>,
-        count: Int
+        count: Int,
+        minConfidence: Double,
+        minMargin: Double
     ) -> [WindowHit]? {
         let s = Self.imgSize
         guard let arr = try? MLMultiArray(
@@ -584,8 +723,8 @@ final class CoreMLCardVisionEngine: @unchecked Sendable {
 
             let margin = top1 - max(0.0, top2)
             guard top1Idx != Self.bgClassIndex,
-                  top1 >= Self.minTop1Confidence,
-                  margin >= Self.minTop1Margin else {
+                  top1 >= minConfidence,
+                  margin >= minMargin else {
                 continue
             }
             let code = Self.classes[top1Idx]
@@ -593,6 +732,7 @@ final class CoreMLCardVisionEngine: @unchecked Sendable {
             out.append(WindowHit(
                 box: win,
                 centerX: Double(win.x) + Double(win.width) * 0.5,
+                centerY: Double(win.y) + Double(win.height) * 0.5,
                 rank: rank,
                 code: code,
                 top1: top1,
@@ -625,6 +765,34 @@ final class CoreMLCardVisionEngine: @unchecked Sendable {
                 margin: $0.margin
             )
         }
+    }
+
+    private func apply2DRowAwareNMS(hits: [WindowHit], minDistX: Double, minDistY: Double) -> [RawGlyphDetection] {
+        guard !hits.isEmpty else { return [] }
+        let sortedByScore = hits.sorted {
+            if $0.top1 != $1.top1 { return $0.top1 > $1.top1 }
+            return $0.margin > $1.margin
+        }
+        var selected: [WindowHit] = []
+        for cand in sortedByScore {
+            let suppressed = selected.contains { existing in
+                abs(existing.centerX - cand.centerX) < minDistX
+                    && abs(existing.centerY - cand.centerY) < minDistY
+            }
+            if !suppressed {
+                selected.append(cand)
+            }
+        }
+        let rawDetections = selected.map {
+            RawGlyphDetection(
+                box: $0.box,
+                rank: $0.rank,
+                bestCode: $0.code,
+                score: $0.top1,
+                margin: $0.margin
+            )
+        }
+        return Self.orderDetectionsByRow(rawDetections, rowGap: minDistY)
     }
     #endif
 }

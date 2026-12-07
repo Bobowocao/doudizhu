@@ -753,4 +753,211 @@ final class V210MultiGameCounterTests: XCTestCase {
         throw XCTSkip("ImageIO/CoreGraphics required for JPEG decoding on Apple platforms")
         #endif
     }
+
+    func testT11_POSIXTCPLengthPrefixedJPEGFrameRoundTripAndTimeout() throws {
+        #if canImport(Darwin) && canImport(ImageIO) && canImport(CoreGraphics)
+        final class TCPCaptureBox: @unchecked Sendable {
+            private let lock = NSLock()
+            var frames: [BroadcastIncomingFrame] = []
+            func append(_ f: BroadcastIncomingFrame) {
+                lock.lock(); frames.append(f); lock.unlock()
+            }
+        }
+
+        // 1. 构造测试 BGR 图并编码为 quality=0.85 JPEG
+        let w = 640
+        let h = 296
+        var raw = [UInt8](repeating: 0, count: w * h * 3)
+        for y in 0..<h {
+            for x in 0..<w {
+                let p = (y * w + x) * 3
+                raw[p] = UInt8((x * 2) % 255)
+                raw[p + 1] = 140
+                raw[p + 2] = UInt8((y * 2) % 255)
+            }
+        }
+        let srcBuf = BGRImageBuffer(width: w, height: h, bytes: raw)
+        let jpegData = try XCTUnwrap(srcBuf.encodeJPEG(quality: 0.85), "JPEG 编码不应失败")
+        XCTAssertGreaterThan(jpegData.count, 500)
+
+        let capture = TCPCaptureBox()
+        let expectedCfg = BroadcastSessionConfig(
+            variant: .wakeng,
+            platform: .weileLegacyApp,
+            isActive: true,
+            targetFPS: 2.0
+        )
+        let frameExp = expectation(description: "tcp server received length-prefixed JPEG frame")
+        let ackExp = expectation(description: "tcp client received session config ack")
+
+        let server = LocalBroadcastLoopbackServer(
+            port: 0,
+            configProvider: { expectedCfg },
+            onEnvelopeReceived: { _ in },
+            onFrameReceived: { incoming in
+                capture.append(incoming)
+                frameExp.fulfill()
+            }
+        )
+        server.start()
+        defer { server.stop() }
+
+        let deadline = Date().addingTimeInterval(2.0)
+        while (!server.isListening || server.boundPort == 0) && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        XCTAssertTrue(server.isListening)
+        let tcpPort = server.boundPort
+        XCTAssertGreaterThan(tcpPort, 0)
+
+        let client = LocalBroadcastLoopbackClient(host: "127.0.0.1", port: tcpPort)
+        defer { client.close() }
+        client.onConfigUpdated = { cfg in
+            if cfg == expectedCfg {
+                ackExp.fulfill()
+            }
+        }
+
+        let hb = BroadcastHeartbeat(
+            sessionId: "sess-tcp-11",
+            frameHeartbeat: 48,
+            rawWidth: 886,
+            rawHeight: 1918,
+            uprightWidth: 1918,
+            uprightHeight: 886,
+            orientationRaw: 6,
+            pixelFormatFourCC: "420f",
+            skipReason: nil,
+            isBroadcastActive: true,
+            stage: .videoFrame,
+            visionSummary: "TCP推图测试"
+        )
+        let sendExp = expectation(description: "tcp client send completed")
+        client.send(envelope: BroadcastWireEnvelope(heartbeat: hb, payload: nil), jpegData: jpegData, timeoutInterval: 0.3) { res in
+            if case .failure(let err) = res {
+                XCTFail("POSIX TCP 发送带图帧不应失败: \(err)")
+            }
+            sendExp.fulfill()
+        }
+
+        wait(for: [sendExp, frameExp, ackExp], timeout: 3.0)
+        XCTAssertEqual(capture.frames.count, 1)
+        let received = try XCTUnwrap(capture.frames.first)
+        XCTAssertEqual(received.envelope.heartbeat.stage, .videoFrame)
+        XCTAssertEqual(received.envelope.heartbeat.frameHeartbeat, 48)
+        XCTAssertEqual(received.jpegData, jpegData)
+
+        let decoded = try XCTUnwrap(BGRImageBuffer.decode(imageData: received.jpegData ?? Data()))
+        XCTAssertEqual(decoded.width, w)
+        XCTAssertEqual(decoded.height, h)
+
+        // 2. 服务端停止后，验证 0.3s 防阻塞超时发送在 1s 内快速返回失败
+        server.stop()
+        Thread.sleep(forTimeInterval: 0.05)
+        let deadClient = LocalBroadcastLoopbackClient(host: "127.0.0.1", port: tcpPort)
+        defer { deadClient.close() }
+        let failExp = expectation(description: "tcp send fails fast on closed port")
+        let t0 = CFAbsoluteTimeGetCurrent()
+        deadClient.send(envelope: BroadcastWireEnvelope(heartbeat: hb, payload: nil), jpegData: jpegData, timeoutInterval: 0.3) { res in
+            if case .success = res {
+                XCTFail("端口已关闭时发送必须返回错误")
+            }
+            failExp.fulfill()
+        }
+        wait(for: [failExp], timeout: 2.0)
+        let elapsed = CFAbsoluteTimeGetCurrent() - t0
+        XCTAssertLessThan(elapsed, 1.0, "0.3s 超时控制不应阻塞超过 1 秒")
+        #else
+        throw XCTSkip("Darwin/ImageIO/CoreGraphics required")
+        #endif
+    }
+
+    func testT12_MultiRow12CardBigPlayAndBadgeDeltaCoreMLRescue() throws {
+        #if canImport(ImageIO) && canImport(CoreGraphics) && canImport(CoreML)
+        XCTAssertTrue(CoreMLCardVisionEngine.shared.isAvailable, "CardRankCNN 模型必须可用")
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // DoudizhuCounter
+            .deletingLastPathComponent() // ios
+            .deletingLastPathComponent() // project
+        let metaURL = root.appendingPathComponent("ios/DoudizhuCounter/Resources/known_layout_v1_meta.json")
+        let binURL = root.appendingPathComponent("ios/DoudizhuCounter/Resources/known_layout_v1.bin")
+        let bank = try TemplateBank(metaURL: metaURL, binURL: binURL)
+        let dualRecognizer = KnownLayoutCardRecognizer(templateBank: bank, coreMLEngine: .shared)
+        let tplOnlyRecognizer = KnownLayoutCardRecognizer(templateBank: bank, coreMLEngine: nil)
+
+        // 1. 加载 f05 真机战局截图（左家余牌角标=9，桌面左家 5 张出牌 7,6,5,4,3 位于 x=455..930, y=260..420）
+        let imgURL = root.appendingPathComponent("dataset/real_game_v073_20261130/f05_0254_l76543_89658f76.jpg")
+        let rawImg = try XCTUnwrap(BGRImageBuffer.load(fileURL: imgURL))
+        let base2556 = rawImg.resized(toWidth: 2556, height: 1179)
+
+        func pastePatch(_ dst: inout [UInt8], dstW: Int, src: BGRImageBuffer, srcRect: IntRect, dstX: Int, dstY: Int) {
+            let patch = src.crop(x: srcRect.x, y: srcRect.y, width: srcRect.width, height: srcRect.height)
+            for py in 0..<patch.height {
+                let targetY = dstY + py
+                if targetY < 0 || targetY >= BGRImageBuffer.calibratedHeight { continue }
+                for px in 0..<patch.width {
+                    let targetX = dstX + px
+                    if targetX < 0 || targetX >= dstW { continue }
+                    let sIdx = (py * patch.width + px) * 3
+                    let dIdx = (targetY * dstW + targetX) * 3
+                    dst[dIdx] = patch.bytes[sIdx]
+                    dst[dIdx + 1] = patch.bytes[sIdx + 1]
+                    dst[dIdx + 2] = patch.bytes[sIdx + 2]
+                }
+            }
+        }
+
+        // 2. 在左家出牌区合成上下两排共 12 张大牌：
+        //    上排 8 张（y=260..420, x=455..1155）：[7,6,5] + [7,6,5,4,3]
+        //    下排 4 张（y=358..518, x=455..847）：[7,6] + [4,3]（上下交错重叠 62px）
+        var canvasBytes = base2556.bytes
+        pastePatch(&canvasBytes, dstW: 2556, src: base2556, srcRect: IntRect(x: 455, y: 260, width: 225, height: 160), dstX: 455, dstY: 260)
+        pastePatch(&canvasBytes, dstW: 2556, src: base2556, srcRect: IntRect(x: 455, y: 260, width: 475, height: 160), dstX: 680, dstY: 260)
+        pastePatch(&canvasBytes, dstW: 2556, src: base2556, srcRect: IntRect(x: 455, y: 260, width: 155, height: 160), dstX: 455, dstY: 358)
+        pastePatch(&canvasBytes, dstW: 2556, src: base2556, srcRect: IntRect(x: 688, y: 260, width: 237, height: 160), dstX: 610, dstY: 358)
+        let multiRow12Buf = BGRImageBuffer(width: 2556, height: 1179, bytes: canvasBytes)
+
+        // 3. 场景 A（干净双排 12 张大牌）：必须完整检出全部 12 张且 detectedRows == 2
+        let cleanReport = try dualRecognizer.buildReport(from: multiRow12Buf, sourceLabel: "sim-12cards-clean")
+        XCTAssertEqual(cleanReport.leftRemainingCount, 9)
+        XCTAssertEqual(cleanReport.tableStatus, "visible")
+        XCTAssertEqual(cleanReport.leftPlayed.count, 12, "双排 12 张大牌必须零漏认，实际仅得 \(cleanReport.leftPlayed.map(\.displayTitle))")
+        XCTAssertEqual(cleanReport.detectedTableRows, 2, "必须识别出 2 排出牌")
+
+        // 4. 场景 B（第 2 排叠加彩色橙红特效破坏纯模板 paleMask，但角标差值 21->9=12 触发扩框低阈值 CoreML 强校验）
+        var vfxBytes = multiRow12Buf.bytes
+        for y in 350..<480 {
+            let rowOff = y * 2556
+            for x in 445..<860 {
+                let p = (rowOff + x) * 3
+                let b = max(0, Int(vfxBytes[p]) - 55)
+                let g = min(255, Int(vfxBytes[p + 1]) + 20)
+                let r = min(255, Int(vfxBytes[p + 2]) + 75)
+                vfxBytes[p] = UInt8(b)
+                vfxBytes[p + 1] = UInt8(g)
+                vfxBytes[p + 2] = UInt8(r)
+            }
+        }
+        let vfxRow2Buf = BGRImageBuffer(width: 2556, height: 1179, bytes: vfxBytes)
+
+        let tplOnlyReport = try tplOnlyRecognizer.buildReport(from: vfxRow2Buf, sourceLabel: "sim-12cards-vfx-tpl")
+        XCTAssertLessThanOrEqual(tplOnlyReport.leftPlayed.count, 8, "前置条件：纯模板通道在第 2 排受色偏特效遮挡时仅能认出上排 <=8 张")
+
+        let rescuedReport = try dualRecognizer.buildReport(
+            from: vfxRow2Buf,
+            sourceLabel: "sim-12cards-vfx-rescue",
+            skipCoreMLWhenBothBadgesMissing: false,
+            previousOpponentBadges: (left: 21, right: nil)
+        )
+        XCTAssertGreaterThan(rescuedReport.leftPlayed.count, tplOnlyReport.leftPlayed.count, "角标差值 21->9=12 必须触发 CoreML 扩框补扫并召回第 2 排牌面")
+        XCTAssertGreaterThanOrEqual(rescuedReport.leftPlayed.count, 10, "补扫后应稳定召回双排大牌，实际=\(rescuedReport.leftPlayed.count)")
+        XCTAssertGreaterThanOrEqual(rescuedReport.detectedTableRows, 2)
+        XCTAssertNotNil(rescuedReport.coreMLRescueElapsedMs)
+        XCTAssertTrue(rescuedReport.tablePlays.contains(where: { $0.seat == .left && $0.isCoreMLRescued }))
+        XCTAssertFalse(rescuedReport.badgeDeltaRescueLogs.isEmpty, "必须写入角标差值强校验补扫日志")
+        #else
+        throw XCTSkip("ImageIO/CoreGraphics/CoreML required")
+        #endif
+    }
 }

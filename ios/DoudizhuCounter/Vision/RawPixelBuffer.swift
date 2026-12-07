@@ -624,6 +624,56 @@ struct BGRImageBuffer: Sendable {
         }
     }
 
+    static func decode(imageData: Data) -> BGRImageBuffer? {
+        load(data: imageData)
+    }
+
+    func encodeJPEG(quality: Double = 0.85) -> Data? {
+        autoreleasepool {
+            let pixelCount = width * height
+            var rgba = [UInt8](repeating: 255, count: pixelCount * 4)
+            bytes.withUnsafeBufferPointer { src in
+                rgba.withUnsafeMutableBufferPointer { dst in
+                    for i in 0..<pixelCount {
+                        let s = i * 3
+                        let d = i * 4
+                        dst[d] = src[s + 2]     // R
+                        dst[d + 1] = src[s + 1] // G
+                        dst[d + 2] = src[s]     // B
+                        dst[d + 3] = 255
+                    }
+                }
+            }
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue
+            guard let provider = CGDataProvider(data: Data(rgba) as CFData),
+                  let cgImage = CGImage(
+                      width: width,
+                      height: height,
+                      bitsPerComponent: 8,
+                      bitsPerPixel: 32,
+                      bytesPerRow: width * 4,
+                      space: colorSpace,
+                      bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo),
+                      provider: provider,
+                      decode: nil,
+                      shouldInterpolate: false,
+                      intent: .defaultIntent
+                  ),
+                  let outData = CFDataCreateMutable(kCFAllocatorDefault, 0),
+                  let dest = CGImageDestinationCreateWithData(outData, "public.jpeg" as CFString, 1, nil) else {
+                return nil
+            }
+            let clampedQ = max(0.1, min(1.0, quality))
+            let options = [kCGImageDestinationLossyCompressionQuality: clampedQ] as CFDictionary
+            CGImageDestinationAddImage(dest, cgImage, options)
+            guard CGImageDestinationFinalize(dest) else {
+                return nil
+            }
+            return outData as Data
+        }
+    }
+
     private static func fromOrientedCGImage(_ cgImage: CGImage, orientation: UInt32) -> BGRImageBuffer? {
         let origW = cgImage.width
         let origH = cgImage.height

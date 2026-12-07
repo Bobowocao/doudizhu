@@ -321,7 +321,7 @@ struct ToolsTabView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("黑匣子实时日志（UDP 127.0.0.1:18999）")
+                    Text("黑匣子实时日志（TCP 127.0.0.1:18999）")
                         .font(.system(size: 12, weight: .bold, design: .rounded))
                         .foregroundStyle(Color.primary)
                     Spacer()
@@ -353,7 +353,7 @@ struct ToolsTabView: View {
                     .buttonStyle(.plain)
                 }
 
-                Text("UDP：\(inputManager.loopbackServerStatus) · 收帧 \(inputManager.receivedBroadcastFrames)")
+                Text("TCP：\(inputManager.loopbackServerStatus) · 收帧 \(inputManager.receivedBroadcastFrames)")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(inputManager.isLoopbackServerListening ? Color.green : Color.orange)
                 Text("帧规格：\(inputManager.lastBroadcastFrameResolution) · 识别：\(inputManager.lastBroadcastRecognitionSummary)")

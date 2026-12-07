@@ -48,6 +48,7 @@ struct TableSeatPlay: Codable, Sendable, Equatable {
     let minConfidence: Double?
     let minMargin: Double?
     var isCoreMLRescued: Bool = false
+    var detectedRows: Int = 1
 
     init(
         seat: PlayerSeat,
@@ -57,7 +58,8 @@ struct TableSeatPlay: Codable, Sendable, Equatable {
         fingerprint: String?,
         minConfidence: Double?,
         minMargin: Double?,
-        isCoreMLRescued: Bool = false
+        isCoreMLRescued: Bool = false,
+        detectedRows: Int = 1
     ) {
         self.seat = seat
         self.status = status
@@ -67,6 +69,7 @@ struct TableSeatPlay: Codable, Sendable, Equatable {
         self.minConfidence = minConfidence
         self.minMargin = minMargin
         self.isCoreMLRescued = isCoreMLRescued
+        self.detectedRows = max(1, detectedRows)
     }
 }
 
@@ -105,6 +108,8 @@ struct ScreenshotRecognitionReport: Codable, Sendable {
     var visionSourceTag: String = "[Vision:Template]"
     var coreMLRescueElapsedMs: Double? = nil
     var coreMLRescueMinConfidence: Double? = nil
+    var detectedTableRows: Int = 0
+    var badgeDeltaRescueLogs: [String] = []
 
     init(
         engineVersion: String,
@@ -140,7 +145,9 @@ struct ScreenshotRecognitionReport: Codable, Sendable {
         biddingUIMode: BiddingUIMode = .waitingPreview,
         visionSourceTag: String = "[Vision:Template]",
         coreMLRescueElapsedMs: Double? = nil,
-        coreMLRescueMinConfidence: Double? = nil
+        coreMLRescueMinConfidence: Double? = nil,
+        detectedTableRows: Int = 0,
+        badgeDeltaRescueLogs: [String] = []
     ) {
         self.engineVersion = engineVersion
         self.readings = readings
@@ -176,18 +183,20 @@ struct ScreenshotRecognitionReport: Codable, Sendable {
         self.visionSourceTag = visionSourceTag
         self.coreMLRescueElapsedMs = coreMLRescueElapsedMs
         self.coreMLRescueMinConfidence = coreMLRescueMinConfidence
+        self.detectedTableRows = detectedTableRows
+        self.badgeDeltaRescueLogs = badgeDeltaRescueLogs
     }
 
     var selfHand: [CardRank] { confirmedHandCards }
     var publicKitty: [CardRank] { publicKittyDetected }
     var leftPlayed: [CardRank] {
-        tablePlays.first(where: { $0.seat == .left && $0.status == "visible" })?.cards ?? []
+        tablePlays.filter { $0.seat == .left && $0.status == "visible" }.flatMap(\.cards)
     }
     var rightPlayed: [CardRank] {
-        tablePlays.first(where: { $0.seat == .right && $0.status == "visible" })?.cards ?? []
+        tablePlays.filter { $0.seat == .right && $0.status == "visible" }.flatMap(\.cards)
     }
     var selfPlayed: [CardRank] {
-        tablePlays.first(where: { $0.seat == .selfSeat && $0.status == "visible" })?.cards ?? []
+        tablePlays.filter { $0.seat == .selfSeat && $0.status == "visible" }.flatMap(\.cards)
     }
 
     var handUnrecognizedCount: Int {

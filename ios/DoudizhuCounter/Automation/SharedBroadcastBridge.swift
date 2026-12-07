@@ -1,6 +1,6 @@
 //
 // SharedBroadcastBridge.swift
-// DoudizhuCounterCore (v2.1.5 - Darwin 探针 + 底层 POSIX BSD UDP Socket 127.0.0.1:18999 主通道 + App Group 备用)
+// DoudizhuCounterCore (v2.1.6 - Darwin 探针 + 本地 POSIX TCP 127.0.0.1:18999 传图主通道 + App Group 备用)
 //
 import Foundation
 #if canImport(Darwin)
@@ -29,6 +29,7 @@ struct BroadcastSessionConfig: Codable, Equatable, Sendable {
 enum BroadcastPacketStage: String, Codable, Sendable {
     case startupProbe = "启动包"
     case preVisionHeartbeat = "心跳包"
+    case videoFrame = "图像帧"
     case visionResult = "识图包"
     case stopped = "停止包"
 }
@@ -273,6 +274,107 @@ struct BroadcastWireEnvelope: Codable, Equatable, Sendable {
     let payload: BroadcastRecognitionPayload?
 }
 
+struct BroadcastIncomingFrame: Equatable, Sendable {
+    let envelope: BroadcastWireEnvelope
+    let jpegData: Data?
+}
+
+enum BroadcastTCPCodec {
+    static let maxFrameBodyBytes = 4 * 1024 * 1024
+    static let maxAckBodyBytes = 256 * 1024
+
+    static func encodeUInt32BigEndian(_ value: UInt32) -> Data {
+        Data([
+            UInt8((value >> 24) & 0xff),
+            UInt8((value >> 16) & 0xff),
+            UInt8((value >> 8) & 0xff),
+            UInt8(value & 0xff),
+        ])
+    }
+
+    static func decodeUInt32BigEndian(_ data: Data, offset: Int = 0) -> UInt32? {
+        guard offset >= 0, offset + 4 <= data.count else { return nil }
+        return (UInt32(data[data.startIndex + offset]) << 24)
+            | (UInt32(data[data.startIndex + offset + 1]) << 16)
+            | (UInt32(data[data.startIndex + offset + 2]) << 8)
+            | UInt32(data[data.startIndex + offset + 3])
+    }
+
+    /// 帧格式：[4字节总长] + [4字节JSON元信息长度] + [JSON元信息] + [可选JPEG图像字节]
+    static func encodeFrame(envelope: BroadcastWireEnvelope, jpegData: Data?) throws -> Data {
+        let metaData = try JSONEncoder().encode(envelope)
+        let imgLen = jpegData?.count ?? 0
+        let bodyLen = 4 + metaData.count + imgLen
+        guard bodyLen <= maxFrameBodyBytes else {
+            throw NSError(
+                domain: "BroadcastTCPCodec",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "TCP 帧体超限(\(bodyLen) 字节)"]
+            )
+        }
+        var out = Data()
+        out.reserveCapacity(4 + bodyLen)
+        out.append(encodeUInt32BigEndian(UInt32(bodyLen)))
+        out.append(encodeUInt32BigEndian(UInt32(metaData.count)))
+        out.append(metaData)
+        if let jpegData, !jpegData.isEmpty {
+            out.append(jpegData)
+        }
+        return out
+    }
+
+    static func decodeFrameBody(_ body: Data) throws -> BroadcastIncomingFrame {
+        guard body.count >= 4, body.count <= maxFrameBodyBytes,
+              let metaLenU32 = decodeUInt32BigEndian(body, offset: 0) else {
+            throw NSError(
+                domain: "BroadcastTCPCodec",
+                code: -2,
+                userInfo: [NSLocalizedDescriptionKey: "TCP 帧体长度无效(\(body.count))"]
+            )
+        }
+        let metaLen = Int(metaLenU32)
+        guard metaLen > 0, 4 + metaLen <= body.count else {
+            throw NSError(
+                domain: "BroadcastTCPCodec",
+                code: -3,
+                userInfo: [NSLocalizedDescriptionKey: "TCP JSON 元信息长度越界(\(metaLen)/\(body.count))"]
+            )
+        }
+        let metaStart = body.startIndex + 4
+        let metaEnd = metaStart + metaLen
+        let envelope = try JSONDecoder().decode(BroadcastWireEnvelope.self, from: body[metaStart..<metaEnd])
+        let jpegData: Data? = (metaEnd < body.endIndex) ? Data(body[metaEnd..<body.endIndex]) : nil
+        return BroadcastIncomingFrame(envelope: envelope, jpegData: jpegData)
+    }
+
+    static func encodeAck(_ config: BroadcastSessionConfig) throws -> Data {
+        let json = try JSONEncoder().encode(config)
+        guard json.count <= maxAckBodyBytes else {
+            throw NSError(
+                domain: "BroadcastTCPCodec",
+                code: -4,
+                userInfo: [NSLocalizedDescriptionKey: "TCP ACK 配置过长(\(json.count))"]
+            )
+        }
+        var out = Data()
+        out.reserveCapacity(4 + json.count)
+        out.append(encodeUInt32BigEndian(UInt32(json.count)))
+        out.append(json)
+        return out
+    }
+
+    static func decodeAckBody(_ body: Data) throws -> BroadcastSessionConfig {
+        guard !body.isEmpty, body.count <= maxAckBodyBytes else {
+            throw NSError(
+                domain: "BroadcastTCPCodec",
+                code: -5,
+                userInfo: [NSLocalizedDescriptionKey: "TCP ACK 长度无效(\(body.count))"]
+            )
+        }
+        return try JSONDecoder().decode(BroadcastSessionConfig.self, from: body)
+    }
+}
+
 final class SharedBroadcastBridge: @unchecked Sendable {
     static let appGroupIdentifier = "group.com.doudizhucounter.shared"
     static let darwinNotificationName = "com.doudizhucounter.shared.broadcastFrameReady"
@@ -300,7 +402,7 @@ final class SharedBroadcastBridge: @unchecked Sendable {
         }
         return (
             false,
-            "App Group 不可用（免费签名已剥离组权限），主通道：POSIX UDP 127.0.0.1:\(defaultLoopbackPort)"
+            "App Group 不可用（免费签名已剥离组权限），主通道：POSIX TCP 127.0.0.1:\(defaultLoopbackPort)"
         )
     }
 
@@ -505,20 +607,94 @@ private final class DarwinCallbackBox {
     }
 }
 
+#if canImport(Darwin)
+private enum POSIXTCPStreamIO {
+    enum ReadResult {
+        case data(Data)
+        case eof
+        case timeout
+        case error(Int32)
+    }
+
+    static func configureTimeouts(fd: Int32, timeoutSeconds: TimeInterval) {
+        let clamped = max(0.05, timeoutSeconds)
+        let sec = Int(clamped)
+        let usec = Int32(max(1_000, (clamped - Double(sec)) * 1_000_000))
+        var tv = timeval(tv_sec: sec, tv_usec: usec)
+        _ = Darwin.setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        _ = Darwin.setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        var yes: Int32 = 1
+        _ = Darwin.setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
+        _ = Darwin.setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, socklen_t(MemoryLayout<Int32>.size))
+    }
+
+    static func readExact(fd: Int32, length: Int) -> ReadResult {
+        guard length > 0 else { return .data(Data()) }
+        var buf = [UInt8](repeating: 0, count: length)
+        var offset = 0
+        while offset < length {
+            let n = buf.withUnsafeMutableBytes { rawPtr in
+                guard let base = rawPtr.baseAddress else { return -1 }
+                return Darwin.recv(fd, base.advanced(by: offset), length - offset, 0)
+            }
+            if n > 0 {
+                offset += n
+            } else if n == 0 {
+                return offset == 0 ? .eof : .error(ECONNRESET)
+            } else {
+                let err = errno
+                if err == EINTR {
+                    continue
+                }
+                if (err == EAGAIN || err == EWOULDBLOCK) && offset == 0 {
+                    return .timeout
+                }
+                return .error(err)
+            }
+        }
+        return .data(Data(buf))
+    }
+
+    static func writeAll(fd: Int32, data: Data) -> Int32 {
+        var offset = 0
+        let total = data.count
+        return data.withUnsafeBytes { rawPtr in
+            guard let base = rawPtr.baseAddress else { return EFAULT }
+            while offset < total {
+                let n = Darwin.send(fd, base.advanced(by: offset), total - offset, 0)
+                if n > 0 {
+                    offset += n
+                } else if n < 0 {
+                    let err = errno
+                    if err == EINTR { continue }
+                    return err
+                } else {
+                    return EPIPE
+                }
+            }
+            return 0
+        }
+    }
+}
+#endif
+
 #if canImport(Darwin) && !EXTENSION_LIGHTWEIGHT_VISION
 final class LocalBroadcastLoopbackServer: @unchecked Sendable {
     private let requestedPort: UInt16
     private let configProvider: @Sendable () -> BroadcastSessionConfig
     private let onEnvelopeReceived: @Sendable (BroadcastWireEnvelope) -> Void
+    private let onFrameReceived: (@Sendable (BroadcastIncomingFrame) -> Void)?
     private let onStateChanged: (@Sendable (String, Bool) -> Void)?
-    private let recvQueue = DispatchQueue(label: "com.doudizhucounter.posixudp.server", qos: .userInitiated)
+    private let acceptQueue = DispatchQueue(label: "com.doudizhucounter.posixtcp.accept", qos: .userInitiated)
+    private let clientQueue = DispatchQueue(label: "com.doudizhucounter.posixtcp.client", qos: .userInitiated, attributes: .concurrent)
     private let lock = NSLock()
 
     private var serverFD: Int32 = -1
+    private var activeClientFDs: Set<Int32> = []
     private var shouldBeRunning: Bool = false
     private(set) var isListening: Bool = false
     private(set) var boundPort: UInt16 = 0
-    private(set) var statusDescription: String = "POSIX UDP 未启动"
+    private(set) var statusDescription: String = "POSIX TCP 未启动"
     private(set) var lastErrorDescription: String? = nil
     private(set) var receivedPacketCount: Int = 0
 
@@ -526,12 +702,14 @@ final class LocalBroadcastLoopbackServer: @unchecked Sendable {
         port: UInt16 = SharedBroadcastBridge.defaultLoopbackPort,
         configProvider: @escaping @Sendable () -> BroadcastSessionConfig,
         onEnvelopeReceived: @escaping @Sendable (BroadcastWireEnvelope) -> Void,
-        onStateChanged: (@Sendable (String, Bool) -> Void)? = nil
+        onStateChanged: (@Sendable (String, Bool) -> Void)? = nil,
+        onFrameReceived: (@Sendable (BroadcastIncomingFrame) -> Void)? = nil
     ) {
         self.requestedPort = port
         self.configProvider = configProvider
         self.onEnvelopeReceived = onEnvelopeReceived
         self.onStateChanged = onStateChanged
+        self.onFrameReceived = onFrameReceived
     }
 
     deinit {
@@ -566,12 +744,19 @@ final class LocalBroadcastLoopbackServer: @unchecked Sendable {
         shouldBeRunning = false
         let oldFD = serverFD
         serverFD = -1
+        let clientSnapshot = activeClientFDs
+        activeClientFDs.removeAll()
         isListening = false
         boundPort = 0
-        statusDescription = "POSIX UDP 已停止"
+        statusDescription = "POSIX TCP 已停止"
         lock.unlock()
         if oldFD >= 0 {
+            _ = Darwin.shutdown(oldFD, SHUT_RDWR)
             Darwin.close(oldFD)
+        }
+        for cfd in clientSnapshot {
+            _ = Darwin.shutdown(cfd, SHUT_RDWR)
+            Darwin.close(cfd)
         }
     }
 
@@ -582,10 +767,10 @@ final class LocalBroadcastLoopbackServer: @unchecked Sendable {
         }
         isListening = false
 
-        let fd = Darwin.socket(AF_INET, SOCK_DGRAM, 0)
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else {
             let err = errno
-            let msg = "POSIX socket() 失败 errno=\(err) (\(String(cString: strerror(err))))"
+            let msg = "POSIX TCP socket() 失败 errno=\(err) (\(String(cString: strerror(err))))"
             lastErrorDescription = msg
             statusDescription = msg
             onStateChanged?(msg, false)
@@ -615,7 +800,17 @@ final class LocalBroadcastLoopbackServer: @unchecked Sendable {
         guard bindResult == 0 else {
             let err = errno
             Darwin.close(fd)
-            let msg = "POSIX bind(127.0.0.1:\(requestedPort)) 失败 errno=\(err) (\(String(cString: strerror(err))))"
+            let msg = "POSIX TCP bind(127.0.0.1:\(requestedPort)) 失败 errno=\(err) (\(String(cString: strerror(err))))"
+            lastErrorDescription = msg
+            statusDescription = msg
+            onStateChanged?(msg, false)
+            return
+        }
+
+        guard Darwin.listen(fd, 8) == 0 else {
+            let err = errno
+            Darwin.close(fd)
+            let msg = "POSIX TCP listen(127.0.0.1:\(requestedPort)) 失败 errno=\(err) (\(String(cString: strerror(err))))"
             lastErrorDescription = msg
             statusDescription = msg
             onStateChanged?(msg, false)
@@ -635,34 +830,31 @@ final class LocalBroadcastLoopbackServer: @unchecked Sendable {
         boundPort = actualPort
         isListening = true
         lastErrorDescription = nil
-        statusDescription = "POSIX UDP 监听中 127.0.0.1:\(actualPort)"
+        statusDescription = "POSIX TCP 监听中 127.0.0.1:\(actualPort)"
         let snapshotDesc = statusDescription
         onStateChanged?(snapshotDesc, true)
 
-        recvQueue.async { [weak self] in
-            self?.runReceiveLoop(expectedFD: fd)
+        acceptQueue.async { [weak self] in
+            self?.runAcceptLoop(expectedFD: fd)
         }
     }
 
-    private func runReceiveLoop(expectedFD fd: Int32) {
-        var buffer = [UInt8](repeating: 0, count: 32_768)
+    private func runAcceptLoop(expectedFD fd: Int32) {
         while true {
             lock.lock()
             let active = shouldBeRunning && (serverFD == fd)
             lock.unlock()
             if !active { break }
 
-            var senderAddr = sockaddr_in()
-            var senderLen = socklen_t(MemoryLayout<sockaddr_in>.size)
-            let bytesRead = withUnsafeMutablePointer(to: &senderAddr) { ptr in
+            var clientAddr = sockaddr_in()
+            var clientLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let clientFD = withUnsafeMutablePointer(to: &clientAddr) { ptr in
                 ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
-                    buffer.withUnsafeMutableBytes { rawBuf in
-                        Darwin.recvfrom(fd, rawBuf.baseAddress, rawBuf.count, 0, saPtr, &senderLen)
-                    }
+                    Darwin.accept(fd, saPtr, &clientLen)
                 }
             }
 
-            if bytesRead < 0 {
+            if clientFD < 0 {
                 let err = errno
                 if err == EAGAIN || err == EWOULDBLOCK || err == EINTR {
                     continue
@@ -671,7 +863,7 @@ final class LocalBroadcastLoopbackServer: @unchecked Sendable {
                 let wasRunning = shouldBeRunning && (serverFD == fd)
                 if wasRunning {
                     isListening = false
-                    let msg = "POSIX recvfrom 错误 errno=\(err) (\(String(cString: strerror(err))))"
+                    let msg = "POSIX TCP accept 错误 errno=\(err) (\(String(cString: strerror(err))))"
                     lastErrorDescription = msg
                     statusDescription = msg
                     onStateChanged?(msg, false)
@@ -680,22 +872,74 @@ final class LocalBroadcastLoopbackServer: @unchecked Sendable {
                 break
             }
 
-            guard bytesRead > 0 else { continue }
-            let packetData = Data(buffer[0..<bytesRead])
-            if let envelope = try? JSONDecoder().decode(BroadcastWireEnvelope.self, from: packetData) {
+            POSIXTCPStreamIO.configureTimeouts(fd: clientFD, timeoutSeconds: 0.3)
+            lock.lock()
+            let keepClient = shouldBeRunning && (serverFD == fd)
+            if keepClient {
+                activeClientFDs.insert(clientFD)
+            }
+            lock.unlock()
+            guard keepClient else {
+                Darwin.close(clientFD)
+                continue
+            }
+
+            clientQueue.async { [weak self] in
+                self?.handleClientConnection(clientFD: clientFD, expectedServerFD: fd)
+            }
+        }
+    }
+
+    private func handleClientConnection(clientFD: Int32, expectedServerFD: Int32) {
+        defer {
+            lock.lock()
+            activeClientFDs.remove(clientFD)
+            lock.unlock()
+            _ = Darwin.shutdown(clientFD, SHUT_RDWR)
+            Darwin.close(clientFD)
+        }
+
+        while true {
+            lock.lock()
+            let active = shouldBeRunning && (serverFD == expectedServerFD)
+            lock.unlock()
+            if !active { break }
+
+            let headerRead = POSIXTCPStreamIO.readExact(fd: clientFD, length: 4)
+            let bodyLen: Int
+            switch headerRead {
+            case .timeout:
+                continue
+            case .eof, .error:
+                return
+            case .data(let hdr):
+                guard let lenU32 = BroadcastTCPCodec.decodeUInt32BigEndian(hdr) else { return }
+                let len = Int(lenU32)
+                guard len >= 4, len <= BroadcastTCPCodec.maxFrameBodyBytes else { return }
+                bodyLen = len
+            }
+
+            let bodyRead = POSIXTCPStreamIO.readExact(fd: clientFD, length: bodyLen)
+            let bodyData: Data
+            switch bodyRead {
+            case .data(let data):
+                bodyData = data
+            case .eof, .timeout, .error:
+                return
+            }
+
+            if let incoming = try? BroadcastTCPCodec.decodeFrameBody(bodyData) {
                 lock.lock()
                 receivedPacketCount += 1
                 lock.unlock()
-                onEnvelopeReceived(envelope)
+                onFrameReceived?(incoming)
+                onEnvelopeReceived(incoming.envelope)
 
                 let cfg = configProvider()
-                if let ackData = try? JSONEncoder().encode(cfg) {
-                    _ = ackData.withUnsafeBytes { ackRaw in
-                        withUnsafePointer(to: &senderAddr) { ptr in
-                            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
-                                Darwin.sendto(fd, ackRaw.baseAddress, ackData.count, 0, saPtr, senderLen)
-                            }
-                        }
+                if let ackPacket = try? BroadcastTCPCodec.encodeAck(cfg) {
+                    let writeErr = POSIXTCPStreamIO.writeAll(fd: clientFD, data: ackPacket)
+                    if writeErr != 0 {
+                        return
                     }
                 }
             }
@@ -708,12 +952,11 @@ final class LocalBroadcastLoopbackServer: @unchecked Sendable {
 final class LocalBroadcastLoopbackClient: @unchecked Sendable {
     private let host: String
     private let port: UInt16
-    private let probeQueue = DispatchQueue(label: "com.doudizhucounter.posixudp.probe", qos: .userInitiated)
-    private let ackQueue = DispatchQueue(label: "com.doudizhucounter.posixudp.ack", qos: .userInitiated)
+    private let sendQueue = DispatchQueue(label: "com.doudizhucounter.posixtcp.send", qos: .userInitiated)
+    private let probeQueue = DispatchQueue(label: "com.doudizhucounter.posixtcp.probe", qos: .userInitiated)
     private let lock = NSLock()
 
     private var socketFD: Int32 = -1
-    private var ackReadSource: DispatchSourceRead?
     private var targetAddr: sockaddr_in
     var onConfigUpdated: (@Sendable (BroadcastSessionConfig) -> Void)?
 
@@ -738,106 +981,246 @@ final class LocalBroadcastLoopbackClient: @unchecked Sendable {
 
     func close() {
         lock.lock()
-        let source = ackReadSource
-        ackReadSource = nil
         let fd = socketFD
         socketFD = -1
         lock.unlock()
-
-        if let source {
-            source.cancel() // cancelHandler will close fd safely
-        } else if fd >= 0 {
+        if fd >= 0 {
+            _ = Darwin.shutdown(fd, SHUT_RDWR)
             Darwin.close(fd)
         }
     }
 
-    private func ensureSocketLocked() -> Result<Int32, NSError> {
-        if socketFD >= 0 {
-            return .success(socketFD)
-        }
-        let fd = Darwin.socket(AF_INET, SOCK_DGRAM, 0)
+    private static func connectTCPWithTimeout(
+        addr: sockaddr_in,
+        host: String,
+        port: UInt16,
+        timeoutInterval: TimeInterval
+    ) -> Result<Int32, NSError> {
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else {
             let err = errno
             return .failure(NSError(
                 domain: NSPOSIXErrorDomain,
                 code: Int(err),
-                userInfo: [NSLocalizedDescriptionKey: "POSIX socket() 创建失败 errno=\(err) (\(String(cString: strerror(err))))"]
+                userInfo: [NSLocalizedDescriptionKey: "POSIX TCP socket() 失败 errno=\(err) (\(String(cString: strerror(err))))"]
             ))
         }
-        var yes: Int32 = 1
-        _ = Darwin.setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
-        let flags = Darwin.fcntl(fd, F_GETFL, 0)
-        if flags >= 0 {
-            _ = Darwin.fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+
+        POSIXTCPStreamIO.configureTimeouts(fd: fd, timeoutSeconds: timeoutInterval)
+        let origFlags = Darwin.fcntl(fd, F_GETFL, 0)
+        if origFlags >= 0 {
+            _ = Darwin.fcntl(fd, F_SETFL, origFlags | O_NONBLOCK)
         }
 
-        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: ackQueue)
-        source.setEventHandler { [weak self] in
-            self?.drainIncomingAck(fd: fd)
+        var dest = addr
+        let connRes = withUnsafePointer(to: &dest) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
+                Darwin.connect(fd, saPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
         }
-        source.setCancelHandler {
-            Darwin.close(fd)
+
+        if connRes != 0 {
+            let connErr = errno
+            if connErr != EINPROGRESS {
+                Darwin.close(fd)
+                return .failure(NSError(
+                    domain: NSPOSIXErrorDomain,
+                    code: Int(connErr),
+                    userInfo: [NSLocalizedDescriptionKey: "POSIX TCP connect(\(host):\(port)) 失败 errno=\(connErr) (\(String(cString: strerror(connErr))))"]
+                ))
+            }
+
+            var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+            let timeoutMs = Int32(max(50, (timeoutInterval * 1000.0).rounded()))
+            var pollRes: Int32 = -1
+            repeat {
+                pollRes = Darwin.poll(&pfd, 1, timeoutMs)
+            } while pollRes < 0 && errno == EINTR
+
+            if pollRes == 0 {
+                Darwin.close(fd)
+                return .failure(NSError(
+                    domain: NSPOSIXErrorDomain,
+                    code: Int(ETIMEDOUT),
+                    userInfo: [NSLocalizedDescriptionKey: "POSIX TCP connect(\(host):\(port)) 超时(\(String(format: "%.2f", timeoutInterval))s)"]
+                ))
+            } else if pollRes < 0 {
+                let perr = errno
+                Darwin.close(fd)
+                return .failure(NSError(
+                    domain: NSPOSIXErrorDomain,
+                    code: Int(perr),
+                    userInfo: [NSLocalizedDescriptionKey: "POSIX TCP poll(\(host):\(port)) 失败 errno=\(perr) (\(String(cString: strerror(perr))))"]
+                ))
+            }
+
+            var soErr: Int32 = 0
+            var soLen = socklen_t(MemoryLayout<Int32>.size)
+            _ = Darwin.getsockopt(fd, SOL_SOCKET, SO_ERROR, &soErr, &soLen)
+            if soErr != 0 {
+                Darwin.close(fd)
+                return .failure(NSError(
+                    domain: NSPOSIXErrorDomain,
+                    code: Int(soErr),
+                    userInfo: [NSLocalizedDescriptionKey: "POSIX TCP connect(\(host):\(port)) 拒收 errno=\(soErr) (\(String(cString: strerror(soErr))))"]
+                ))
+            }
         }
-        socketFD = fd
-        ackReadSource = source
-        source.resume()
+
+        if origFlags >= 0 {
+            _ = Darwin.fcntl(fd, F_SETFL, origFlags & ~O_NONBLOCK)
+        }
+        POSIXTCPStreamIO.configureTimeouts(fd: fd, timeoutSeconds: timeoutInterval)
         return .success(fd)
     }
 
-    private func drainIncomingAck(fd: Int32) {
-        var buf = [UInt8](repeating: 0, count: 4096)
-        while true {
-            let n = buf.withUnsafeMutableBytes { rawPtr in
-                Darwin.recv(fd, rawPtr.baseAddress, rawPtr.count, MSG_DONTWAIT)
+    private static func sendFrameAndReadAck(
+        fd: Int32,
+        frameData: Data,
+        host: String,
+        port: UInt16
+    ) -> Result<BroadcastSessionConfig, NSError> {
+        let sendErr = POSIXTCPStreamIO.writeAll(fd: fd, data: frameData)
+        if sendErr != 0 {
+            return .failure(NSError(
+                domain: NSPOSIXErrorDomain,
+                code: Int(sendErr),
+                userInfo: [NSLocalizedDescriptionKey: "POSIX TCP send(\(host):\(port)) 失败 errno=\(sendErr) (\(String(cString: strerror(sendErr))))"]
+            ))
+        }
+
+        switch POSIXTCPStreamIO.readExact(fd: fd, length: 4) {
+        case .timeout:
+            return .failure(NSError(
+                domain: NSPOSIXErrorDomain,
+                code: Int(ETIMEDOUT),
+                userInfo: [NSLocalizedDescriptionKey: "POSIX TCP 等待 ACK 头超时"]
+            ))
+        case .eof:
+            return .failure(NSError(
+                domain: NSPOSIXErrorDomain,
+                code: Int(ECONNRESET),
+                userInfo: [NSLocalizedDescriptionKey: "POSIX TCP 服务端断开连接(EOF)"]
+            ))
+        case .error(let err):
+            return .failure(NSError(
+                domain: NSPOSIXErrorDomain,
+                code: Int(err),
+                userInfo: [NSLocalizedDescriptionKey: "POSIX TCP recv() 失败 errno=\(err) (\(String(cString: strerror(err))))"]
+            ))
+        case .data(let hdr):
+            guard let ackLenU32 = BroadcastTCPCodec.decodeUInt32BigEndian(hdr),
+                  ackLenU32 > 0,
+                  Int(ackLenU32) <= BroadcastTCPCodec.maxAckBodyBytes else {
+                return .failure(NSError(
+                    domain: "LocalBroadcastLoopbackClient.POSIXTCP",
+                    code: -2,
+                    userInfo: [NSLocalizedDescriptionKey: "收到无效 TCP ACK 长度头"]
+                ))
             }
-            if n <= 0 { break }
-            let ackData = Data(buf[0..<n])
-            if let cfg = try? JSONDecoder().decode(BroadcastSessionConfig.self, from: ackData) {
-                onConfigUpdated?(cfg)
+            switch POSIXTCPStreamIO.readExact(fd: fd, length: Int(ackLenU32)) {
+            case .data(let body):
+                guard let cfg = try? BroadcastTCPCodec.decodeAckBody(body) else {
+                    return .failure(NSError(
+                        domain: "LocalBroadcastLoopbackClient.POSIXTCP",
+                        code: -3,
+                        userInfo: [NSLocalizedDescriptionKey: "TCP ACK 配置解码失败(len=\(body.count))"]
+                    ))
+                }
+                return .success(cfg)
+            case .timeout:
+                return .failure(NSError(
+                    domain: NSPOSIXErrorDomain,
+                    code: Int(ETIMEDOUT),
+                    userInfo: [NSLocalizedDescriptionKey: "POSIX TCP 等待 ACK 正文超时"]
+                ))
+            case .eof:
+                return .failure(NSError(
+                    domain: NSPOSIXErrorDomain,
+                    code: Int(ECONNRESET),
+                    userInfo: [NSLocalizedDescriptionKey: "POSIX TCP 读取 ACK 时断开(EOF)"]
+                ))
+            case .error(let err):
+                return .failure(NSError(
+                    domain: NSPOSIXErrorDomain,
+                    code: Int(err),
+                    userInfo: [NSLocalizedDescriptionKey: "POSIX TCP recv() 失败 errno=\(err) (\(String(cString: strerror(err))))"]
+                ))
             }
         }
     }
 
     func send(
         envelope: BroadcastWireEnvelope,
+        jpegData: Data? = nil,
+        timeoutInterval: TimeInterval = 0.3,
         completion: (@Sendable (Result<Void, Error>) -> Void)? = nil
     ) {
-        guard let data = try? JSONEncoder().encode(envelope) else {
-            completion?(.failure(NSError(
-                domain: "LocalBroadcastLoopbackClient.POSIXUDP",
-                code: -1,
-                userInfo: [NSLocalizedDescriptionKey: "UDP 报文 JSON 编码失败"]
-            )))
+        let frameData: Data
+        do {
+            frameData = try BroadcastTCPCodec.encodeFrame(envelope: envelope, jpegData: jpegData)
+        } catch {
+            completion?(.failure(error))
             return
         }
 
-        lock.lock()
-        let fdResult = ensureSocketLocked()
-        var addrCopy = targetAddr
-        lock.unlock()
+        let hostCopy = host
+        let portCopy = port
+        let addrCopy = targetAddr
+        sendQueue.async { [weak self] in
+            guard let self else { return }
 
-        switch fdResult {
-        case .failure(let err):
-            completion?(.failure(err))
-        case .success(let fd):
-            let sent = data.withUnsafeBytes { rawPtr in
-                withUnsafePointer(to: &addrCopy) { ptr in
-                    ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
-                        Darwin.sendto(fd, rawPtr.baseAddress, data.count, 0, saPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+            self.lock.lock()
+            var existingFD = self.socketFD
+            self.lock.unlock()
+
+            if existingFD >= 0 {
+                POSIXTCPStreamIO.configureTimeouts(fd: existingFD, timeoutSeconds: timeoutInterval)
+                switch Self.sendFrameAndReadAck(fd: existingFD, frameData: frameData, host: hostCopy, port: portCopy) {
+                case .success(let cfg):
+                    self.onConfigUpdated?(cfg)
+                    completion?(.success(()))
+                    return
+                case .failure:
+                    // 旧连接断开时主动丢弃并尝试重连一次
+                    self.lock.lock()
+                    if self.socketFD == existingFD {
+                        self.socketFD = -1
                     }
+                    self.lock.unlock()
+                    _ = Darwin.shutdown(existingFD, SHUT_RDWR)
+                    Darwin.close(existingFD)
+                    existingFD = -1
                 }
             }
-            if sent < 0 {
-                let err = errno
-                let nsErr = NSError(
-                    domain: NSPOSIXErrorDomain,
-                    code: Int(err),
-                    userInfo: [NSLocalizedDescriptionKey: "POSIX sendto(\(host):\(port)) 失败 errno=\(err) (\(String(cString: strerror(err))))"]
-                )
-                completion?(.failure(nsErr))
-                return
+
+            switch Self.connectTCPWithTimeout(addr: addrCopy, host: hostCopy, port: portCopy, timeoutInterval: timeoutInterval) {
+            case .failure(let err):
+                completion?(.failure(err))
+            case .success(let newFD):
+                self.lock.lock()
+                let old = self.socketFD
+                self.socketFD = newFD
+                self.lock.unlock()
+                if old >= 0 && old != newFD {
+                    Darwin.close(old)
+                }
+
+                switch Self.sendFrameAndReadAck(fd: newFD, frameData: frameData, host: hostCopy, port: portCopy) {
+                case .success(let cfg):
+                    self.onConfigUpdated?(cfg)
+                    completion?(.success(()))
+                case .failure(let err):
+                    self.lock.lock()
+                    if self.socketFD == newFD {
+                        self.socketFD = -1
+                    }
+                    self.lock.unlock()
+                    _ = Darwin.shutdown(newFD, SHUT_RDWR)
+                    Darwin.close(newFD)
+                    completion?(.failure(err))
+                }
             }
-            completion?(.success(()))
         }
     }
 
@@ -848,16 +1231,16 @@ final class LocalBroadcastLoopbackClient: @unchecked Sendable {
         retryDelaySeconds: TimeInterval = 0.2,
         completion: @escaping @Sendable (Result<BroadcastSessionConfig, Error>) -> Void
     ) {
-        guard let data = try? JSONEncoder().encode(envelope) else {
-            completion(.failure(NSError(
-                domain: "LocalBroadcastLoopbackClient.POSIXUDP",
-                code: -1,
-                userInfo: [NSLocalizedDescriptionKey: "UDP 启动包编码失败"]
-            )))
+        let frameData: Data
+        do {
+            frameData = try BroadcastTCPCodec.encodeFrame(envelope: envelope, jpegData: nil)
+        } catch {
+            completion(.failure(error))
             return
         }
         let clampedAttempts = max(1, maxAttempts)
         let addrCopy = targetAddr
+        let hostCopy = host
         let portCopy = port
 
         probeQueue.async {
@@ -865,70 +1248,25 @@ final class LocalBroadcastLoopbackClient: @unchecked Sendable {
             var lastErr = NSError(
                 domain: NSPOSIXErrorDomain,
                 code: Int(ETIMEDOUT),
-                userInfo: [NSLocalizedDescriptionKey: "未收到 UDP ACK"]
+                userInfo: [NSLocalizedDescriptionKey: "未收到 TCP ACK"]
             )
 
             for attempt in 1...clampedAttempts {
-                let probeFD = Darwin.socket(AF_INET, SOCK_DGRAM, 0)
-                if probeFD < 0 {
-                    let err = errno
-                    lastErr = NSError(
-                        domain: NSPOSIXErrorDomain,
-                        code: Int(err),
-                        userInfo: [NSLocalizedDescriptionKey: "socket() 失败 errno=\(err) (\(String(cString: strerror(err))))"]
-                    )
-                    attemptErrors.append("第\(attempt)次[errno=\(err)] \(lastErr.localizedDescription)")
-                } else {
-                    defer { Darwin.close(probeFD) }
-                    var yes: Int32 = 1
-                    _ = Darwin.setsockopt(probeFD, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
-                    let sec = Int(timeoutInterval)
-                    let usec = Int32(max(10_000, (timeoutInterval - Double(sec)) * 1_000_000))
-                    var tv = timeval(tv_sec: sec, tv_usec: usec)
-                    _ = Darwin.setsockopt(probeFD, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-
-                    var dest = addrCopy
-                    let sent = data.withUnsafeBytes { rawPtr in
-                        withUnsafePointer(to: &dest) { ptr in
-                            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
-                                Darwin.sendto(probeFD, rawPtr.baseAddress, data.count, 0, saPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
-                            }
-                        }
-                    }
-
-                    if sent < 0 {
-                        let err = errno
-                        lastErr = NSError(
-                            domain: NSPOSIXErrorDomain,
-                            code: Int(err),
-                            userInfo: [NSLocalizedDescriptionKey: "sendto() 返回 \(sent), errno=\(err) (\(String(cString: strerror(err))))"]
-                        )
-                        attemptErrors.append("第\(attempt)次[sendto errno=\(err)] \(lastErr.localizedDescription)")
-                    } else {
-                        var ackBuf = [UInt8](repeating: 0, count: 4096)
-                        let n = ackBuf.withUnsafeMutableBytes { rawBuf in
-                            Darwin.recvfrom(probeFD, rawBuf.baseAddress, rawBuf.count, 0, nil, nil)
-                        }
-                        if n > 0,
-                           let cfg = try? JSONDecoder().decode(BroadcastSessionConfig.self, from: Data(ackBuf[0..<n])) {
-                            completion(.success(cfg))
-                            return
-                        } else if n < 0 {
-                            let err = errno
-                            lastErr = NSError(
-                                domain: NSPOSIXErrorDomain,
-                                code: Int(err),
-                                userInfo: [NSLocalizedDescriptionKey: "recvfrom() 超时/拒收 errno=\(err) (\(String(cString: strerror(err))))"]
-                            )
-                            attemptErrors.append("第\(attempt)次[recvfrom errno=\(err)] \(lastErr.localizedDescription)")
-                        } else {
-                            lastErr = NSError(
-                                domain: "LocalBroadcastLoopbackClient.POSIXUDP",
-                                code: -2,
-                                userInfo: [NSLocalizedDescriptionKey: "收到无效 UDP ACK 数据(len=\(n))"]
-                            )
-                            attemptErrors.append("第\(attempt)次[\(lastErr.code)] \(lastErr.localizedDescription)")
-                        }
+                switch Self.connectTCPWithTimeout(addr: addrCopy, host: hostCopy, port: portCopy, timeoutInterval: timeoutInterval) {
+                case .failure(let err):
+                    lastErr = err
+                    attemptErrors.append("第\(attempt)次[errno=\(err.code)] \(err.localizedDescription)")
+                case .success(let probeFD):
+                    let ackResult = Self.sendFrameAndReadAck(fd: probeFD, frameData: frameData, host: hostCopy, port: portCopy)
+                    _ = Darwin.shutdown(probeFD, SHUT_RDWR)
+                    Darwin.close(probeFD)
+                    switch ackResult {
+                    case .success(let cfg):
+                        completion(.success(cfg))
+                        return
+                    case .failure(let err):
+                        lastErr = err
+                        attemptErrors.append("第\(attempt)次[errno=\(err.code)] \(err.localizedDescription)")
                     }
                 }
                 if attempt < clampedAttempts {
@@ -936,7 +1274,7 @@ final class LocalBroadcastLoopbackClient: @unchecked Sendable {
                 }
             }
 
-            let summary = "POSIX UDP(127.0.0.1:\(portCopy)) 连续重试 \(clampedAttempts) 次均失败：\n" + attemptErrors.joined(separator: "\n")
+            let summary = "POSIX TCP(127.0.0.1:\(portCopy)) 连续重试 \(clampedAttempts) 次均失败：\n" + attemptErrors.joined(separator: "\n")
             let wrapped = NSError(
                 domain: lastErr.domain,
                 code: lastErr.code,
