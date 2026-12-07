@@ -57,7 +57,7 @@ final class ScreenshotInputManager: ObservableObject {
     private let broadcastBridge = SharedBroadcastBridge()
     private let loopbackConfigLock = NSLock()
     private nonisolated(unsafe) var latestLoopbackConfig = BroadcastSessionConfig()
-    #if canImport(Network)
+    #if canImport(Darwin)
     private var loopbackServer: LocalBroadcastLoopbackServer?
     #endif
     private let recognizer: KnownLayoutCardRecognizer?
@@ -80,11 +80,11 @@ final class ScreenshotInputManager: ObservableObject {
         if let observer = inboxObserver {
             NotificationCenter.default.removeObserver(observer)
         }
-        #if canImport(Network)
+        #if canImport(Darwin)
         loopbackServer?.stop()
         #endif
         #if os(iOS)
-        broadcastBridge.unregisterDarwinObserver()
+        broadcastBridge.unregisterAllDarwinObservers()
         #endif
     }
 
@@ -138,11 +138,29 @@ final class ScreenshotInputManager: ObservableObject {
         }
 
         #if os(iOS)
-        broadcastBridge.registerDarwinObserver { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.consumeLatestBroadcastPayloadIfAvailable()
+        broadcastBridge.registerDarwinProbes(
+            onExtStarted: { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.isBroadcastExtensionActive = true
+                    self.lastBroadcastHeartbeatAt = Date()
+                    self.appendBlackBoxLog("[Darwin探针] 收到扩展启动通知 com.doudizhucounter.ext.started（扩展已进入 SampleHandler）")
+                }
+            },
+            onExtFirstFrame: { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.isBroadcastExtensionActive = true
+                    self.lastBroadcastHeartbeatAt = Date()
+                    self.appendBlackBoxLog("[Darwin探针] 收到扩展首帧通知 com.doudizhucounter.ext.frame（扩展已收到 ReplayKit 视频帧）")
+                }
+            },
+            onAppGroupFrameReady: { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.consumeLatestBroadcastPayloadIfAvailable()
+                }
             }
-        }
+        )
         #endif
     }
 
@@ -153,7 +171,7 @@ final class ScreenshotInputManager: ObservableObject {
     }
 
     func startLoopbackReceiverIfNeeded() {
-        #if canImport(Network)
+        #if canImport(Darwin)
         if let server = loopbackServer {
             server.ensureRunning()
             isLoopbackServerListening = server.isListening
@@ -171,7 +189,7 @@ final class ScreenshotInputManager: ObservableObject {
             },
             onEnvelopeReceived: { [weak self] envelope in
                 Task { @MainActor [weak self] in
-                    self?.handleIncomingBroadcastEnvelope(envelope, transport: "UDP 127.0.0.1:\(SharedBroadcastBridge.defaultLoopbackPort)")
+                    self?.handleIncomingBroadcastEnvelope(envelope, transport: "POSIX UDP 127.0.0.1:\(SharedBroadcastBridge.defaultLoopbackPort)")
                 }
             },
             onStateChanged: { [weak self] statusDesc, isReady in
@@ -202,7 +220,7 @@ final class ScreenshotInputManager: ObservableObject {
 
     func refreshBroadcastExtensionStatus() {
         appGroupDiagnosticText = broadcastBridge.appGroupDiagnosticDetail
-        #if canImport(Network)
+        #if canImport(Darwin)
         if let server = loopbackServer {
             server.ensureRunning()
             loopbackServerStatus = server.statusDescription
@@ -356,7 +374,7 @@ final class ScreenshotInputManager: ObservableObject {
     func buildReplayKitDiagnosticSummaryText() -> String {
         let hbStr = lastBroadcastHeartbeatAt?.formatted(date: .omitted, time: .standard) ?? "无"
         return [
-            "=== ReplayKit 跨进程诊断摘要 (v2.1.3 Build 45) ===",
+            "=== ReplayKit 跨进程诊断摘要 (v2.1.4 Build 46) ===",
             "UDP 监听状态: \(loopbackServerStatus)",
             "App Group 状态: \(appGroupDiagnosticText)",
             "当前通道 / 扩展存活: \(lastBroadcastTransportLabel) / \(isBroadcastExtensionActive ? "推帧中" : "未推帧")",

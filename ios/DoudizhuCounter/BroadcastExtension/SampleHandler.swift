@@ -22,6 +22,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private let loopbackClient = LocalBroadcastLoopbackClient()
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
+        SharedBroadcastBridge.postDarwinProbe(SharedBroadcastBridge.darwinExtStartedName)
         super.broadcastStarted(withSetupInfo: setupInfo)
         let newSessionId = UUID().uuidString
         stateLock.lock()
@@ -67,8 +68,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
         loopbackClient.sendStartupProbeWithRetries(
             envelope: envelope,
             maxAttempts: 3,
-            timeoutInterval: 0.7,
-            retryDelaySeconds: 0.25
+            timeoutInterval: 0.6,
+            retryDelaySeconds: 0.2
         ) { [weak self] result in
             guard let self else { return }
             switch result {
@@ -147,6 +148,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
         frameHeartbeat += 1
         let hbSeq = frameHeartbeat
         let sid = sessionId
+        if hbSeq == 1 {
+            SharedBroadcastBridge.postDarwinProbe(SharedBroadcastBridge.darwinExtFrameName)
+        }
         if let groupCfg = bridge.readConfig() {
             cachedConfig = groupCfg
         }
@@ -315,10 +319,12 @@ final class SampleHandler: RPBroadcastSampleHandler {
             domain: nsErr.domain,
             code: nsErr.code,
             userInfo: [
-                NSLocalizedDescriptionKey: "\(title) (code=\(nsErr.code), domain=\(nsErr.domain))。\n请确认主 App 在前台/后台画中画保活状态。\n\(nsErr.localizedDescription)"
+                NSLocalizedDescriptionKey: "\(title) (errno/code=\(nsErr.code), domain=\(nsErr.domain))。\n请确认主 App 在前台/后台画中画保活状态。\n\(nsErr.localizedDescription)"
             ]
         )
-        finishBroadcastWithError(diagError)
+        DispatchQueue.main.async {
+            self.finishBroadcastWithError(diagError)
+        }
     }
 
     private func updateCachedConfig(_ config: BroadcastSessionConfig) {

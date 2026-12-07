@@ -306,7 +306,7 @@ final class V210MultiGameCounterTests: XCTestCase {
     }
 
     func testT6_LoopbackServerClientRoundTripAndConfigSync() throws {
-        #if canImport(Network)
+        #if canImport(Darwin)
         final class StateBox: @unchecked Sendable {
             private let lock = NSLock()
             var receivedEnvelopes: [BroadcastWireEnvelope] = []
@@ -478,7 +478,7 @@ final class V210MultiGameCounterTests: XCTestCase {
     }
 
     func testT8_LoopbackStartupProbeRetriesAndErrorDiagnostics() throws {
-        #if canImport(Network)
+        #if canImport(Darwin)
         final class ProbeResultBox: @unchecked Sendable {
             private let lock = NSLock()
             var config: BroadcastSessionConfig?
