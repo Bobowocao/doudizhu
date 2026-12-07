@@ -457,18 +457,20 @@ final class V210MultiGameCounterTests: XCTestCase {
         let rot6 = buf.rotated(orientation: 6)
         XCTAssertEqual(rot6.width, 4)
         XCTAssertEqual(rot6.height, 2)
-        XCTAssertEqual(getPx(rot6, 3, 0), [10, 0, 0])
-        XCTAssertEqual(getPx(rot6, 3, 1), [0, 20, 0])
-        XCTAssertEqual(getPx(rot6, 0, 0), [0, 0, 30])
-        XCTAssertEqual(getPx(rot6, 0, 1), [40, 40, 40])
+        // ReplayKit rot=6 (.right): 逆时针 90° 复原，电源键侧(x=1)落到顶边(y=0)，音量键侧(x=0)落到底边(y=1)
+        XCTAssertEqual(getPx(rot6, 0, 0), [0, 20, 0])
+        XCTAssertEqual(getPx(rot6, 0, 1), [10, 0, 0])
+        XCTAssertEqual(getPx(rot6, 3, 0), [40, 40, 40])
+        XCTAssertEqual(getPx(rot6, 3, 1), [0, 0, 30])
 
         let rot8 = buf.rotated(orientation: 8)
         XCTAssertEqual(rot8.width, 4)
         XCTAssertEqual(rot8.height, 2)
-        XCTAssertEqual(getPx(rot8, 0, 1), [10, 0, 0])
-        XCTAssertEqual(getPx(rot8, 0, 0), [0, 20, 0])
-        XCTAssertEqual(getPx(rot8, 3, 1), [0, 0, 30])
-        XCTAssertEqual(getPx(rot8, 3, 0), [40, 40, 40])
+        // ReplayKit rot=8 (.left): 顺时针 90° 复原，逆向互为反变换
+        XCTAssertEqual(getPx(rot8, 0, 0), [0, 0, 30])
+        XCTAssertEqual(getPx(rot8, 0, 1), [40, 40, 40])
+        XCTAssertEqual(getPx(rot8, 3, 0), [10, 0, 0])
+        XCTAssertEqual(getPx(rot8, 3, 1), [0, 20, 0])
 
         let rot3 = buf.rotated(orientation: 3)
         XCTAssertEqual(rot3.width, 2)
@@ -574,6 +576,179 @@ final class V210MultiGameCounterTests: XCTestCase {
         XCTAssertTrue(desc.contains("第1次") && desc.contains("第2次") && desc.contains("第3次"), "应包含全部 3 次探测错误详情: \(desc)")
         #else
         throw XCTSkip("Network.framework unavailable on this platform")
+        #endif
+    }
+
+    func testT9_FullRangeYUVToBGRAndHealthMetrics() {
+        // 1. 验证默认扩展限流为 2.0 FPS (0.5 秒省电模式)
+        let defaultCfg = BroadcastSessionConfig()
+        XCTAssertEqual(defaultCfg.targetFPS, 2.0, accuracy: 1e-6)
+
+        // 2. 验证 420f (BT.709 & BT.601 Full Range) 与 420v (BT.709 Video Range) -> [B, G, R] 精度
+        struct ColorSample {
+            let name: String
+            let r: Int
+            let g: Int
+            let b: Int
+        }
+        let samples = [
+            ColorSample(name: "绿桌布", r: 35, g: 130, b: 65),
+            ColorSample(name: "亮白牌", r: 240, g: 240, b: 240),
+            ColorSample(name: "红牌字", r: 195, g: 42, b: 45),
+            ColorSample(name: "蓝角标", r: 40, g: 120, b: 210),
+        ]
+
+        for s in samples {
+            // BT.709 Full Range
+            let y709f = 0.2126 * Double(s.r) + 0.7152 * Double(s.g) + 0.0722 * Double(s.b)
+            let cb709f = Int(((Double(s.b) - y709f) / 1.8556).rounded())
+            let cr709f = Int(((Double(s.r) - y709f) / 1.5748).rounded())
+            let out709f = BGRImageBuffer.yuvToBGR(
+                y: Int(y709f.rounded()),
+                cb: cb709f,
+                cr: cr709f,
+                isFullRange: true,
+                useBT709: true
+            )
+            XCTAssertLessThanOrEqual(abs(Int(out709f.b) - s.b), 3, "BT.709 Full B 偏差过高: \(s.name)")
+            XCTAssertLessThanOrEqual(abs(Int(out709f.g) - s.g), 3, "BT.709 Full G 偏差过高: \(s.name)")
+            XCTAssertLessThanOrEqual(abs(Int(out709f.r) - s.r), 3, "BT.709 Full R 偏差过高: \(s.name)")
+
+            // BT.601 Full Range
+            let y601f = 0.299 * Double(s.r) + 0.587 * Double(s.g) + 0.114 * Double(s.b)
+            let cb601f = Int((-0.168736 * Double(s.r) - 0.331264 * Double(s.g) + 0.5 * Double(s.b)).rounded())
+            let cr601f = Int((0.5 * Double(s.r) - 0.418688 * Double(s.g) - 0.081312 * Double(s.b)).rounded())
+            let out601f = BGRImageBuffer.yuvToBGR(
+                y: Int(y601f.rounded()),
+                cb: cb601f,
+                cr: cr601f,
+                isFullRange: true,
+                useBT709: false
+            )
+            XCTAssertLessThanOrEqual(abs(Int(out601f.b) - s.b), 3, "BT.601 Full B 偏差过高: \(s.name)")
+            XCTAssertLessThanOrEqual(abs(Int(out601f.g) - s.g), 3, "BT.601 Full G 偏差过高: \(s.name)")
+            XCTAssertLessThanOrEqual(abs(Int(out601f.r) - s.r), 3, "BT.601 Full R 偏差过高: \(s.name)")
+
+            // BT.709 Video Range
+            let y709v = 16.0 + (219.0 / 255.0) * y709f
+            let cb709v = Int(((224.0 / 255.0) * (Double(s.b) - y709f) / 1.8556).rounded())
+            let cr709v = Int(((224.0 / 255.0) * (Double(s.r) - y709f) / 1.5748).rounded())
+            let out709v = BGRImageBuffer.yuvToBGR(
+                y: Int(y709v.rounded()),
+                cb: cb709v,
+                cr: cr709v,
+                isFullRange: false,
+                useBT709: true
+            )
+            XCTAssertLessThanOrEqual(abs(Int(out709v.b) - s.b), 3, "BT.709 Video B 偏差过高: \(s.name)")
+            XCTAssertLessThanOrEqual(abs(Int(out709v.g) - s.g), 3, "BT.709 Video G 偏差过高: \(s.name)")
+            XCTAssertLessThanOrEqual(abs(Int(out709v.r) - s.r), 3, "BT.709 Video R 偏差过高: \(s.name)")
+
+            if s.name == "绿桌布" {
+                XCTAssertGreaterThan(out709f.g, out709f.r)
+                XCTAssertGreaterThan(out709f.g, out709f.b)
+                XCTAssertGreaterThan(out601f.g, out601f.r)
+                XCTAssertGreaterThan(out601f.g, out601f.b)
+            }
+        }
+
+        // 3. 验证 computeHealthMetrics 在 1918x886 上的亮度与桌面中心 BGR 统计
+        let w = 1918
+        let h = 886
+        var raw = [UInt8](repeating: 0, count: w * h * 3)
+        for y in 0..<h {
+            let bVal: UInt8
+            let gVal: UInt8
+            let rVal: UInt8
+            if y < 180 {
+                // 顶部：深绿/暗色顶栏
+                bVal = 25; gVal = 65; rVal = 20
+            } else if y >= 480 {
+                // 底部：高亮度手牌白牌区
+                bVal = 220; gVal = 220; rVal = 220
+            } else {
+                // 中央：绿桌布
+                bVal = 55; gVal = 130; rVal = 38
+            }
+            let rowStart = y * w * 3
+            for x in 0..<w {
+                let idx = rowStart + x * 3
+                raw[idx] = bVal
+                raw[idx + 1] = gVal
+                raw[idx + 2] = rVal
+            }
+        }
+        let img = BGRImageBuffer(width: w, height: h, bytes: raw)
+        let roiProfile = PlatformROIProfile.defaultProfile(for: .weileLegacyApp)
+        let metrics = img.computeHealthMetrics(
+            handRect: roiProfile.resolvedHandRect(width: w, height: h),
+            topRect: roiProfile.resolvedSettlementRect(width: w, height: h)
+        )
+        XCTAssertEqual(metrics.bottomHandAvgLuma, 220)
+        XCTAssertLessThan(metrics.topSettlementAvgLuma, 60)
+        XCTAssertEqual(metrics.centerTableAvgB, 55)
+        XCTAssertEqual(metrics.centerTableAvgG, 130)
+        XCTAssertEqual(metrics.centerTableAvgR, 38)
+        XCTAssertTrue(metrics.summaryText.contains("底手牌亮=220"))
+        XCTAssertTrue(metrics.summaryText.contains("桌面BGR=(55,130,38)"))
+    }
+
+    func testT10_SimulatedReplayKit1918x886Rot6AndNativeScaling() throws {
+        #if canImport(ImageIO) && canImport(CoreGraphics)
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // DoudizhuCounter
+            .deletingLastPathComponent() // ios
+            .deletingLastPathComponent() // project
+        let metaURL = root.appendingPathComponent("ios/DoudizhuCounter/Resources/known_layout_v1_meta.json")
+        let binURL = root.appendingPathComponent("ios/DoudizhuCounter/Resources/known_layout_v1.bin")
+        let bank = try TemplateBank(metaURL: metaURL, binURL: binURL)
+        let recognizer = KnownLayoutCardRecognizer(templateBank: bank)
+        let roiProfile = PlatformROIProfile.defaultProfile(for: .weileLegacyApp)
+
+        // A. 验证出牌实战帧 photo_2.jpg 在 1918x886 + rot=6 往返旋转与原生动态阈值下的识图准确度
+        let photo2URL = root.appendingPathComponent("dataset/raw/photo_2.jpg")
+        let src2 = try XCTUnwrap(BGRImageBuffer.load(fileURL: photo2URL))
+        let frame1918_2 = src2.resized(toWidth: 1918, height: 886)
+        // 模拟 ReplayKit RPVideoSampleOrientationKey = 6 的竖屏原始缓冲（886x1918）
+        let portraitRaw2 = frame1918_2.rotated(orientation: 8)
+        XCTAssertEqual(portraitRaw2.width, 886)
+        XCTAssertEqual(portraitRaw2.height, 1918)
+
+        let restored2 = portraitRaw2.rotated(orientation: 6)
+        XCTAssertEqual(restored2.width, 1918)
+        XCTAssertEqual(restored2.height, 886)
+        XCTAssertEqual(restored2.bytes, frame1918_2.bytes)
+
+        let report2 = try recognizer.buildReport(from: restored2, sourceLabel: "sim-rot6-photo2")
+        XCTAssertEqual(report2.tableStatus, "visible")
+        XCTAssertEqual(report2.confirmedHandCards.count, 6)
+        XCTAssertGreaterThanOrEqual(report2.tableCards.count, 8)
+
+        let native2 = try recognizer.detectTableAndHandAtNativeScale(buffer: restored2, roiProfile: roiProfile)
+        XCTAssertEqual(native2.table.status, "visible")
+        XCTAssertGreaterThanOrEqual(native2.hand.compactMap(\.rank).count, 5)
+        XCTAssertGreaterThanOrEqual(native2.table.cards.count, 7)
+
+        // B. 验证 17 张满手牌空闲桌面帧 photo-5.jpg 在 1918x886 + rot=6 下无 settlement 误报且体检指标正常
+        let photo5URL = root.appendingPathComponent("dataset/raw/photo-5.jpg")
+        let src5 = try XCTUnwrap(BGRImageBuffer.load(fileURL: photo5URL))
+        let frame1918_5 = src5.resized(toWidth: 1918, height: 886)
+        let restored5 = frame1918_5.rotated(orientation: 8).rotated(orientation: 6)
+        XCTAssertEqual(restored5.bytes, frame1918_5.bytes)
+
+        let report5 = try recognizer.buildReport(from: restored5, sourceLabel: "sim-rot6-photo5")
+        XCTAssertEqual(report5.tableStatus, "empty")
+        XCTAssertEqual(report5.confirmedHandCards.count, 17)
+
+        let health5 = restored5.computeHealthMetrics(
+            handRect: roiProfile.resolvedHandRect(width: restored5.width, height: restored5.height),
+            topRect: roiProfile.resolvedSettlementRect(width: restored5.width, height: restored5.height)
+        )
+        XCTAssertGreaterThan(health5.bottomHandAvgLuma, health5.topSettlementAvgLuma)
+        XCTAssertGreaterThan(health5.centerTableAvgG, health5.centerTableAvgR)
+        #else
+        throw XCTSkip("ImageIO/CoreGraphics required for JPEG decoding on Apple platforms")
         #endif
     }
 }

@@ -377,11 +377,29 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         return IntRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
     }
 
-    private func detectGlyphs(roi: BGRImageBuffer, offsetX: Int, offsetY: Int, allowJokers: Bool = true) -> [RawGlyphDetection] {
+    private static func scaledPx(_ base: Int, scale: Double, minValue: Int = 1) -> Int {
+        if abs(scale - 1.0) < 1e-6 { return base }
+        return max(minValue, Int((Double(base) * scale).rounded()))
+    }
+
+    private static func scaledOddKernel(_ base: Int, scale: Double) -> Int {
+        if abs(scale - 1.0) < 1e-6 { return base }
+        let scaled = max(3, Int((Double(base) * scale).rounded()))
+        return (scaled % 2 == 0) ? (scaled + 1) : scaled
+    }
+
+    private static func scaledArea(_ base: Int, scale: Double, minValue: Int = 1) -> Int {
+        if abs(scale - 1.0) < 1e-6 { return base }
+        return max(minValue, Int((Double(base) * scale * scale).rounded()))
+    }
+
+    private func detectGlyphs(roi: BGRImageBuffer, offsetX: Int, offsetY: Int, allowJokers: Bool = true, scale: Double = 1.0) -> [RawGlyphDetection] {
         let candidates = HandGlyphLocator.locateWithoutWarmOverlays(roi: roi)
         var detections: [RawGlyphDetection] = []
         detections.reserveCapacity(candidates.count)
         let excludedCodes: Set<String> = allowJokers ? [] : ["BJ", "SJ"]
+        let maxNarrowHeight = Self.scaledPx(45, scale: scale)
+        let maxNarrowWidth = Self.scaledPx(26, scale: scale)
 
         for cand in candidates {
             let box = cand.box
@@ -396,9 +414,9 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             var resolvedRank: CardRank?
             if allowJokers && (match.bestCode == "BJ" || match.bestCode == "SJ") {
                 resolvedRank = JokerEvidenceInspector.inspect(roi: roi, box: box).rank
-            } else if allowJokers && match.bestCode == "J" && box.height <= 45 && box.width <= 26 {
+            } else if allowJokers && match.bestCode == "J" && box.height <= maxNarrowHeight && box.width <= maxNarrowWidth {
                 // Resized smaller screenshots can shrink red/black JOKER 'J' stem so it hits "J"; probe stacked O-K-E-R below it.
-                if let detectedJoker = probeStackedLettersBelowNarrowJoker(roi: roi, stemBox: box) {
+                if let detectedJoker = probeStackedLettersBelowNarrowJoker(roi: roi, stemBox: box, scale: scale) {
                     resolvedRank = detectedJoker
                 } else if match.margin >= minMargin {
                     resolvedRank = CardRank(rawValue: match.bestCode)
@@ -426,23 +444,31 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         return minC > 145 && (maxC - minC) < 43
     }
 
-    private func classifyTableSeat(x: Int, width: Int) -> PlayerSeat {
+    private func classifyTableSeat(x: Int, width: Int, frameWidth: Int = BGRImageBuffer.calibratedWidth) -> PlayerSeat {
+        let scale = Double(max(1, frameWidth)) / Double(BGRImageBuffer.calibratedWidth)
         let midX = Double(x) + Double(width) / 2.0
-        if x <= 560 || midX < 920.0 {
+        let leftEdge = Self.scaledPx(560, scale: scale)
+        let leftMid = (abs(scale - 1.0) < 1e-6) ? 920.0 : 920.0 * scale
+        let rightEdge = Self.scaledPx(2000, scale: scale)
+        let rightMid = (abs(scale - 1.0) < 1e-6) ? 1640.0 : 1640.0 * scale
+        if x <= leftEdge || midX < leftMid {
             return .left
         }
-        if x + width >= 2000 || midX > 1640.0 {
+        if x + width >= rightEdge || midX > rightMid {
             return .right
         }
         return .selfSeat
     }
 
-    private func filterTableGlyphs(_ glyphs: [RawGlyphDetection], groupBox: IntRect) -> [RawGlyphDetection] {
-        let maxRelX = max(60, groupBox.width - 115)
+    private func filterTableGlyphs(_ glyphs: [RawGlyphDetection], groupBox: IntRect, scale: Double = 1.0) -> [RawGlyphDetection] {
+        let minRelCap = Self.scaledPx(60, scale: scale)
+        let rightTrim = Self.scaledPx(115, scale: scale)
+        let maxRelY = Self.scaledPx(30, scale: scale)
+        let maxRelX = max(minRelCap, groupBox.width - rightTrim)
         return glyphs.filter { item in
             let relX = item.box.x - groupBox.x
             let relY = item.box.y - groupBox.y
-            return relX >= 0 && relX <= maxRelX && relY >= 0 && relY <= 30
+            return relX >= 0 && relX <= maxRelX && relY >= 0 && relY <= maxRelY
         }
     }
 
@@ -452,8 +478,9 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         ruleProfile: GameRuleProfile = .profile(for: .doudizhu),
         roiProfile: PlatformROIProfile = .defaultProfile(for: .weileLegacyApp)
     ) -> RawTableReading {
-        // Settlement check: pale mean >= 0.30 inside calibrated settlement ROI
-        let settleRect = roiProfile.resolvedSettlementRect()
+        let scale = Double(image.width) / Double(BGRImageBuffer.calibratedWidth)
+        // Settlement check: pale mean >= 0.30 inside dynamically resolved settlement ROI
+        let settleRect = roiProfile.resolvedSettlementRect(width: image.width, height: image.height)
         let settleROI = image.crop(x: settleRect.x, y: settleRect.y, width: settleRect.width, height: settleRect.height)
         var settlePale = 0
         let settleTotal = settleROI.width * settleROI.height
@@ -467,7 +494,7 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             return RawTableReading(status: "settlement", cards: [], glyphs: [], box: nil, fingerprint: nil, plays: [])
         }
 
-        let tblRect = roiProfile.resolvedTableRect()
+        let tblRect = roiProfile.resolvedTableRect(width: image.width, height: image.height)
         let left = tblRect.x
         let top = tblRect.y
         let tblROI = image.crop(x: tblRect.x, y: tblRect.y, width: tblRect.width, height: tblRect.height)
@@ -480,11 +507,15 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             }
         }
 
-        let closed = BGRImageBuffer.morphClose(mask: paleMask, width: tblROI.width, height: tblROI.height, kernelHeight: 13, kernelWidth: 15)
+        let kernelH = Self.scaledOddKernel(13, scale: scale)
+        let kernelW = Self.scaledOddKernel(15, scale: scale)
+        let closed = BGRImageBuffer.morphClose(mask: paleMask, width: tblROI.width, height: tblROI.height, kernelHeight: kernelH, kernelWidth: kernelW)
         let cc = BGRImageBuffer.connectedComponents(mask: closed, width: tblROI.width, height: tblROI.height)
+        let minGroupWidth = Self.scaledPx(75, scale: scale)
+        let minGroupHeight = Self.scaledPx(120, scale: scale)
         var groups: [IntRect] = []
         for stat in cc.stats {
-            if stat.width >= 75 && stat.height >= 120 {
+            if stat.width >= minGroupWidth && stat.height >= minGroupHeight {
                 let fill = Double(stat.area) / Double(stat.width * stat.height)
                 if fill >= 0.40 {
                     groups.append(IntRect(x: stat.x + left, y: stat.y + top, width: stat.width, height: stat.height))
@@ -503,17 +534,24 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         #endif
         groups.sort { ($0.x, $0.y) < ($1.x, $1.y) }
 
+        let padX = Self.scaledPx(4, scale: scale)
+        let padY = Self.scaledPx(9, scale: scale)
+        let gROIHeight = Self.scaledPx(260, scale: scale)
+        let fpMaxHeight = Self.scaledPx(200, scale: scale)
+
         var plays: [RawTableSeatPlay] = []
         plays.reserveCapacity(groups.count)
         for gBox in groups {
-            let gx = gBox.x - 4
-            let gy = gBox.y - 9
-            let gROI = image.crop(x: gx, y: gy, width: gBox.width + 8, height: 260)
-            let rawGlyphs = detectGlyphs(roi: gROI, offsetX: gx, offsetY: gy, allowJokers: ruleProfile.hasJokers)
-            var glyphs = filterTableGlyphs(rawGlyphs, groupBox: gBox)
+            let gx = max(0, gBox.x - padX)
+            let gy = max(0, gBox.y - padY)
+            let gw = min(image.width - gx, gBox.width + padX * 2)
+            let gh = min(image.height - gy, gROIHeight)
+            let gROI = image.crop(x: gx, y: gy, width: gw, height: gh)
+            let rawGlyphs = detectGlyphs(roi: gROI, offsetX: gx, offsetY: gy, allowJokers: ruleProfile.hasJokers, scale: scale)
+            var glyphs = filterTableGlyphs(rawGlyphs, groupBox: gBox, scale: scale)
             let seat = roiProfile.classifySeat(x: gBox.x, width: gBox.width, frameWidth: image.width)
-            if seat == .right && glyphs.contains(where: { $0.rank == nil }) && hasRightRedEnvelopeOverlay(image: image, groupBox: gBox) {
-                glyphs = recoverRightRedEnvelopeGlyphs(glyphs, in: image, groupBox: gBox)
+            if seat == .right && glyphs.contains(where: { $0.rank == nil }) && hasRightRedEnvelopeOverlay(image: image, groupBox: gBox, scale: scale) {
+                glyphs = recoverRightRedEnvelopeGlyphs(glyphs, in: image, groupBox: gBox, scale: scale)
             }
             if !ruleProfile.hasJokers {
                 glyphs = glyphs.map { g in
@@ -527,7 +565,7 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             let isVisible = !glyphs.isEmpty && cards.count == glyphs.count
             var fp: String? = nil
             if isVisible {
-                let fpROI = image.crop(x: gBox.x, y: gBox.y, width: gBox.width, height: min(gBox.height, 200))
+                let fpROI = image.crop(x: gBox.x, y: gBox.y, width: gBox.width, height: min(gBox.height, fpMaxHeight))
                 let digest = SHA256.hash(data: Data(fpROI.bytes))
                 fp = digest.map { String(format: "%02x", $0) }.joined()
             }
@@ -542,7 +580,7 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             ))
         }
 
-        if ruleProfile.allowsAI && isCenterEnlargedKittyDisplay(plays: plays) {
+        if ruleProfile.allowsAI && isCenterEnlargedKittyDisplay(plays: plays, scale: scale) {
             let kitty = plays.flatMap(\.cards)
             return RawTableReading(
                 status: "empty",
@@ -575,7 +613,7 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
                     let filteredGlyphs = ruleProfile.hasJokers ? rescued.glyphs : rescued.glyphs.filter { $0.rank != .bigJoker && $0.rank != .smallJoker }
                     let filteredCards = filteredGlyphs.compactMap(\.rank)
                     guard !filteredCards.isEmpty else { continue }
-                    let fpROI = image.crop(x: play.box.x, y: play.box.y, width: play.box.width, height: min(play.box.height, 200))
+                    let fpROI = image.crop(x: play.box.x, y: play.box.y, width: play.box.width, height: min(play.box.height, fpMaxHeight))
                     let digest = SHA256.hash(data: Data(fpROI.bytes))
                     let fp = digest.map { String(format: "%02x", $0) }.joined()
                     plays[idx] = RawTableSeatPlay(
@@ -604,12 +642,22 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
                 let filteredGlyphs = ruleProfile.hasJokers ? rescued.glyphs : rescued.glyphs.filter { $0.rank != .bigJoker && $0.rank != .smallJoker }
                 let filteredCards = filteredGlyphs.compactMap(\.rank)
                 guard !filteredCards.isEmpty else { continue }
-                let minX = max(350, (filteredGlyphs.map(\.box.x).min() ?? 450) - 6)
-                let minY = max(195, (filteredGlyphs.map(\.box.y).min() ?? 265) - 6)
-                let maxX = min(2220, (filteredGlyphs.map { $0.box.x + $0.box.width }.max() ?? (minX + 120)) + 40)
-                let maxY = min(618, minY + 165)
-                let gBox = IntRect(x: minX, y: minY, width: max(75, maxX - minX), height: max(120, maxY - minY))
-                let fpROI = image.crop(x: gBox.x, y: gBox.y, width: gBox.width, height: min(gBox.height, 200))
+                let minXBound = Self.scaledPx(350, scale: scale)
+                let fallbackX = Self.scaledPx(450, scale: scale)
+                let minYBound = Self.scaledPx(195, scale: scale)
+                let fallbackY = Self.scaledPx(265, scale: scale)
+                let maxXBound = Self.scaledPx(2220, scale: scale)
+                let maxYBound = Self.scaledPx(618, scale: scale)
+                let padLeft = Self.scaledPx(6, scale: scale)
+                let padRight = Self.scaledPx(40, scale: scale)
+                let fallbackSpanW = Self.scaledPx(120, scale: scale)
+                let fallbackSpanH = Self.scaledPx(165, scale: scale)
+                let minX = max(minXBound, (filteredGlyphs.map(\.box.x).min() ?? fallbackX) - padLeft)
+                let minY = max(minYBound, (filteredGlyphs.map(\.box.y).min() ?? fallbackY) - padLeft)
+                let maxX = min(maxXBound, (filteredGlyphs.map { $0.box.x + $0.box.width }.max() ?? (minX + fallbackSpanW)) + padRight)
+                let maxY = min(maxYBound, minY + fallbackSpanH)
+                let gBox = IntRect(x: minX, y: minY, width: max(minGroupWidth, maxX - minX), height: max(minGroupHeight, maxY - minY))
+                let fpROI = image.crop(x: gBox.x, y: gBox.y, width: gBox.width, height: min(gBox.height, fpMaxHeight))
                 let digest = SHA256.hash(data: Data(fpROI.bytes))
                 let fp = digest.map { String(format: "%02x", $0) }.joined()
                 let rescuedSeatPlay = RawTableSeatPlay(
@@ -711,22 +759,60 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         )
     }
 
-    private func isCenterEnlargedKittyDisplay(plays: [RawTableSeatPlay]) -> Bool {
+    private func isCenterEnlargedKittyDisplay(plays: [RawTableSeatPlay], scale: Double = 1.0) -> Bool {
         guard plays.count == 3 else { return false }
+        let minBoxX = Self.scaledPx(850, scale: scale)
+        let maxBoxRight = Self.scaledPx(1720, scale: scale)
+        let maxBoxY = Self.scaledPx(235, scale: scale)
+        let minW = Self.scaledPx(140, scale: scale)
+        let maxW = Self.scaledPx(230, scale: scale)
+        let minH = Self.scaledPx(200, scale: scale)
+        let maxH = Self.scaledPx(290, scale: scale)
+        let minGap = Self.scaledPx(15, scale: scale)
+        let maxGap = Self.scaledPx(120, scale: scale)
         for play in plays {
             guard play.seat == .selfSeat,
-                  play.box.x >= 850,
-                  (play.box.x + play.box.width) <= 1720,
-                  play.box.y <= 235,
-                  (140...230).contains(play.box.width),
-                  (200...290).contains(play.box.height),
+                  play.box.x >= minBoxX,
+                  (play.box.x + play.box.width) <= maxBoxRight,
+                  play.box.y <= maxBoxY,
+                  (minW...maxW).contains(play.box.width),
+                  (minH...maxH).contains(play.box.height),
                   play.cards.count <= 1 else {
                 return false
             }
         }
         let gap1 = plays[1].box.x - (plays[0].box.x + plays[0].box.width)
         let gap2 = plays[2].box.x - (plays[1].box.x + plays[1].box.width)
-        return (15...120).contains(gap1) && (15...120).contains(gap2)
+        return (minGap...maxGap).contains(gap1) && (minGap...maxGap).contains(gap2)
+    }
+
+    /// 原生分辨率直接识图入口（按 `buffer.width / 2556.0` 动态缩放全部阈值，供 1918×886 等非标定尺寸直通验证）。
+    internal func detectTableAndHandAtNativeScale(
+        buffer: BGRImageBuffer,
+        ruleProfile: GameRuleProfile = .profile(for: .doudizhu),
+        roiProfile: PlatformROIProfile = .defaultProfile(for: .weileLegacyApp)
+    ) throws -> (hand: [RawGlyphDetection], table: RawTableReading, opponentCounts: OpponentCountsResult) {
+        guard buffer.isCompatibleLayout else {
+            throw NSError(
+                domain: "KnownLayoutCardRecognizer",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "当前自动识别仅适配 2556×1179 及同比例截图（>=800×360）"]
+            )
+        }
+        let scale = Double(buffer.width) / Double(BGRImageBuffer.calibratedWidth)
+        let opponentCounts = OpponentCountRecognizer.recognize(
+            calibratedBuffer: buffer,
+            leftROI: roiProfile.resolvedLeftBadgeRect(width: buffer.width, height: buffer.height),
+            rightROI: roiProfile.resolvedRightBadgeRect(width: buffer.width, height: buffer.height)
+        )
+        let handRect = roiProfile.resolvedHandRect(width: buffer.width, height: buffer.height)
+        let handROI = buffer.crop(x: handRect.x, y: handRect.y, width: handRect.width, height: handRect.height)
+        let rawHand = detectGlyphs(roi: handROI, offsetX: handRect.x, offsetY: handRect.y, allowJokers: ruleProfile.hasJokers, scale: scale)
+        let finalHand = (!ruleProfile.hasJokers || ruleProfile.variant != .doudizhu)
+            ? Self.enforceRuleProfileHandLimits(rawHand, ruleProfile: ruleProfile)
+            : rawHand
+        let table = detectTable(image: buffer, allowCoreML: false, ruleProfile: ruleProfile, roiProfile: roiProfile)
+        return (finalHand, table, opponentCounts)
     }
 
     func buildReport(
@@ -852,14 +938,14 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         )
     }
 
-    private func handHasStrongVFX(roi: BGRImageBuffer) -> Bool {
+    private func handHasStrongVFX(roi: BGRImageBuffer, scale: Double = 1.0) -> Bool {
         // Check strictly in calibrated rank band (y=700..820 in full image -> local y=78..198 inside handROI y=622).
         var warmFirePx = 0
         var brightFlashPx = 0
-        let yStart = min(roi.height, 78)
-        let yEnd = min(roi.height, 198)
-        let xStart = min(roi.width, 70)
-        let xEnd = min(roi.width, roi.width - 150)
+        let yStart = min(roi.height, Self.scaledPx(78, scale: scale))
+        let yEnd = min(roi.height, Self.scaledPx(198, scale: scale))
+        let xStart = min(roi.width, Self.scaledPx(70, scale: scale))
+        let xEnd = min(roi.width, roi.width - Self.scaledPx(150, scale: scale))
         guard yStart < yEnd, xStart < xEnd else { return false }
         for y in stride(from: yStart, to: yEnd, by: 2) {
             let rowOff = y * roi.width
@@ -877,7 +963,10 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             }
         }
         // Real clean screenshots max out at <= 777 warm pixels from static gold crown badge.
-        return warmFirePx >= 1500 || (brightFlashPx >= 6000 && warmFirePx >= 950)
+        let warmThreshold = Self.scaledArea(1500, scale: scale)
+        let flashThreshold = Self.scaledArea(6000, scale: scale)
+        let warmWithFlashThreshold = Self.scaledArea(950, scale: scale)
+        return warmFirePx >= warmThreshold || (brightFlashPx >= flashThreshold && warmFirePx >= warmWithFlashThreshold)
     }
 
     internal static func enforceRuleProfileHandLimits(
@@ -913,18 +1002,20 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         guard allowCoreML, !isSettlement, let cnn = coreMLEngine else {
             return (tplHand, false, 0.0, nil, 0, 0.0)
         }
+        let scale = Double(calibrated.width) / Double(BGRImageBuffer.calibratedWidth)
+        let wideGapLimit = Self.scaledPx(165, scale: scale)
         let hasUnrecognized = tplHand.contains { $0.rank == nil }
         let hasWideGap: Bool = {
             guard tplHand.count >= 2 else { return false }
             let sortedXs = tplHand.map(\.box.x).sorted()
             for idx in 0..<(sortedXs.count - 1) {
-                if sortedXs[idx + 1] - sortedXs[idx] > 165 {
+                if sortedXs[idx + 1] - sortedXs[idx] > wideGapLimit {
                     return true
                 }
             }
             return false
         }()
-        let needScan = hasUnrecognized || hasWideGap || (!tplHand.isEmpty && handHasStrongVFX(roi: handROI))
+        let needScan = hasUnrecognized || hasWideGap || (!tplHand.isEmpty && handHasStrongVFX(roi: handROI, scale: scale))
         guard needScan else {
             return (tplHand, false, 0.0, nil, 0, 0.0)
         }
@@ -1280,12 +1371,13 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         return (false, isSelfTurn, isFreeLead, false, hitFeatures, .waitingPreview)
     }
 
-    private func hasRightRedEnvelopeOverlay(image: BGRImageBuffer, groupBox: IntRect) -> Bool {
+    private func hasRightRedEnvelopeOverlay(image: BGRImageBuffer, groupBox: IntRect, scale: Double = 1.0) -> Bool {
         let subX = max(0, groupBox.x)
-        let subY = max(0, groupBox.y + 60)
-        let subW = min(image.width - subX, min(groupBox.width, 140))
-        let subH = min(image.height - subY, 110)
-        guard subW > 10 && subH > 10 else { return false }
+        let subY = max(0, groupBox.y + Self.scaledPx(60, scale: scale))
+        let subW = min(image.width - subX, min(groupBox.width, Self.scaledPx(140, scale: scale)))
+        let subH = min(image.height - subY, Self.scaledPx(110, scale: scale))
+        let minEdge = Self.scaledPx(10, scale: scale)
+        guard subW > minEdge && subH > minEdge else { return false }
         let sub = image.crop(x: subX, y: subY, width: subW, height: subH)
         var redBagPx = 0
         var whiteHaloPx = 0
@@ -1301,16 +1393,20 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
                 whiteHaloPx += 1
             }
         }
-        return redBagPx >= 250 && whiteHaloPx >= 1500
+        let minRedBag = Self.scaledArea(250, scale: scale)
+        let minWhiteHalo = Self.scaledArea(1500, scale: scale)
+        return redBagPx >= minRedBag && whiteHaloPx >= minWhiteHalo
     }
 
     private func recoverRightRedEnvelopeGlyphs(
         _ glyphs: [RawGlyphDetection],
         in image: BGRImageBuffer,
-        groupBox: IntRect
+        groupBox: IntRect,
+        scale: Double = 1.0
     ) -> [RawGlyphDetection] {
-        glyphs.map { item in
-            guard item.rank == nil, (item.box.y - groupBox.y) <= 25 else {
+        let maxRelY = Self.scaledPx(25, scale: scale)
+        return glyphs.map { item in
+            guard item.rank == nil, (item.box.y - groupBox.y) <= maxRelY else {
                 return item
             }
             let crop = image.crop(x: item.box.x, y: item.box.y, width: item.box.width, height: item.box.height)
@@ -1338,14 +1434,16 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         }
     }
 
-    private func probeStackedLettersBelowNarrowJoker(roi: BGRImageBuffer, stemBox box: IntRect) -> CardRank? {
+    private func probeStackedLettersBelowNarrowJoker(roi: BGRImageBuffer, stemBox box: IntRect, scale: Double = 1.0) -> CardRank? {
         guard box.x >= 0, box.y >= 0, box.width > 0, box.height > 0,
               box.x + box.width <= roi.width, box.y + box.height <= roi.height else {
             return nil
         }
 
-        let left = max(0, box.x - 24)
-        let right = min(roi.width, box.x + box.width + 14)
+        let leftPad = Self.scaledPx(24, scale: scale)
+        let rightPad = Self.scaledPx(14, scale: scale)
+        let left = max(0, box.x - leftPad)
+        let right = min(roi.width, box.x + box.width + rightPad)
         let bottom = min(roi.height, box.y + Int((6.25 * Double(box.height)).rounded()))
         let tileW = right - left
         let tileH = bottom - box.y
@@ -1372,7 +1470,8 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         }
 
         let cc = BGRImageBuffer.connectedComponents(mask: inkMask, width: tileW, height: tileH)
-        let centerX = Double(box.x - left) + Double(box.width) / 2.0 - 6.0
+        let centerShiftX = (abs(scale - 1.0) < 1e-6) ? 6.0 : (6.0 * scale)
+        let centerX = Double(box.x - left) + Double(box.width) / 2.0 - centerShiftX
         let inkH = Double(box.height)
         let inkCenterY = 0.50 * inkH
         var hits: [Double] = []

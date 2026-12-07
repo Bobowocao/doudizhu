@@ -4059,7 +4059,7 @@ final class AutoFramePipeline: ObservableObject {
         voiceAdvisor.setSpeakerMuteLockEnabled(enabled)
     }
 
-    func currentBroadcastSessionConfig(isActive: Bool = false, targetFPS: Double = 3.5) -> BroadcastSessionConfig {
+    func currentBroadcastSessionConfig(isActive: Bool = false, targetFPS: Double = 2.0) -> BroadcastSessionConfig {
         BroadcastSessionConfig(
             variant: gameVariant,
             platform: platformPreset,
@@ -4068,7 +4068,7 @@ final class AutoFramePipeline: ObservableObject {
         )
     }
 
-    func syncBroadcastConfig(isActive: Bool, targetFPS: Double = 3.5) {
+    func syncBroadcastConfig(isActive: Bool, targetFPS: Double = 2.0) {
         let cfg = currentBroadcastSessionConfig(isActive: isActive, targetFPS: targetFPS)
         broadcastBridge.writeConfig(cfg)
         onBroadcastConfigChanged?(cfg)

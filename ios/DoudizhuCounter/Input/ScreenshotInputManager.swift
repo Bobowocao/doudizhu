@@ -316,7 +316,11 @@ final class ScreenshotInputManager: ObservableObject {
         let oppLeft = report.leftRemainingCount.map(String.init) ?? "-"
         let oppRight = report.rightRemainingCount.map(String.init) ?? "-"
         let tableDesc = report.tableCards.isEmpty ? report.tableStatus : report.tableCards.map(\.displayTitle).joined()
-        lastBroadcastRecognitionSummary = "手牌\(handCount)张 | 桌面:\(tableDesc) | 左\(oppLeft)/右\(oppRight) (\(String(format: "%.1f", report.processingTimeMs))ms)"
+        if let vSummary = hb.visionSummary, !vSummary.isEmpty {
+            lastBroadcastRecognitionSummary = vSummary
+        } else {
+            lastBroadcastRecognitionSummary = "手牌\(handCount)张 | 桌面:\(tableDesc) | 左\(oppLeft)/右\(oppRight) (\(String(format: "%.1f", report.processingTimeMs))ms)"
+        }
 
         guard let tracker = boundTracker,
               let pipeline = boundPipeline,
@@ -374,7 +378,7 @@ final class ScreenshotInputManager: ObservableObject {
     func buildReplayKitDiagnosticSummaryText() -> String {
         let hbStr = lastBroadcastHeartbeatAt?.formatted(date: .omitted, time: .standard) ?? "无"
         return [
-            "=== ReplayKit 跨进程诊断摘要 (v2.1.4 Build 46) ===",
+            "=== ReplayKit 跨进程诊断摘要 (v2.1.5 Build 47) ===",
             "UDP 监听状态: \(loopbackServerStatus)",
             "App Group 状态: \(appGroupDiagnosticText)",
             "当前通道 / 扩展存活: \(lastBroadcastTransportLabel) / \(isBroadcastExtensionActive ? "推帧中" : "未推帧")",

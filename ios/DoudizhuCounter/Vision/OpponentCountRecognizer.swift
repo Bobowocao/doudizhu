@@ -58,28 +58,38 @@ enum OpponentCountRecognizer {
         ("9", "AAAKNF55jZaRinpRHQQAAAAJOH2rusDBvcC9ml8iBAAGMYnE0K6Sf4CVsbyqbCEDHGe70a5pPyosQmyixqRVEDSS07ltHQcEBAkfabzChihSsdKOMQAAAAAAADSayrNWacHHZhIAAAAAAAAbdsLOfnPHv1IJAAAAAAAAC1a02oxzyMFVCgAAAAAAAAhRs+CRZsPPdR4AAAAAAAAfeMfgkU2u1JxOEQEAAAAKS6bd45QsiszCjkUeCgsWNHfD7embC0uex8KWdmFkbHKRxOfkmAEPWa7e4dfO0cenlq7V2pAAABlTg5SWk4x0UEqAxduQAAABCyM0OzwvFggUYrzajAAAAAABAwQFAwAAFnnGzXYBDRsSBAAAAAAAAC+f0rpcDkVwXi4GAAAAAA1gxdaePxdpsa58NBEJCxdGmdrEcx0SZsjgwHtPPERilcnZpEQIBTKIwNG7pJierby2lFYTAQAEL3m31NbV1tC4gDsNAAAAAAYkVXiEh4Z8YTEIAAAA"),
     ])
 
+    private static func scaledPx(_ base: Int, scale: Double, minValue: Int = 1) -> Int {
+        if abs(scale - 1.0) < 1e-6 { return base }
+        return max(minValue, Int((Double(base) * scale).rounded()))
+    }
+
+    private static func scaledArea(_ base: Int, scale: Double, minValue: Int = 1) -> Int {
+        if abs(scale - 1.0) < 1e-6 { return base }
+        return max(minValue, Int((Double(base) * scale * scale).rounded()))
+    }
+
     static func recognize(
         calibratedBuffer: BGRImageBuffer,
         leftROI: IntRect = leftBadgeROI,
         rightROI: IntRect = rightBadgeROI
     ) -> OpponentCountsResult {
-        guard calibratedBuffer.width == BGRImageBuffer.calibratedWidth,
-              calibratedBuffer.height == BGRImageBuffer.calibratedHeight else {
+        guard calibratedBuffer.isCompatibleLayout else {
             let err = OpponentCountReading(
                 count: nil,
                 confidence: 0,
                 badgeDetected: false,
-                rejectionReason: "图像未标定至2556×1179"
+                rejectionReason: "图像比例不兼容2556×1179"
             )
             return OpponentCountsResult(left: err, right: err)
         }
+        let scale = Double(calibratedBuffer.width) / Double(BGRImageBuffer.calibratedWidth)
         return OpponentCountsResult(
-            left: recognizeBadge(in: calibratedBuffer, roi: leftROI),
-            right: recognizeBadge(in: calibratedBuffer, roi: rightROI)
+            left: recognizeBadge(in: calibratedBuffer, roi: leftROI, scale: scale),
+            right: recognizeBadge(in: calibratedBuffer, roi: rightROI, scale: scale)
         )
     }
 
-    private static func recognizeBadge(in image: BGRImageBuffer, roi: IntRect) -> OpponentCountReading {
+    private static func recognizeBadge(in image: BGRImageBuffer, roi: IntRect, scale: Double = 1.0) -> OpponentCountReading {
         let crop = image.crop(x: roi.x, y: roi.y, width: roi.width, height: roi.height)
         let total = max(1, crop.width * crop.height)
 
@@ -120,8 +130,10 @@ enum OpponentCountRecognizer {
             )
         }
 
+        let minBadgeW = scaledPx(20, scale: scale)
+        let minBadgeH = scaledPx(30, scale: scale)
         let blueFrac = Double(blueCount) / Double(total)
-        guard blueFrac >= 0.42, blueMaxX > blueMinX + 20, blueMaxY > blueMinY + 30 else {
+        guard blueFrac >= 0.42, blueMaxX > blueMinX + minBadgeW, blueMaxY > blueMinY + minBadgeH else {
             return OpponentCountReading(
                 count: nil,
                 confidence: 0,
@@ -131,10 +143,14 @@ enum OpponentCountRecognizer {
         }
 
         // Trim outer badge frame to isolate the clean interior digit area.
-        let innerX = min(crop.width - 1, max(0, blueMinX + 5))
-        let innerY = min(crop.height - 1, max(0, blueMinY + 10))
-        let innerEndX = max(innerX + 1, min(crop.width, blueMaxX - 4))
-        let innerEndY = max(innerY + 1, min(crop.height, blueMaxY - 9))
+        let trimLeft = scaledPx(5, scale: scale)
+        let trimTop = scaledPx(10, scale: scale)
+        let trimRight = scaledPx(4, scale: scale)
+        let trimBottom = scaledPx(9, scale: scale)
+        let innerX = min(crop.width - 1, max(0, blueMinX + trimLeft))
+        let innerY = min(crop.height - 1, max(0, blueMinY + trimTop))
+        let innerEndX = max(innerX + 1, min(crop.width, blueMaxX - trimRight))
+        let innerEndY = max(innerY + 1, min(crop.height, blueMaxY - trimBottom))
         let iw = innerEndX - innerX
         let ih = innerEndY - innerY
         let innerCount = iw * ih
@@ -230,7 +246,12 @@ enum OpponentCountRecognizer {
 
                 let bw = maxX - minX + 1
                 let bh = maxY - minY + 1
-                if bh >= 20 && bh <= 48 && bw >= 5 && bw <= 34 && area >= 40 {
+                let minDigitH = scaledPx(20, scale: scale)
+                let maxDigitH = scaledPx(48, scale: scale)
+                let minDigitW = scaledPx(5, scale: scale)
+                let maxDigitW = scaledPx(34, scale: scale)
+                let minDigitArea = scaledArea(40, scale: scale)
+                if bh >= minDigitH && bh <= maxDigitH && bw >= minDigitW && bw <= maxDigitW && area >= minDigitArea {
                     boxes.append(DigitBoundingBox(minX: minX, minY: minY, width: bw, height: bh, area: area))
                 }
             }

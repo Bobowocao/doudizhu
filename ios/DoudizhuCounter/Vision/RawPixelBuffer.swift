@@ -44,6 +44,18 @@ struct ConnectedComponentsResult: Sendable {
     let stats: [ConnectedComponentStat]
 }
 
+struct FrameHealthMetrics: Equatable, Sendable {
+    let bottomHandAvgLuma: Int
+    let topSettlementAvgLuma: Int
+    let centerTableAvgB: Int
+    let centerTableAvgG: Int
+    let centerTableAvgR: Int
+
+    var summaryText: String {
+        "底手牌亮=\(bottomHandAvgLuma), 顶区亮=\(topSettlementAvgLuma), 桌面BGR=(\(centerTableAvgB),\(centerTableAvgG),\(centerTableAvgR))"
+    }
+}
+
 /// Packed BGR uint8 image matching OpenCV HxWx3 memory layout.
 struct BGRImageBuffer: Sendable {
     static let calibratedWidth = 2556
@@ -110,6 +122,12 @@ struct BGRImageBuffer: Sendable {
         srcHeight: Int,
         orientation: UInt32
     ) -> (x: Int, y: Int) {
+        // ReplayKit RPVideoSampleOrientationKey 物理映射（竖屏帧 886x1918 等）：
+        // - case 6 (.right): 标准横屏握持（灵动岛在左、电源键在顶 srcX=srcW-1、音量键在底 srcX=0），
+        //   相对正立已顺时针偏转 90°，需逆时针旋转 90°（270°顺时针）复原：
+        //   dstY=0 顶部取 srcX=srcWidth-1（电源键侧），dstY=upH-1 底部手牌区取 srcX=0（音量键侧）。
+        // - case 8 (.left): 反向横屏握持（灵动岛在右），需顺时针旋转 90° 复原：
+        //   dstY=0 顶部取 srcX=0，dstY=upH-1 底部取 srcX=srcWidth-1。
         switch orientation {
         case 2:
             return (srcWidth - 1 - dstX, dstY)
@@ -120,14 +138,113 @@ struct BGRImageBuffer: Sendable {
         case 5:
             return (dstY, dstX)
         case 6:
-            return (dstY, srcHeight - 1 - dstX)
+            return (srcWidth - 1 - dstY, dstX)
         case 7:
             return (srcWidth - 1 - dstY, srcHeight - 1 - dstX)
         case 8:
-            return (srcWidth - 1 - dstY, dstX)
+            return (dstY, srcHeight - 1 - dstX)
         default:
             return (dstX, dstY)
         }
+    }
+
+    /// YUV -> BGR 定点矩阵转换（cb/cr 为零中心化值 raw - 128，输出顺序严格为 [B, G, R]）。
+    @inline(__always)
+    static func yuvToBGR(
+        y: Int,
+        cb: Int,
+        cr: Int,
+        isFullRange: Bool,
+        useBT709: Bool = true
+    ) -> (b: UInt8, g: UInt8, r: UInt8) {
+        let rVal: Int
+        let gVal: Int
+        let bVal: Int
+        if isFullRange {
+            if useBT709 {
+                rVal = y + ((1613 * cr + 512) >> 10)
+                gVal = y - ((192 * cb + 479 * cr + 512) >> 10)
+                bVal = y + ((1900 * cb + 512) >> 10)
+            } else {
+                rVal = y + ((1436 * cr + 512) >> 10)
+                gVal = y - ((352 * cb + 731 * cr + 512) >> 10)
+                bVal = y + ((1815 * cb + 512) >> 10)
+            }
+        } else {
+            let ys = max(0, y - 16) * 1192
+            if useBT709 {
+                rVal = (ys + 1836 * cr + 512) >> 10
+                gVal = (ys - 218 * cb - 546 * cr + 512) >> 10
+                bVal = (ys + 2163 * cb + 512) >> 10
+            } else {
+                rVal = (ys + 1634 * cr + 512) >> 10
+                gVal = (ys - 401 * cb - 832 * cr + 512) >> 10
+                bVal = (ys + 2066 * cb + 512) >> 10
+            }
+        }
+        return (
+            b: UInt8(max(0, min(255, bVal))),
+            g: UInt8(max(0, min(255, gVal))),
+            r: UInt8(max(0, min(255, rVal)))
+        )
+    }
+
+    func computeHealthMetrics(
+        handRect: IntRect,
+        topRect: IntRect,
+        tableCenterRect: IntRect? = nil,
+        strideStep: Int = 8
+    ) -> FrameHealthMetrics {
+        let step = max(1, strideStep)
+        func avgRGB(_ rect: IntRect) -> (luma: Int, b: Int, g: Int, r: Int) {
+            let x0 = max(0, min(width - 1, rect.x))
+            let y0 = max(0, min(height - 1, rect.y))
+            let x1 = max(x0 + 1, min(width, rect.x + rect.width))
+            let y1 = max(y0 + 1, min(height, rect.y + rect.height))
+            var sumB = 0
+            var sumG = 0
+            var sumR = 0
+            var sumLuma = 0
+            var count = 0
+            for py in stride(from: y0, to: y1, by: step) {
+                let rowOff = py * width
+                for px in stride(from: x0, to: x1, by: step) {
+                    let p = (rowOff + px) * 3
+                    let b = Int(bytes[p])
+                    let g = Int(bytes[p + 1])
+                    let r = Int(bytes[p + 2])
+                    sumB += b
+                    sumG += g
+                    sumR += r
+                    sumLuma += (b * 114 + g * 587 + r * 299 + 500) / 1000
+                    count += 1
+                }
+            }
+            guard count > 0 else { return (0, 0, 0, 0) }
+            return (
+                luma: (sumLuma + count / 2) / count,
+                b: (sumB + count / 2) / count,
+                g: (sumG + count / 2) / count,
+                r: (sumR + count / 2) / count
+            )
+        }
+
+        let defaultCenter = IntRect(
+            x: Int((Double(width) * 0.35).rounded()),
+            y: Int((Double(height) * 0.24).rounded()),
+            width: max(1, Int((Double(width) * 0.30).rounded())),
+            height: max(1, Int((Double(height) * 0.24).rounded()))
+        )
+        let handStats = avgRGB(handRect)
+        let topStats = avgRGB(topRect)
+        let centerStats = avgRGB(tableCenterRect ?? defaultCenter)
+        return FrameHealthMetrics(
+            bottomHandAvgLuma: handStats.luma,
+            topSettlementAvgLuma: topStats.luma,
+            centerTableAvgB: centerStats.b,
+            centerTableAvgG: centerStats.g,
+            centerTableAvgR: centerStats.r
+        )
     }
 
     func rotated(orientation: UInt32) -> BGRImageBuffer {
@@ -589,7 +706,37 @@ struct BGRImageBuffer: Sendable {
     #endif
 
     #if canImport(CoreVideo)
-    /// Broadcast Extension 专用：支持按 `RPVideoSampleOrientationKey` 融合旋转、格式转换（32BGRA / 420v / 420f）并单次分配直出 `2556×1179` 校准缓冲，避开 50MB 内存上限。
+    private struct BilinearAxisSample {
+        let i0: Int
+        let i1: Int
+        let w256: Int
+        let nearest: Int
+    }
+
+    private static func makeBilinearAxisSamples(srcSize: Int, dstSize: Int) -> [BilinearAxisSample] {
+        var table: [BilinearAxisSample] = []
+        table.reserveCapacity(dstSize)
+        if srcSize == dstSize {
+            for i in 0..<dstSize {
+                table.append(BilinearAxisSample(i0: i, i1: i, w256: 0, nearest: i))
+            }
+            return table
+        }
+        let scale = Double(srcSize) / Double(dstSize)
+        let maxSrc = srcSize - 1
+        for i in 0..<dstSize {
+            let exact = (Double(i) + 0.5) * scale - 0.5
+            let clamped = max(0.0, min(Double(maxSrc), exact))
+            let i0 = Int(floor(clamped))
+            let i1 = min(maxSrc, i0 + 1)
+            let w256 = max(0, min(256, Int(((clamped - Double(i0)) * 256.0).rounded())))
+            let nearest = max(0, min(maxSrc, Int(clamped.rounded())))
+            table.append(BilinearAxisSample(i0: i0, i1: i1, w256: w256, nearest: nearest))
+        }
+        return table
+    }
+
+    /// Broadcast Extension 专用：支持按 `RPVideoSampleOrientationKey` 融合旋转、单遍双线性缩放与色彩转换（32BGRA / 420v / 420f），避开 50MB 内存上限。
     static func from(
         pixelBuffer: CVPixelBuffer,
         orientation: UInt32 = 1,
@@ -607,31 +754,14 @@ struct BGRImageBuffer: Sendable {
 
         let outW = scaleToCalibrated ? calibratedWidth : upW
         let outH = scaleToCalibrated ? calibratedHeight : upH
+        let isExactSize = (outW == upW && outH == upH)
         let fmt = CVPixelBufferGetPixelFormatType(pixelBuffer)
 
         CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
 
-        var uprightXMap = [Int](repeating: 0, count: outW)
-        var uprightYMap = [Int](repeating: 0, count: outH)
-        if outW == upW {
-            for x in 0..<outW { uprightXMap[x] = x }
-        } else {
-            let sxScale = Double(upW) / Double(outW)
-            for x in 0..<outW {
-                let mapped = Int(((Double(x) + 0.5) * sxScale - 0.5).rounded())
-                uprightXMap[x] = max(0, min(upW - 1, mapped))
-            }
-        }
-        if outH == upH {
-            for y in 0..<outH { uprightYMap[y] = y }
-        } else {
-            let syScale = Double(upH) / Double(outH)
-            for y in 0..<outH {
-                let mapped = Int(((Double(y) + 0.5) * syScale - 0.5).rounded())
-                uprightYMap[y] = max(0, min(upH - 1, mapped))
-            }
-        }
+        let xSamples = makeBilinearAxisSamples(srcSize: upW, dstSize: outW)
+        let ySamples = makeBilinearAxisSamples(srcSize: upH, dstSize: outH)
 
         if fmt == kCVPixelFormatType_32BGRA {
             guard let base = CVPixelBufferGetBaseAddress(pixelBuffer) else { return nil }
@@ -639,23 +769,58 @@ struct BGRImageBuffer: Sendable {
             let srcPtr = base.assumingMemoryBound(to: UInt8.self)
             var bgr = [UInt8](repeating: 0, count: outW * outH * 3)
             bgr.withUnsafeMutableBufferPointer { dstPtr in
-                for oy in 0..<outH {
-                    let uy = uprightYMap[oy]
-                    let dstRow = oy * outW * 3
-                    for ox in 0..<outW {
-                        let ux = uprightXMap[ox]
-                        let (sx, sy) = mapUprightCoordinate(
-                            dstX: ux,
-                            dstY: uy,
-                            srcWidth: srcW,
-                            srcHeight: srcH,
-                            orientation: orientation
-                        )
-                        let s = sy * bytesPerRow + sx * 4
-                        let d = dstRow + ox * 3
-                        dstPtr[d] = srcPtr[s]
-                        dstPtr[d + 1] = srcPtr[s + 1]
-                        dstPtr[d + 2] = srcPtr[s + 2]
+                if isExactSize {
+                    for oy in 0..<outH {
+                        let dstRow = oy * outW * 3
+                        for ox in 0..<outW {
+                            let (sx, sy) = mapUprightCoordinate(
+                                dstX: ox,
+                                dstY: oy,
+                                srcWidth: srcW,
+                                srcHeight: srcH,
+                                orientation: orientation
+                            )
+                            let s = sy * bytesPerRow + sx * 4
+                            let d = dstRow + ox * 3
+                            dstPtr[d] = srcPtr[s]
+                            dstPtr[d + 1] = srcPtr[s + 1]
+                            dstPtr[d + 2] = srcPtr[s + 2]
+                        }
+                    }
+                } else {
+                    for oy in 0..<outH {
+                        let ys = ySamples[oy]
+                        let wy = ys.w256
+                        let invWy = 256 - wy
+                        let dstRow = oy * outW * 3
+                        for ox in 0..<outW {
+                            let xs = xSamples[ox]
+                            let wx = xs.w256
+                            let invWx = 256 - wx
+                            let w00 = invWx * invWy
+                            let w10 = wx * invWy
+                            let w01 = invWx * wy
+                            let w11 = wx * wy
+
+                            let (sx00, sy00) = mapUprightCoordinate(dstX: xs.i0, dstY: ys.i0, srcWidth: srcW, srcHeight: srcH, orientation: orientation)
+                            let (sx10, sy10) = mapUprightCoordinate(dstX: xs.i1, dstY: ys.i0, srcWidth: srcW, srcHeight: srcH, orientation: orientation)
+                            let (sx01, sy01) = mapUprightCoordinate(dstX: xs.i0, dstY: ys.i1, srcWidth: srcW, srcHeight: srcH, orientation: orientation)
+                            let (sx11, sy11) = mapUprightCoordinate(dstX: xs.i1, dstY: ys.i1, srcWidth: srcW, srcHeight: srcH, orientation: orientation)
+
+                            let p00 = sy00 * bytesPerRow + sx00 * 4
+                            let p10 = sy10 * bytesPerRow + sx10 * 4
+                            let p01 = sy01 * bytesPerRow + sx01 * 4
+                            let p11 = sy11 * bytesPerRow + sx11 * 4
+
+                            let bVal = (Int(srcPtr[p00]) * w00 + Int(srcPtr[p10]) * w10 + Int(srcPtr[p01]) * w01 + Int(srcPtr[p11]) * w11 + 32768) >> 16
+                            let gVal = (Int(srcPtr[p00 + 1]) * w00 + Int(srcPtr[p10 + 1]) * w10 + Int(srcPtr[p01 + 1]) * w01 + Int(srcPtr[p11 + 1]) * w11 + 32768) >> 16
+                            let rVal = (Int(srcPtr[p00 + 2]) * w00 + Int(srcPtr[p10 + 2]) * w10 + Int(srcPtr[p01 + 2]) * w01 + Int(srcPtr[p11 + 2]) * w11 + 32768) >> 16
+
+                            let d = dstRow + ox * 3
+                            dstPtr[d] = UInt8(bVal)
+                            dstPtr[d + 1] = UInt8(gVal)
+                            dstPtr[d + 2] = UInt8(rVal)
+                        }
                     }
                 }
             }
@@ -673,45 +838,85 @@ struct BGRImageBuffer: Sendable {
             let yPtr = yBase.assumingMemoryBound(to: UInt8.self)
             let uvPtr = uvBase.assumingMemoryBound(to: UInt8.self)
             let isFullRange = (fmt == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)
+            let matrixAttachment = CVBufferCopyAttachment(pixelBuffer, kCVImageBufferYCbCrMatrixKey, nil)?.takeRetainedValue() as? String
+            let useBT709: Bool = {
+                if let matrixName = matrixAttachment {
+                    if matrixName == (kCVImageBufferYCbCrMatrix_ITU_R_601_4 as String) {
+                        return false
+                    }
+                    if matrixName == (kCVImageBufferYCbCrMatrix_ITU_R_709_2 as String) {
+                        return true
+                    }
+                }
+                return max(srcW, srcH) >= 1280
+            }()
 
             var bgr = [UInt8](repeating: 0, count: outW * outH * 3)
             bgr.withUnsafeMutableBufferPointer { dstPtr in
-                for oy in 0..<outH {
-                    let uy = uprightYMap[oy]
-                    let dstRow = oy * outW * 3
-                    for ox in 0..<outW {
-                        let ux = uprightXMap[ox]
-                        let (sx, sy) = mapUprightCoordinate(
-                            dstX: ux,
-                            dstY: uy,
-                            srcWidth: srcW,
-                            srcHeight: srcH,
-                            orientation: orientation
-                        )
-                        let rawY = Int(yPtr[sy * yStride + sx])
-                        let uvY = min(max(0, uvHeight - 1), sy >> 1)
-                        let uvXPair = min(max(0, uvWidth - 1), sx >> 1)
-                        let uvOffset = uvY * uvStride + uvXPair * 2
-                        let cb = Int(uvPtr[uvOffset]) - 128
-                        let cr = Int(uvPtr[uvOffset + 1]) - 128
+                if isExactSize {
+                    for oy in 0..<outH {
+                        let dstRow = oy * outW * 3
+                        for ox in 0..<outW {
+                            let (sx, sy) = mapUprightCoordinate(
+                                dstX: ox,
+                                dstY: oy,
+                                srcWidth: srcW,
+                                srcHeight: srcH,
+                                orientation: orientation
+                            )
+                            let rawY = Int(yPtr[sy * yStride + sx])
+                            let uvY = min(max(0, uvHeight - 1), sy >> 1)
+                            let uvXPair = min(max(0, uvWidth - 1), sx >> 1)
+                            let uvOffset = uvY * uvStride + uvXPair * 2
+                            let cb = Int(uvPtr[uvOffset]) - 128
+                            let cr = Int(uvPtr[uvOffset + 1]) - 128
 
-                        let rVal: Int
-                        let gVal: Int
-                        let bVal: Int
-                        if isFullRange {
-                            rVal = rawY + ((1436 * cr) >> 10)
-                            gVal = rawY - ((352 * cb + 731 * cr) >> 10)
-                            bVal = rawY + ((1815 * cb) >> 10)
-                        } else {
-                            let c = max(0, rawY - 16) * 298
-                            rVal = (c + 409 * cr + 128) >> 8
-                            gVal = (c - 100 * cb - 208 * cr + 128) >> 8
-                            bVal = (c + 516 * cb + 128) >> 8
+                            let px = yuvToBGR(y: rawY, cb: cb, cr: cr, isFullRange: isFullRange, useBT709: useBT709)
+                            let d = dstRow + ox * 3
+                            dstPtr[d] = px.b
+                            dstPtr[d + 1] = px.g
+                            dstPtr[d + 2] = px.r
                         }
-                        let d = dstRow + ox * 3
-                        dstPtr[d] = UInt8(max(0, min(255, bVal)))
-                        dstPtr[d + 1] = UInt8(max(0, min(255, gVal)))
-                        dstPtr[d + 2] = UInt8(max(0, min(255, rVal)))
+                    }
+                } else {
+                    for oy in 0..<outH {
+                        let ys = ySamples[oy]
+                        let wy = ys.w256
+                        let invWy = 256 - wy
+                        let dstRow = oy * outW * 3
+                        for ox in 0..<outW {
+                            let xs = xSamples[ox]
+                            let wx = xs.w256
+                            let invWx = 256 - wx
+                            let w00 = invWx * invWy
+                            let w10 = wx * invWy
+                            let w01 = invWx * wy
+                            let w11 = wx * wy
+
+                            let (sx00, sy00) = mapUprightCoordinate(dstX: xs.i0, dstY: ys.i0, srcWidth: srcW, srcHeight: srcH, orientation: orientation)
+                            let (sx10, sy10) = mapUprightCoordinate(dstX: xs.i1, dstY: ys.i0, srcWidth: srcW, srcHeight: srcH, orientation: orientation)
+                            let (sx01, sy01) = mapUprightCoordinate(dstX: xs.i0, dstY: ys.i1, srcWidth: srcW, srcHeight: srcH, orientation: orientation)
+                            let (sx11, sy11) = mapUprightCoordinate(dstX: xs.i1, dstY: ys.i1, srcWidth: srcW, srcHeight: srcH, orientation: orientation)
+
+                            let y00 = Int(yPtr[sy00 * yStride + sx00])
+                            let y10 = Int(yPtr[sy10 * yStride + sx10])
+                            let y01 = Int(yPtr[sy01 * yStride + sx01])
+                            let y11 = Int(yPtr[sy11 * yStride + sx11])
+                            let interpY = (y00 * w00 + y10 * w10 + y01 * w01 + y11 * w11 + 32768) >> 16
+
+                            let (ux, uy) = mapUprightCoordinate(dstX: xs.nearest, dstY: ys.nearest, srcWidth: srcW, srcHeight: srcH, orientation: orientation)
+                            let uvY = min(max(0, uvHeight - 1), uy >> 1)
+                            let uvXPair = min(max(0, uvWidth - 1), ux >> 1)
+                            let uvOffset = uvY * uvStride + uvXPair * 2
+                            let cb = Int(uvPtr[uvOffset]) - 128
+                            let cr = Int(uvPtr[uvOffset + 1]) - 128
+
+                            let px = yuvToBGR(y: interpY, cb: cb, cr: cr, isFullRange: isFullRange, useBT709: useBT709)
+                            let d = dstRow + ox * 3
+                            dstPtr[d] = px.b
+                            dstPtr[d + 1] = px.g
+                            dstPtr[d + 2] = px.r
+                        }
                     }
                 }
             }

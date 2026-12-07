@@ -1,6 +1,6 @@
 //
 // SharedBroadcastBridge.swift
-// DoudizhuCounterCore (v2.1.4 - Darwin 探针 + 底层 POSIX BSD UDP Socket 127.0.0.1:18999 主通道 + App Group 备用)
+// DoudizhuCounterCore (v2.1.5 - Darwin 探针 + 底层 POSIX BSD UDP Socket 127.0.0.1:18999 主通道 + App Group 备用)
 //
 import Foundation
 #if canImport(Darwin)
@@ -17,7 +17,7 @@ struct BroadcastSessionConfig: Codable, Equatable, Sendable {
         variant: GameVariant = .doudizhu,
         platform: PlatformPreset = .weileLegacyApp,
         isActive: Bool = false,
-        targetFPS: Double = 3.5
+        targetFPS: Double = 2.0
     ) {
         self.variant = variant
         self.platform = platform

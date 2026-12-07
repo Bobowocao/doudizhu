@@ -155,7 +155,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             cachedConfig = groupCfg
         }
         let activeConfig = cachedConfig
-        let clampedFPS = min(4.0, max(2.0, activeConfig.targetFPS))
+        let clampedFPS = min(4.0, max(1.0, activeConfig.targetFPS))
         let minInterval = 1.0 / clampedFPS
         if isProcessingFrame || (hbSeq > 1 && (now - lastProcessedTime) < minInterval) {
             stateLock.unlock()
@@ -243,6 +243,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
             }
 
             do {
+                let health = rawBGR.computeHealthMetrics(
+                    handRect: roiProfile.resolvedHandRect(width: rawBGR.width, height: rawBGR.height),
+                    topRect: roiProfile.resolvedSettlementRect(width: rawBGR.width, height: rawBGR.height)
+                )
                 let report = try activeRecognizer.buildReport(
                     from: rawBGR,
                     sourceLabel: "ReplayKit扩展",
@@ -259,7 +263,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 let handCount = report.confirmedHandCards.count
                 let leftStr = report.leftRemainingCount.map(String.init) ?? "-"
                 let rightStr = report.rightRemainingCount.map(String.init) ?? "-"
-                let resultSummary = "识图完成(\(String(format: "%.1f", report.processingTimeMs))ms): 手牌\(handCount)张, 桌面[\(report.tableStatus):\(report.tableCards.count)张], 左\(leftStr)/右\(rightStr)"
+                let resultSummary = "识图完成(\(String(format: "%.1f", report.processingTimeMs))ms): 手牌\(handCount)张, 桌面[\(report.tableStatus):\(report.tableCards.count)张], 左\(leftStr)/右\(rightStr) | \(health.summaryText)"
 
                 let payload = BroadcastRecognitionPayload.from(
                     report: report,
