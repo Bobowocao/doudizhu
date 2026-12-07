@@ -346,7 +346,7 @@ final class V201CleanupAuditTests: XCTestCase {
             let bias = isAirplane ? 0.99 : (isDS ? 0.35 : 0.45)
             return DouZeroCandidateScore(move: cand, rankScore: bias, displayWinProbability: bias, usedFallbackBaseline: false, engineLabel: "stub")
         }
-        let resR9 = try XCTUnwrap(solver.solve(snapshot: snapR9, targetToBeat: nil, candidates: candsR9, neuralScores: scoresR9))
+        let resR9 = try XCTUnwrap(solver.solve(snapshot: snapR9, targetToBeat: nil, candidates: candsR9, neuralScores: scoresR9, timeBudgetMs: 1200.0))
         let allR9 = [resR9.chosen] + resR9.alternatives
         for idx in 0..<(allR9.count - 1) {
             XCTAssertGreaterThanOrEqual(
@@ -386,6 +386,7 @@ final class V201CleanupAuditTests: XCTestCase {
             targetToBeat: target5,
             candidates: candsR2Bomb,
             neuralScores: scoresR2Bomb,
+            timeBudgetMs: 1200.0,
             bypassMidGameGuard: true
         ))
         let allR2Bomb = [resR2Bomb.chosen] + resR2Bomb.alternatives
@@ -408,7 +409,7 @@ final class V201CleanupAuditTests: XCTestCase {
         )
         let candsR2Free = LegalMoveGenerator.generate(handCounts: snapR2Free.selfHand, targetToBeat: nil)
         let scoresR2Free = candsR2Free.map { DouZeroCandidateScore(move: $0, rankScore: 0.5, displayWinProbability: 0.5, usedFallbackBaseline: false, engineLabel: "stub") }
-        let resR2Free = try XCTUnwrap(solver.solve(snapshot: snapR2Free, targetToBeat: nil, candidates: candsR2Free, neuralScores: scoresR2Free))
+        let resR2Free = try XCTUnwrap(solver.solve(snapshot: snapR2Free, targetToBeat: nil, candidates: candsR2Free, neuralScores: scoresR2Free, timeBudgetMs: 1200.0))
         let allR2Free = [resR2Free.chosen] + resR2Free.alternatives
         if let pairKIdx = allR2Free.firstIndex(where: { $0.move.cards == [.king, .king] }),
            let singleQIdx = allR2Free.firstIndex(where: { $0.move.cards == [.queen] }) {
