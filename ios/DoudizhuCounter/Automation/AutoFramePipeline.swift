@@ -198,6 +198,7 @@ final class AutoFramePipeline: ObservableObject {
 
     let pureCounter = PureCardCounterEngine()
     private let broadcastBridge = SharedBroadcastBridge()
+    var onBroadcastConfigChanged: ((BroadcastSessionConfig) -> Void)?
 
     var decisionEngine: DouZeroDecisionEngine = DouZeroDecisionEngine()
     var voiceAdvisor: VoiceAdvisorEngine = VoiceAdvisorEngine.shared
@@ -4058,15 +4059,19 @@ final class AutoFramePipeline: ObservableObject {
         voiceAdvisor.setSpeakerMuteLockEnabled(enabled)
     }
 
-    func syncBroadcastConfig(isActive: Bool, targetFPS: Double = 3.5) {
-        broadcastBridge.writeConfig(
-            BroadcastSessionConfig(
-                variant: gameVariant,
-                platform: platformPreset,
-                isActive: isActive,
-                targetFPS: targetFPS
-            )
+    func currentBroadcastSessionConfig(isActive: Bool = false, targetFPS: Double = 3.5) -> BroadcastSessionConfig {
+        BroadcastSessionConfig(
+            variant: gameVariant,
+            platform: platformPreset,
+            isActive: isActive,
+            targetFPS: targetFPS
         )
+    }
+
+    func syncBroadcastConfig(isActive: Bool, targetFPS: Double = 3.5) {
+        let cfg = currentBroadcastSessionConfig(isActive: isActive, targetFPS: targetFPS)
+        broadcastBridge.writeConfig(cfg)
+        onBroadcastConfigChanged?(cfg)
     }
 
     func triggerNewRoundHapticIfNeeded() {

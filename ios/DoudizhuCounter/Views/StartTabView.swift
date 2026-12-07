@@ -59,7 +59,21 @@ private struct BroadcastPickerOverlayView: UIViewRepresentable {
 #endif
 
 struct StartTabView: View {
-    static let broadcastExtensionBundleId = "com.doudizhucounter.alpha.BroadcastUpload"
+    static var resolvedBroadcastExtensionBundleId: String {
+        if let pluginsURL = Bundle.main.builtInPlugInsURL,
+           let items = try? FileManager.default.contentsOfDirectory(at: pluginsURL, includingPropertiesForKeys: nil) {
+            for item in items where item.pathExtension == "appex" {
+                if let bundle = Bundle(url: item),
+                   let extDict = bundle.infoDictionary?["NSExtension"] as? [String: Any],
+                   let pointId = extDict["NSExtensionPointIdentifier"] as? String,
+                   pointId == "com.apple.broadcast-services-upload",
+                   let resolvedId = bundle.bundleIdentifier {
+                    return resolvedId
+                }
+            }
+        }
+        return (Bundle.main.bundleIdentifier ?? "com.doudizhucounter.alpha") + ".BroadcastUpload"
+    }
 
     @ObservedObject var tracker: GameTrackerState
     @ObservedObject var pipeline: AutoFramePipeline
@@ -518,11 +532,12 @@ struct StartTabView: View {
             )
 
             #if canImport(ReplayKit)
-            BroadcastPickerOverlayView(preferredExtensionBundleId: Self.broadcastExtensionBundleId) {
+            BroadcastPickerOverlayView(preferredExtensionBundleId: Self.resolvedBroadcastExtensionBundleId) {
                 let impact = UIImpactFeedbackGenerator(style: .medium)
                 impact.impactOccurred()
                 pipeline.setPaused(false)
                 inputManager.resetBroadcastSessionCursor()
+                inputManager.startLoopbackReceiverIfNeeded()
                 pipeline.syncBroadcastConfig(isActive: true)
                 startPiPOnly()
             }

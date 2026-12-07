@@ -332,7 +332,7 @@ def verify_ipa_package(path: str | Path) -> dict[str, Any]:
             else f"missing={wp_missing}, invalid={wp_invalid}, manifest={wp_manifest_ok}",
         )
 
-        # Verify ReplayKit BroadcastUploadExtension (.appex), lightweight vision isolation, and shared App Group
+        # Verify ReplayKit BroadcastUploadExtension (.appex), lightweight vision isolation, and loopback ATS networking (App Group optional for free Apple ID signing)
         ext_prefix = f"{app_prefix}PlugIns/BroadcastUploadExtension.appex/" if app_prefix else ""
         ext_info_path = f"{ext_prefix}Info.plist"
         ext_exists = bool(ext_prefix) and (ext_info_path in names)
@@ -345,6 +345,13 @@ def verify_ipa_package(path: str | Path) -> dict[str, Any]:
         ext_heavy_models: list[str] = []
         main_app_group = str(plist_data.get("AppGroupIdentifier") or "").strip() if isinstance(plist_data, dict) else ""
         ext_app_group = ""
+
+        def _has_local_networking(pl: dict) -> bool:
+            ats = pl.get("NSAppTransportSecurity")
+            return isinstance(ats, dict) and bool(ats.get("NSAllowsLocalNetworking"))
+
+        main_local_net_ok = isinstance(plist_data, dict) and _has_local_networking(plist_data)
+        ext_local_net_ok = False
 
         if ext_exists:
             try:
@@ -360,6 +367,7 @@ def verify_ipa_package(path: str | Path) -> dict[str, Any]:
                         ext_point_ok = ns_ext.get("NSExtensionPointIdentifier") == "com.apple.broadcast-services-upload"
                         ext_process_mode_ok = ns_ext.get("RPBroadcastProcessMode") == "RPBroadcastProcessModeSampleBuffer"
                     ext_app_group = str(ext_plist.get("AppGroupIdentifier") or "").strip()
+                    ext_local_net_ok = _has_local_networking(ext_plist)
             except Exception:
                 ext_plist = {}
 
@@ -372,8 +380,7 @@ def verify_ipa_package(path: str | Path) -> dict[str, Any]:
                 and (".mlmodelc" in n or "douzero_wp_" in n)
             ]
 
-        app_group_expected = "group.com.doudizhucounter.shared"
-        app_group_ok = (main_app_group == app_group_expected) and (ext_app_group == app_group_expected)
+        loopback_ats_ok = main_local_net_ok and ext_local_net_ok
         ext_all_ok = (
             ext_exists
             and ext_macho_ok
@@ -381,16 +388,17 @@ def verify_ipa_package(path: str | Path) -> dict[str, Any]:
             and ext_process_mode_ok
             and ext_tpl_ok
             and (len(ext_heavy_models) == 0)
-            and app_group_ok
+            and loopback_ats_ok
         )
         add_check(
-            "broadcast_extension_and_app_group",
-            "ReplayKit 录屏扩展与轻量视觉隔离及 App Group 一致性",
+            "broadcast_extension_and_loopback",
+            "ReplayKit 录屏扩展与轻量视觉隔离及 127.0.0.1 本地回环放行（兼容免费签名）",
             ext_all_ok,
             (
                 f"ext_exists={ext_exists}, macho={ext_macho_ok}, point={ext_point_ok}, "
                 f"sample_mode={ext_process_mode_ok}, tpl_bin={ext_tpl_ok}, "
-                f"heavy_models={len(ext_heavy_models)}, app_group={main_app_group or '-'}/{ext_app_group or '-'}"
+                f"heavy_models={len(ext_heavy_models)}, local_net={main_local_net_ok}/{ext_local_net_ok}, "
+                f"app_group_fallback={main_app_group or '-'}/{ext_app_group or '-'}"
             ),
         )
 

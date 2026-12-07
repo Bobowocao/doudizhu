@@ -1,8 +1,11 @@
 //
 // SharedBroadcastBridge.swift
-// DoudizhuCounterCore (v2.1.0 - ReplayKit Broadcast Extension <-> 主 App 轻量 App Group 通信桥)
+// DoudizhuCounterCore (v2.1.1 - 本地回环 127.0.0.1 主通道 + App Group 备用跨进程通信桥)
 //
 import Foundation
+#if canImport(Network)
+import Network
+#endif
 
 struct BroadcastSessionConfig: Codable, Equatable, Sendable {
     var variant: GameVariant
@@ -23,6 +26,46 @@ struct BroadcastSessionConfig: Codable, Equatable, Sendable {
     }
 }
 
+struct BroadcastHeartbeat: Codable, Equatable, Sendable {
+    let sessionId: String
+    let frameHeartbeat: Int
+    let timestampEpoch: Double
+    let rawWidth: Int
+    let rawHeight: Int
+    let uprightWidth: Int
+    let uprightHeight: Int
+    let orientationRaw: UInt32
+    let pixelFormatFourCC: String
+    let skipReason: String?
+    let isBroadcastActive: Bool
+
+    init(
+        sessionId: String,
+        frameHeartbeat: Int,
+        timestampEpoch: Double = Date().timeIntervalSince1970,
+        rawWidth: Int,
+        rawHeight: Int,
+        uprightWidth: Int,
+        uprightHeight: Int,
+        orientationRaw: UInt32,
+        pixelFormatFourCC: String,
+        skipReason: String? = nil,
+        isBroadcastActive: Bool = true
+    ) {
+        self.sessionId = sessionId
+        self.frameHeartbeat = frameHeartbeat
+        self.timestampEpoch = timestampEpoch
+        self.rawWidth = rawWidth
+        self.rawHeight = rawHeight
+        self.uprightWidth = uprightWidth
+        self.uprightHeight = uprightHeight
+        self.orientationRaw = orientationRaw
+        self.pixelFormatFourCC = pixelFormatFourCC
+        self.skipReason = skipReason
+        self.isBroadcastActive = isBroadcastActive
+    }
+}
+
 struct BroadcastSeatPlayPayload: Codable, Equatable, Sendable {
     let seatRaw: String
     let status: String
@@ -33,6 +76,7 @@ struct BroadcastSeatPlayPayload: Codable, Equatable, Sendable {
 
 struct BroadcastRecognitionPayload: Codable, Equatable, Sendable {
     let seq: Int
+    let sessionId: String
     let timestampEpoch: Double
     let variantRaw: String
     let platformRaw: String
@@ -47,15 +91,71 @@ struct BroadcastRecognitionPayload: Codable, Equatable, Sendable {
     let imageWidth: Int
     let imageHeight: Int
     let visionElapsedMs: Double
+    let landlordHatResult: LandlordHatDetectionResult?
+    let isBiddingOrDoublingStage: Bool
+    let isSelfActionTurnVisible: Bool
+    let isFreeLeadTurn: Bool
+    let isCannotBeatVisible: Bool
+    let biddingUIMode: BiddingUIMode
+
+    init(
+        seq: Int,
+        sessionId: String = "",
+        timestampEpoch: Double,
+        variantRaw: String,
+        platformRaw: String,
+        handRankRawValues: [String?],
+        tableStatus: String,
+        tableCardsRaw: [String],
+        tableFingerprint: String?,
+        tablePlays: [BroadcastSeatPlayPayload],
+        leftRemainingCount: Int?,
+        rightRemainingCount: Int?,
+        publicKittyRaw: [String],
+        imageWidth: Int,
+        imageHeight: Int,
+        visionElapsedMs: Double,
+        landlordHatResult: LandlordHatDetectionResult? = nil,
+        isBiddingOrDoublingStage: Bool = false,
+        isSelfActionTurnVisible: Bool = false,
+        isFreeLeadTurn: Bool = false,
+        isCannotBeatVisible: Bool = false,
+        biddingUIMode: BiddingUIMode = .waitingPreview
+    ) {
+        self.seq = seq
+        self.sessionId = sessionId
+        self.timestampEpoch = timestampEpoch
+        self.variantRaw = variantRaw
+        self.platformRaw = platformRaw
+        self.handRankRawValues = handRankRawValues
+        self.tableStatus = tableStatus
+        self.tableCardsRaw = tableCardsRaw
+        self.tableFingerprint = tableFingerprint
+        self.tablePlays = tablePlays
+        self.leftRemainingCount = leftRemainingCount
+        self.rightRemainingCount = rightRemainingCount
+        self.publicKittyRaw = publicKittyRaw
+        self.imageWidth = imageWidth
+        self.imageHeight = imageHeight
+        self.visionElapsedMs = visionElapsedMs
+        self.landlordHatResult = landlordHatResult
+        self.isBiddingOrDoublingStage = isBiddingOrDoublingStage
+        self.isSelfActionTurnVisible = isSelfActionTurnVisible
+        self.isFreeLeadTurn = isFreeLeadTurn
+        self.isCannotBeatVisible = isCannotBeatVisible
+        self.biddingUIMode = biddingUIMode
+    }
 
     static func from(
         report: ScreenshotRecognitionReport,
         seq: Int,
+        sessionId: String = "",
         variant: GameVariant,
         platform: PlatformPreset
     ) -> BroadcastRecognitionPayload {
         BroadcastRecognitionPayload(
             seq: seq,
+            sessionId: sessionId,
             timestampEpoch: report.recognizedAt.timeIntervalSince1970,
             variantRaw: variant.rawValue,
             platformRaw: platform.rawValue,
@@ -77,7 +177,13 @@ struct BroadcastRecognitionPayload: Codable, Equatable, Sendable {
             publicKittyRaw: report.publicKittyDetected.map(\.rawValue),
             imageWidth: report.imageWidth,
             imageHeight: report.imageHeight,
-            visionElapsedMs: report.processingTimeMs
+            visionElapsedMs: report.processingTimeMs,
+            landlordHatResult: report.landlordHatResult,
+            isBiddingOrDoublingStage: report.isBiddingOrDoublingStage,
+            isSelfActionTurnVisible: report.isSelfActionTurnVisible,
+            isFreeLeadTurn: report.isFreeLeadTurn,
+            isCannotBeatVisible: report.isCannotBeatVisible,
+            biddingUIMode: report.biddingUIMode
         )
     }
 
@@ -86,6 +192,21 @@ struct BroadcastRecognitionPayload: Codable, Equatable, Sendable {
         let handRanks: [CardRank?] = handRankRawValues.map { raw in
             guard let raw else { return nil }
             return CardRank(rawValue: raw)
+        }
+        let readings: [RecognizedCardReading] = handRanks.enumerated().map { idx, rank in
+            RecognizedCardReading(
+                id: UUID(),
+                rank: rank,
+                count: 1,
+                box: IntRect(x: 100 + idx * 80, y: 740, width: 60, height: 90),
+                confidence: rank != nil ? 0.95 : 0.25,
+                margin: rank != nil ? 0.25 : 0.0,
+                gameRegion: .hand,
+                sourceLabel: "ReplayKit录屏#\(seq)",
+                recognizedAt: recognizedAt,
+                status: rank != nil ? .confirmed : .failed,
+                anomalyNote: nil
+            )
         }
         let tableCards: [CardRank] = tableCardsRaw.compactMap { CardRank(rawValue: $0) }
         let seatPlays: [TableSeatPlay] = tablePlays.compactMap { item in
@@ -97,15 +218,15 @@ struct BroadcastRecognitionPayload: Codable, Equatable, Sendable {
                 cards: cards,
                 box: item.box,
                 fingerprint: item.fingerprint,
-                minConfidence: nil,
-                minMargin: nil,
+                minConfidence: 0.95,
+                minMargin: 0.25,
                 isCoreMLRescued: false
             )
         }
         let kitty = publicKittyRaw.compactMap { CardRank(rawValue: $0) }
         return ScreenshotRecognitionReport(
-            engineVersion: "broadcast-ext-template-v2.1.0",
-            readings: [],
+            engineVersion: "broadcast-ext-template-v2.1.1",
+            readings: readings,
             handRanks: handRanks,
             tableStatus: tableStatus,
             tableCards: tableCards,
@@ -123,56 +244,105 @@ struct BroadcastRecognitionPayload: Codable, Equatable, Sendable {
             recognizedAt: recognizedAt,
             processingTimeMs: visionElapsedMs,
             anomalyState: nil,
-            visionSourceTag: "[Vision:ExtTemplate]"
+            landlordHatResult: landlordHatResult,
+            isBiddingOrDoublingStage: isBiddingOrDoublingStage,
+            isSelfActionTurnVisible: isSelfActionTurnVisible,
+            isFreeLeadTurn: isFreeLeadTurn,
+            isCannotBeatVisible: isCannotBeatVisible,
+            biddingUIMode: biddingUIMode,
+            visionSourceTag: "[Vision:ExtLoopback]"
         )
     }
+}
+
+struct BroadcastWireEnvelope: Codable, Equatable, Sendable {
+    let heartbeat: BroadcastHeartbeat
+    let payload: BroadcastRecognitionPayload?
 }
 
 final class SharedBroadcastBridge: @unchecked Sendable {
     static let appGroupIdentifier = "group.com.doudizhucounter.shared"
     static let darwinNotificationName = "com.doudizhucounter.shared.broadcastFrameReady"
+    static let defaultLoopbackPort: UInt16 = 18999
 
     private enum Keys {
         static let configData = "broadcast.bridge.config.v1"
         static let latestPayloadData = "broadcast.bridge.latest_payload.v1"
+        static let latestHeartbeatData = "broadcast.bridge.latest_heartbeat.v1"
         static let latestSeq = "broadcast.bridge.latest_seq.v1"
         static let extensionHeartbeatEpoch = "broadcast.bridge.ext_heartbeat.v1"
     }
 
-    private let defaults: UserDefaults
+    private let defaults: UserDefaults?
     private let lock = NSLock()
     private var darwinObserverToken: UnsafeMutableRawPointer?
+    let isAppGroupAvailable: Bool
+    let appGroupDiagnosticDetail: String
+
+    static func checkAppGroupAvailability() -> (available: Bool, detail: String) {
+        if let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) {
+            return (true, "App Group 容器可用（\(containerURL.lastPathComponent)）")
+        }
+        return (
+            false,
+            "App Group 不可用（containerURL(\(appGroupIdentifier)) 返回 nil，免费签名已剥离组权限；已切用 127.0.0.1:\(defaultLoopbackPort) 本地回环主通道）"
+        )
+    }
 
     init(userDefaults: UserDefaults? = nil) {
         if let userDefaults {
             self.defaults = userDefaults
-        } else if let groupDefaults = UserDefaults(suiteName: Self.appGroupIdentifier) {
-            self.defaults = groupDefaults
+            self.isAppGroupAvailable = true
+            self.appGroupDiagnosticDetail = "注入测试用 UserDefaults 套件"
         } else {
-            self.defaults = .standard
+            let check = Self.checkAppGroupAvailability()
+            self.isAppGroupAvailable = check.available
+            self.appGroupDiagnosticDetail = check.detail
+            if check.available, let groupDefaults = UserDefaults(suiteName: Self.appGroupIdentifier) {
+                self.defaults = groupDefaults
+            } else {
+                self.defaults = nil
+            }
         }
     }
 
     func writeConfig(_ config: BroadcastSessionConfig) {
-        let encoder = JSONEncoder()
-        guard let data = try? encoder.encode(config) else { return }
+        guard let defaults else { return }
+        guard let data = try? JSONEncoder().encode(config) else { return }
         lock.lock()
         defaults.set(data, forKey: Keys.configData)
         lock.unlock()
     }
 
-    func readConfig() -> BroadcastSessionConfig {
+    func readConfig() -> BroadcastSessionConfig? {
+        guard let defaults else { return nil }
         lock.lock()
         let data = defaults.data(forKey: Keys.configData)
         lock.unlock()
-        guard let data,
-              let decoded = try? JSONDecoder().decode(BroadcastSessionConfig.self, from: data) else {
-            return BroadcastSessionConfig()
-        }
-        return decoded
+        guard let data else { return nil }
+        return try? JSONDecoder().decode(BroadcastSessionConfig.self, from: data)
+    }
+
+    func writeHeartbeat(_ heartbeat: BroadcastHeartbeat) {
+        guard let defaults else { return }
+        guard let data = try? JSONEncoder().encode(heartbeat) else { return }
+        lock.lock()
+        defaults.set(data, forKey: Keys.latestHeartbeatData)
+        defaults.set(heartbeat.timestampEpoch, forKey: Keys.extensionHeartbeatEpoch)
+        lock.unlock()
+    }
+
+    func readHeartbeat() -> BroadcastHeartbeat? {
+        guard let defaults else { return nil }
+        lock.lock()
+        let data = defaults.data(forKey: Keys.latestHeartbeatData)
+        lock.unlock()
+        guard let data else { return nil }
+        return try? JSONDecoder().decode(BroadcastHeartbeat.self, from: data)
     }
 
     func nextSequenceAndPublishPayload(_ payloadBuilder: (Int) -> BroadcastRecognitionPayload) {
+        guard let defaults else { return }
         lock.lock()
         let nextSeq = defaults.integer(forKey: Keys.latestSeq) + 1
         let payload = payloadBuilder(nextSeq)
@@ -187,6 +357,7 @@ final class SharedBroadcastBridge: @unchecked Sendable {
     }
 
     func publishPayload(_ payload: BroadcastRecognitionPayload) {
+        guard let defaults else { return }
         let data = try? JSONEncoder().encode(payload)
         lock.lock()
         defaults.set(payload.seq, forKey: Keys.latestSeq)
@@ -199,6 +370,7 @@ final class SharedBroadcastBridge: @unchecked Sendable {
     }
 
     func consumeLatestPayloadIfNewer(lastConsumedSeq: Int) -> BroadcastRecognitionPayload? {
+        guard let defaults else { return nil }
         lock.lock()
         let latestSeq = defaults.integer(forKey: Keys.latestSeq)
         guard latestSeq > lastConsumedSeq,
@@ -211,6 +383,7 @@ final class SharedBroadcastBridge: @unchecked Sendable {
     }
 
     var lastExtensionHeartbeat: Date? {
+        guard let defaults else { return nil }
         lock.lock()
         let epoch = defaults.double(forKey: Keys.extensionHeartbeatEpoch)
         lock.unlock()
@@ -218,9 +391,11 @@ final class SharedBroadcastBridge: @unchecked Sendable {
     }
 
     func resetSequence() {
+        guard let defaults else { return }
         lock.lock()
         defaults.removeObject(forKey: Keys.latestSeq)
         defaults.removeObject(forKey: Keys.latestPayloadData)
+        defaults.removeObject(forKey: Keys.latestHeartbeatData)
         defaults.removeObject(forKey: Keys.extensionHeartbeatEpoch)
         lock.unlock()
     }
@@ -289,5 +464,312 @@ private final class DarwinCallbackBox {
     let callback: @Sendable () -> Void
     init(callback: @escaping @Sendable () -> Void) {
         self.callback = callback
+    }
+}
+
+#if canImport(Network) && !EXTENSION_LIGHTWEIGHT_VISION
+final class LocalBroadcastLoopbackServer: @unchecked Sendable {
+    private let requestedPort: UInt16
+    private let configProvider: @Sendable () -> BroadcastSessionConfig
+    private let onEnvelopeReceived: @Sendable (BroadcastWireEnvelope) -> Void
+    private let onStateChanged: (@Sendable (String, Bool) -> Void)?
+    private let queue = DispatchQueue(label: "com.doudizhucounter.loopback.server", qos: .userInitiated)
+    private let lock = NSLock()
+
+    private var listener: NWListener?
+    private var shouldBeRunning: Bool = false
+    private(set) var isListening: Bool = false
+    private(set) var boundPort: UInt16 = 0
+    private(set) var statusDescription: String = "未启动"
+    private(set) var lastErrorDescription: String? = nil
+    private(set) var receivedRequestCount: Int = 0
+
+    init(
+        port: UInt16 = SharedBroadcastBridge.defaultLoopbackPort,
+        configProvider: @escaping @Sendable () -> BroadcastSessionConfig,
+        onEnvelopeReceived: @escaping @Sendable (BroadcastWireEnvelope) -> Void,
+        onStateChanged: (@Sendable (String, Bool) -> Void)? = nil
+    ) {
+        self.requestedPort = port
+        self.configProvider = configProvider
+        self.onEnvelopeReceived = onEnvelopeReceived
+        self.onStateChanged = onStateChanged
+    }
+
+    deinit {
+        stop()
+    }
+
+    func start() {
+        lock.lock()
+        shouldBeRunning = true
+        if listener != nil && isListening {
+            lock.unlock()
+            return
+        }
+        startListenerLocked()
+        lock.unlock()
+    }
+
+    func ensureRunning() {
+        lock.lock()
+        guard shouldBeRunning else {
+            lock.unlock()
+            return
+        }
+        if listener == nil || !isListening {
+            startListenerLocked()
+        }
+        lock.unlock()
+    }
+
+    func stop() {
+        lock.lock()
+        shouldBeRunning = false
+        listener?.stateUpdateHandler = nil
+        listener?.newConnectionHandler = nil
+        listener?.cancel()
+        listener = nil
+        isListening = false
+        boundPort = 0
+        statusDescription = "已停止"
+        lock.unlock()
+    }
+
+    private func startListenerLocked() {
+        listener?.stateUpdateHandler = nil
+        listener?.newConnectionHandler = nil
+        listener?.cancel()
+        listener = nil
+        isListening = false
+
+        let params = NWParameters.tcp
+        params.allowLocalEndpointReuse = true
+        let endpointPort: NWEndpoint.Port = (requestedPort == 0)
+            ? .any
+            : (NWEndpoint.Port(rawValue: requestedPort) ?? .any)
+        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: endpointPort)
+
+        do {
+            let newListener = try NWListener(using: params)
+            newListener.stateUpdateHandler = { [weak self] state in
+                self?.handleListenerState(state, expectedListener: newListener)
+            }
+            newListener.newConnectionHandler = { [weak self] connection in
+                self?.handleIncomingConnection(connection)
+            }
+            listener = newListener
+            statusDescription = "正在绑定 127.0.0.1:\(requestedPort == 0 ? "自动" : String(requestedPort))"
+            newListener.start(queue: queue)
+        } catch {
+            isListening = false
+            lastErrorDescription = error.localizedDescription
+            statusDescription = "监听启动失败: \(error.localizedDescription)"
+            onStateChanged?(statusDescription, false)
+        }
+    }
+
+    private func handleListenerState(_ state: NWListener.State, expectedListener: NWListener) {
+        lock.lock()
+        guard listener === expectedListener else {
+            lock.unlock()
+            return
+        }
+        let desc: String
+        let ready: Bool
+        switch state {
+        case .ready:
+            let actualPort = expectedListener.port?.rawValue ?? requestedPort
+            boundPort = actualPort
+            isListening = true
+            lastErrorDescription = nil
+            desc = "监听中 127.0.0.1:\(actualPort)"
+            ready = true
+        case .waiting(let err):
+            isListening = false
+            lastErrorDescription = err.localizedDescription
+            desc = "等待端口恢复: \(err.localizedDescription)"
+            ready = false
+        case .failed(let err):
+            isListening = false
+            lastErrorDescription = err.localizedDescription
+            desc = "监听失败: \(err.localizedDescription)"
+            ready = false
+            expectedListener.cancel()
+            listener = nil
+        case .cancelled:
+            isListening = false
+            desc = "已取消"
+            ready = false
+        default:
+            desc = "初始化中"
+            ready = false
+        }
+        statusDescription = desc
+        lock.unlock()
+        onStateChanged?(desc, ready)
+    }
+
+    private func handleIncomingConnection(_ connection: NWConnection) {
+        connection.start(queue: queue)
+        receiveHTTPRequest(on: connection, buffer: Data())
+    }
+
+    private func receiveHTTPRequest(on connection: NWConnection, buffer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] chunk, _, isComplete, error in
+            guard let self else {
+                connection.cancel()
+                return
+            }
+            if error != nil {
+                connection.cancel()
+                return
+            }
+            var nextBuffer = buffer
+            if let chunk, !chunk.isEmpty {
+                nextBuffer.append(chunk)
+            }
+            if nextBuffer.count > 262_144 {
+                self.sendHTTPResponse(status: "413 Payload Too Large", body: Data(), on: connection)
+                return
+            }
+
+            if let parsed = Self.extractCompleteHTTPBody(from: nextBuffer) {
+                self.processEnvelopeData(parsed, on: connection)
+                return
+            }
+            if isComplete {
+                self.sendHTTPResponse(status: "400 Bad Request", body: Data(), on: connection)
+                return
+            }
+            self.receiveHTTPRequest(on: connection, buffer: nextBuffer)
+        }
+    }
+
+    private func processEnvelopeData(_ bodyData: Data, on connection: NWConnection) {
+        if let envelope = try? JSONDecoder().decode(BroadcastWireEnvelope.self, from: bodyData) {
+            lock.lock()
+            receivedRequestCount += 1
+            lock.unlock()
+            onEnvelopeReceived(envelope)
+            let cfg = configProvider()
+            let responseBody = (try? JSONEncoder().encode(cfg)) ?? Data("{}".utf8)
+            sendHTTPResponse(status: "200 OK", body: responseBody, on: connection)
+        } else {
+            let cfg = configProvider()
+            let responseBody = (try? JSONEncoder().encode(cfg)) ?? Data("{}".utf8)
+            sendHTTPResponse(status: "400 Bad Request", body: responseBody, on: connection)
+        }
+    }
+
+    private func sendHTTPResponse(status: String, body: Data, on connection: NWConnection) {
+        let header = "HTTP/1.1 \(status)\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+        var response = Data(header.utf8)
+        response.append(body)
+        connection.send(content: response, completion: .contentProcessed { _ in
+            connection.cancel()
+        })
+    }
+
+    private static func extractCompleteHTTPBody(from buffer: Data) -> Data? {
+        let separator = Data("\r\n\r\n".utf8)
+        guard let headerEndRange = buffer.range(of: separator) else {
+            return nil
+        }
+        let headerData = buffer[..<headerEndRange.lowerBound]
+        guard let headerText = String(data: headerData, encoding: .utf8) else {
+            return nil
+        }
+        var contentLength = 0
+        for line in headerText.split(separator: "\r\n") {
+            if let colon = line.firstIndex(of: ":") {
+                let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+                if key == "content-length" {
+                    let val = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                    contentLength = max(0, Int(val) ?? 0)
+                }
+            }
+        }
+        let bodyStart = headerEndRange.upperBound
+        let available = buffer.count - bodyStart
+        guard available >= contentLength else {
+            return nil
+        }
+        return Data(buffer[bodyStart..<(bodyStart + contentLength)])
+    }
+}
+#endif
+
+final class LocalBroadcastLoopbackClient: @unchecked Sendable {
+    private let endpointURL: URL
+    private let session: URLSession
+    private let lock = NSLock()
+    private var isRequestInFlight = false
+
+    init(host: String = "127.0.0.1", port: UInt16 = SharedBroadcastBridge.defaultLoopbackPort) {
+        self.endpointURL = URL(string: "http://\(host):\(port)/frame")!
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 0.3
+        cfg.timeoutIntervalForResource = 0.3
+        cfg.waitsForConnectivity = false
+        cfg.urlCache = nil
+        cfg.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        cfg.httpMaximumConnectionsPerHost = 1
+        self.session = URLSession(configuration: cfg)
+    }
+
+    deinit {
+        session.invalidateAndCancel()
+    }
+
+    func send(
+        envelope: BroadcastWireEnvelope,
+        allowDropWhenBusy: Bool = true,
+        completion: (@Sendable (Result<BroadcastSessionConfig, Error>) -> Void)? = nil
+    ) {
+        guard let jsonData = try? JSONEncoder().encode(envelope) else {
+            completion?(.failure(NSError(domain: "LocalBroadcastLoopbackClient", code: -1)))
+            return
+        }
+
+        if allowDropWhenBusy {
+            lock.lock()
+            if isRequestInFlight {
+                lock.unlock()
+                return
+            }
+            isRequestInFlight = true
+            lock.unlock()
+        }
+
+        var request = URLRequest(url: endpointURL)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 0.3
+        request.httpBody = jsonData
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+
+        let task = session.dataTask(with: request) { [weak self] data, response, error in
+            if allowDropWhenBusy, let self {
+                self.lock.lock()
+                self.isRequestInFlight = false
+                self.lock.unlock()
+            }
+            if let error {
+                completion?(.failure(error))
+                return
+            }
+            if let http = response as? HTTPURLResponse,
+               !(200...299).contains(http.statusCode) {
+                completion?(.failure(NSError(domain: "LocalBroadcastLoopbackClient", code: http.statusCode)))
+                return
+            }
+            if let data,
+               let config = try? JSONDecoder().decode(BroadcastSessionConfig.self, from: data) {
+                completion?(.success(config))
+            } else {
+                completion?(.failure(NSError(domain: "LocalBroadcastLoopbackClient", code: -2)))
+            }
+        }
+        task.resume()
     }
 }

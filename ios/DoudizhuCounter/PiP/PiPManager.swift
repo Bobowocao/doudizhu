@@ -536,7 +536,7 @@ final class PiPManager: NSObject, ObservableObject, PiPLifecycleBridge {
 
     private func startKeepaliveTimer() {
         stopKeepaliveTimer()
-        keepaliveTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        keepaliveTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.lifecycleController.isUserArmed, self.isActive else { return }
                 self.onBackgroundHeartbeat?()

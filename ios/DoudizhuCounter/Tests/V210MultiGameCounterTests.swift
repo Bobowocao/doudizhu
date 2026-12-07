@@ -304,4 +304,146 @@ final class V210MultiGameCounterTests: XCTestCase {
         XCTAssertEqual(pipeline.activeDisplayCounts(tracker: tracker)[.three], 3)
         XCTAssertEqual(pipeline.activeDisplayCounts(tracker: tracker)[.ace], 4)
     }
+
+    func testT6_LoopbackServerClientRoundTripAndConfigSync() throws {
+        #if canImport(Network)
+        final class StateBox: @unchecked Sendable {
+            private let lock = NSLock()
+            var receivedEnvelope: BroadcastWireEnvelope?
+            var returnedConfig: BroadcastSessionConfig?
+
+            func setEnvelope(_ env: BroadcastWireEnvelope) {
+                lock.lock(); receivedEnvelope = env; lock.unlock()
+            }
+            func setConfig(_ cfg: BroadcastSessionConfig) {
+                lock.lock(); returnedConfig = cfg; lock.unlock()
+            }
+        }
+
+        let box = StateBox()
+        let expectedConfig = BroadcastSessionConfig(
+            variant: .wakeng,
+            platform: .weileMiniProgram,
+            isActive: true,
+            targetFPS: 3.5
+        )
+        let receivedExp = expectation(description: "loopback server received envelope")
+        let responseExp = expectation(description: "loopback client received config response")
+
+        let server = LocalBroadcastLoopbackServer(
+            port: 0,
+            configProvider: { expectedConfig },
+            onEnvelopeReceived: { env in
+                box.setEnvelope(env)
+                receivedExp.fulfill()
+            }
+        )
+        server.start()
+        defer { server.stop() }
+
+        let deadline = Date().addingTimeInterval(2.0)
+        while (!server.isListening || server.boundPort == 0) && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        XCTAssertTrue(server.isListening, "NWListener 应在 127.0.0.1 顺利进入监听态")
+        XCTAssertGreaterThan(server.boundPort, 0)
+
+        let report = makeReport(hand: [.three, .two, .ace], leftBadge: 14, rightBadge: 16)
+        let payload = BroadcastRecognitionPayload.from(
+            report: report,
+            seq: 1,
+            sessionId: "sess-loopback-1",
+            variant: .wakeng,
+            platform: .weileMiniProgram
+        )
+        let hb = BroadcastHeartbeat(
+            sessionId: "sess-loopback-1",
+            frameHeartbeat: 7,
+            rawWidth: 1179,
+            rawHeight: 2556,
+            uprightWidth: 2556,
+            uprightHeight: 1179,
+            orientationRaw: 6,
+            pixelFormatFourCC: "420v",
+            skipReason: nil,
+            isBroadcastActive: true
+        )
+        let envelope = BroadcastWireEnvelope(heartbeat: hb, payload: payload)
+
+        let client = LocalBroadcastLoopbackClient(host: "127.0.0.1", port: server.boundPort)
+        client.send(envelope: envelope, allowDropWhenBusy: false) { result in
+            if case .success(let cfg) = result {
+                box.setConfig(cfg)
+            }
+            responseExp.fulfill()
+        }
+
+        wait(for: [receivedExp, responseExp], timeout: 3.0)
+        XCTAssertEqual(box.receivedEnvelope?.heartbeat.sessionId, "sess-loopback-1")
+        XCTAssertEqual(box.receivedEnvelope?.heartbeat.frameHeartbeat, 7)
+        XCTAssertEqual(box.receivedEnvelope?.heartbeat.pixelFormatFourCC, "420v")
+        XCTAssertEqual(box.receivedEnvelope?.payload?.seq, 1)
+        XCTAssertEqual(box.receivedEnvelope?.payload?.toScreenshotRecognitionReport().confirmedHandCards.count, 3)
+        XCTAssertEqual(box.returnedConfig, expectedConfig)
+        #else
+        throw XCTSkip("Network.framework unavailable on this platform")
+        #endif
+    }
+
+    func testT7_OrientationRotationAndPixelDiagnostics() {
+        XCTAssertEqual(BGRImageBuffer.fourCCString(for: 0x34323076), "420v")
+        XCTAssertEqual(BGRImageBuffer.fourCCString(for: 0x34323066), "420f")
+        XCTAssertEqual(BGRImageBuffer.fourCCString(for: 0x42475241), "BGRA")
+
+        // 竖屏像素缓冲 1179x2556 在 ReplayKit RPVideoSampleOrientationKey = 6/8 时正立为 2556x1179 合法横屏布局
+        XCTAssertFalse(BGRImageBuffer.isCompatibleUprightDimensions(width: 1179, height: 2556))
+        let up6 = BGRImageBuffer.uprightDimensions(width: 1179, height: 2556, orientation: 6)
+        XCTAssertEqual(up6.width, 2556)
+        XCTAssertEqual(up6.height, 1179)
+        XCTAssertTrue(BGRImageBuffer.isCompatibleUprightDimensions(width: up6.width, height: up6.height))
+
+        let up8 = BGRImageBuffer.uprightDimensions(width: 886, height: 1920, orientation: 8)
+        XCTAssertEqual(up8.width, 1920)
+        XCTAssertEqual(up8.height, 886)
+        XCTAssertTrue(BGRImageBuffer.isCompatibleUprightDimensions(width: up8.width, height: up8.height))
+
+        // 2x4 像素四角旋转精确验证
+        var bytes = [UInt8](repeating: 0, count: 2 * 4 * 3)
+        func setPx(_ x: Int, _ y: Int, _ b: UInt8, _ g: UInt8, _ r: UInt8) {
+            let idx = (y * 2 + x) * 3
+            bytes[idx] = b; bytes[idx + 1] = g; bytes[idx + 2] = r
+        }
+        setPx(0, 0, 10, 0, 0)
+        setPx(1, 0, 0, 20, 0)
+        setPx(0, 3, 0, 0, 30)
+        setPx(1, 3, 40, 40, 40)
+        let buf = BGRImageBuffer(width: 2, height: 4, bytes: bytes)
+
+        func getPx(_ target: BGRImageBuffer, _ x: Int, _ y: Int) -> [UInt8] {
+            let idx = (y * target.width + x) * 3
+            return Array(target.bytes[idx..<(idx + 3)])
+        }
+
+        let rot6 = buf.rotated(orientation: 6)
+        XCTAssertEqual(rot6.width, 4)
+        XCTAssertEqual(rot6.height, 2)
+        XCTAssertEqual(getPx(rot6, 3, 0), [10, 0, 0])
+        XCTAssertEqual(getPx(rot6, 3, 1), [0, 20, 0])
+        XCTAssertEqual(getPx(rot6, 0, 0), [0, 0, 30])
+        XCTAssertEqual(getPx(rot6, 0, 1), [40, 40, 40])
+
+        let rot8 = buf.rotated(orientation: 8)
+        XCTAssertEqual(rot8.width, 4)
+        XCTAssertEqual(rot8.height, 2)
+        XCTAssertEqual(getPx(rot8, 0, 1), [10, 0, 0])
+        XCTAssertEqual(getPx(rot8, 0, 0), [0, 20, 0])
+        XCTAssertEqual(getPx(rot8, 3, 1), [0, 0, 30])
+        XCTAssertEqual(getPx(rot8, 3, 0), [40, 40, 40])
+
+        let rot3 = buf.rotated(orientation: 3)
+        XCTAssertEqual(rot3.width, 2)
+        XCTAssertEqual(rot3.height, 4)
+        XCTAssertEqual(getPx(rot3, 1, 3), [10, 0, 0])
+        XCTAssertEqual(getPx(rot3, 0, 0), [40, 40, 40])
+    }
 }

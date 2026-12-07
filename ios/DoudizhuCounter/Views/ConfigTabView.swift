@@ -117,12 +117,23 @@ struct ConfigTabView: View {
                 }
 
                 Section("扩展通信与系统诊断") {
-                    LabeledContent("版本信息", value: "v2.1.0 (Build 42)")
-                    LabeledContent("App Group", value: SharedBroadcastBridge.appGroupIdentifier)
+                    LabeledContent("版本信息", value: "v2.1.1 (Build 43)")
+                    LabeledContent("本地回环监听", value: inputManager.loopbackServerStatus)
+                    LabeledContent("App Group 状态", value: inputManager.appGroupDiagnosticText)
+                    LabeledContent("当前通信通道", value: inputManager.lastBroadcastTransportLabel)
                     LabeledContent(
                         "ReplayKit 扩展状态",
                         value: inputManager.isBroadcastExtensionActive ? "推帧运行中" : "待命"
                     )
+                    LabeledContent("收到扩展帧数", value: "\(inputManager.receivedBroadcastFrames)")
+                    LabeledContent(
+                        "最近帧分辨率",
+                        value: "\(inputManager.lastBroadcastFrameResolution) (rot=\(inputManager.lastBroadcastOrientationRaw), \(inputManager.lastBroadcastPixelFormat))"
+                    )
+                    if let skipReason = inputManager.lastBroadcastSkipReason {
+                        LabeledContent("跳帧/拦截原因", value: skipReason)
+                    }
+                    LabeledContent("最近识别结果", value: inputManager.lastBroadcastRecognitionSummary)
                     if let hb = inputManager.lastBroadcastHeartbeatAt {
                         LabeledContent("扩展最近心跳", value: hb.formatted(date: .omitted, time: .standard))
                     }

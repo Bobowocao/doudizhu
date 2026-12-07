@@ -29,12 +29,28 @@ final class ScreenshotInputManager: ObservableObject {
     @Published private(set) var pendingQueueCount: Int = 0
     @Published var presentReviewSheet: Bool = false
     @Published private(set) var lastBroadcastSeq: Int = 0
+    @Published private(set) var lastBroadcastSessionId: String = ""
     @Published private(set) var lastBroadcastHeartbeatAt: Date? = nil
     @Published private(set) var isBroadcastExtensionActive: Bool = false
+    @Published private(set) var loopbackServerStatus: String = "未启动"
+    @Published private(set) var isLoopbackServerListening: Bool = false
+    @Published private(set) var appGroupDiagnosticText: String = SharedBroadcastBridge.checkAppGroupAvailability().detail
+    @Published private(set) var receivedBroadcastFrames: Int = 0
+    @Published private(set) var lastBroadcastFrameResolution: String = "-"
+    @Published private(set) var lastBroadcastPixelFormat: String = "-"
+    @Published private(set) var lastBroadcastOrientationRaw: UInt32 = 1
+    @Published private(set) var lastBroadcastSkipReason: String? = nil
+    @Published private(set) var lastBroadcastRecognitionSummary: String = "暂无扩展识图记录"
+    @Published private(set) var lastBroadcastTransportLabel: String = "未连接"
 
     let screenshotMonitor = BackgroundScreenshotMonitor()
 
     private let broadcastBridge = SharedBroadcastBridge()
+    private let loopbackConfigLock = NSLock()
+    private nonisolated(unsafe) var latestLoopbackConfig = BroadcastSessionConfig()
+    #if canImport(Network)
+    private var loopbackServer: LocalBroadcastLoopbackServer?
+    #endif
     private let recognizer: KnownLayoutCardRecognizer?
     var sharedRecognizer: KnownLayoutCardRecognizer? { recognizer }
     private var imageQueue: [QueuedImageTask] = []
@@ -47,12 +63,16 @@ final class ScreenshotInputManager: ObservableObject {
 
     init() {
         self.recognizer = try? KnownLayoutCardRecognizer(bundle: .main)
+        self.appGroupDiagnosticText = broadcastBridge.appGroupDiagnosticDetail
     }
 
     deinit {
         if let observer = inboxObserver {
             NotificationCenter.default.removeObserver(observer)
         }
+        #if canImport(Network)
+        loopbackServer?.stop()
+        #endif
         #if os(iOS)
         broadcastBridge.unregisterDarwinObserver()
         #endif
@@ -76,6 +96,11 @@ final class ScreenshotInputManager: ObservableObject {
         boundPipeline = pipeline
         boundPiP = pip
         pipeline.pipErrorProvider = { [weak pip] in pip?.lastError }
+        updateLoopbackConfig(pipeline.currentBroadcastSessionConfig(isActive: isBroadcastExtensionActive))
+        pipeline.onBroadcastConfigChanged = { [weak self] cfg in
+            self?.updateLoopbackConfig(cfg)
+        }
+        startLoopbackReceiverIfNeeded()
 
         screenshotMonitor.onNewScreenshot = { [weak self] image, label in
             guard let self else { return }
@@ -111,33 +136,148 @@ final class ScreenshotInputManager: ObservableObject {
         #endif
     }
 
+    func updateLoopbackConfig(_ config: BroadcastSessionConfig) {
+        loopbackConfigLock.lock()
+        latestLoopbackConfig = config
+        loopbackConfigLock.unlock()
+    }
+
+    func startLoopbackReceiverIfNeeded() {
+        #if canImport(Network)
+        if let server = loopbackServer {
+            server.ensureRunning()
+            isLoopbackServerListening = server.isListening
+            loopbackServerStatus = server.statusDescription
+            return
+        }
+        let server = LocalBroadcastLoopbackServer(
+            port: SharedBroadcastBridge.defaultLoopbackPort,
+            configProvider: { [weak self] in
+                guard let self else { return BroadcastSessionConfig() }
+                self.loopbackConfigLock.lock()
+                let snapshot = self.latestLoopbackConfig
+                self.loopbackConfigLock.unlock()
+                return snapshot
+            },
+            onEnvelopeReceived: { [weak self] envelope in
+                Task { @MainActor [weak self] in
+                    self?.handleIncomingBroadcastEnvelope(envelope, transport: "127.0.0.1:\(SharedBroadcastBridge.defaultLoopbackPort)")
+                }
+            },
+            onStateChanged: { [weak self] statusDesc, isReady in
+                Task { @MainActor [weak self] in
+                    self?.loopbackServerStatus = statusDesc
+                    self?.isLoopbackServerListening = isReady
+                }
+            }
+        )
+        loopbackServer = server
+        server.start()
+        loopbackServerStatus = server.statusDescription
+        isLoopbackServerListening = server.isListening
+        #endif
+    }
+
     func resetBroadcastSessionCursor() {
         lastBroadcastSeq = 0
+        lastBroadcastSessionId = ""
+        receivedBroadcastFrames = 0
+        lastBroadcastSkipReason = nil
         broadcastBridge.resetSequence()
         lastBroadcastHeartbeatAt = nil
         isBroadcastExtensionActive = false
+        startLoopbackReceiverIfNeeded()
     }
 
     func refreshBroadcastExtensionStatus() {
-        let cfg = broadcastBridge.readConfig()
-        isBroadcastExtensionActive = cfg.isActive
+        appGroupDiagnosticText = broadcastBridge.appGroupDiagnosticDetail
+        #if canImport(Network)
+        if let server = loopbackServer {
+            server.ensureRunning()
+            loopbackServerStatus = server.statusDescription
+            isLoopbackServerListening = server.isListening
+        }
+        #endif
+        if let cfg = broadcastBridge.readConfig() {
+            isBroadcastExtensionActive = cfg.isActive || isBroadcastExtensionActive
+        }
         if let hb = broadcastBridge.lastExtensionHeartbeat {
-            lastBroadcastHeartbeatAt = hb
+            if let existing = lastBroadcastHeartbeatAt {
+                lastBroadcastHeartbeatAt = max(existing, hb)
+            } else {
+                lastBroadcastHeartbeatAt = hb
+            }
         }
     }
 
     func consumeLatestBroadcastPayloadIfAvailable() {
         refreshBroadcastExtensionStatus()
+        if let hb = broadcastBridge.readHeartbeat() {
+            let groupEpoch = Date(timeIntervalSince1970: hb.timestampEpoch)
+            if lastBroadcastHeartbeatAt == nil || groupEpoch > lastBroadcastHeartbeatAt! {
+                handleIncomingBroadcastEnvelope(BroadcastWireEnvelope(heartbeat: hb, payload: nil), transport: "AppGroup备用")
+            }
+        }
         guard let payload = broadcastBridge.consumeLatestPayloadIfNewer(lastConsumedSeq: lastBroadcastSeq) else {
             return
         }
+        let fallbackHB = BroadcastHeartbeat(
+            sessionId: payload.sessionId,
+            frameHeartbeat: payload.seq,
+            timestampEpoch: payload.timestampEpoch,
+            rawWidth: payload.imageWidth,
+            rawHeight: payload.imageHeight,
+            uprightWidth: payload.imageWidth,
+            uprightHeight: payload.imageHeight,
+            orientationRaw: 1,
+            pixelFormatFourCC: "group",
+            skipReason: nil,
+            isBroadcastActive: true
+        )
+        handleIncomingBroadcastEnvelope(BroadcastWireEnvelope(heartbeat: fallbackHB, payload: payload), transport: "AppGroup备用")
+    }
+
+    func handleIncomingBroadcastEnvelope(_ envelope: BroadcastWireEnvelope, transport: String) {
+        let hb = envelope.heartbeat
+        lastBroadcastTransportLabel = transport
+        receivedBroadcastFrames = max(receivedBroadcastFrames + 1, hb.frameHeartbeat)
+        isBroadcastExtensionActive = hb.isBroadcastActive
+        lastBroadcastHeartbeatAt = Date(timeIntervalSince1970: hb.timestampEpoch)
+        if hb.rawWidth > 0 && hb.rawHeight > 0 {
+            lastBroadcastFrameResolution = "\(hb.rawWidth)×\(hb.rawHeight) → 正立 \(hb.uprightWidth)×\(hb.uprightHeight)"
+        }
+        if hb.pixelFormatFourCC != "none" {
+            lastBroadcastPixelFormat = hb.pixelFormatFourCC
+        }
+        lastBroadcastOrientationRaw = hb.orientationRaw
+        lastBroadcastSkipReason = hb.skipReason
+
+        guard let payload = envelope.payload else {
+            return
+        }
+        if !payload.sessionId.isEmpty {
+            let sameSession = (payload.sessionId == lastBroadcastSessionId)
+            if sameSession && payload.seq <= lastBroadcastSeq {
+                return
+            }
+            lastBroadcastSessionId = payload.sessionId
+        } else if payload.seq <= lastBroadcastSeq {
+            return
+        }
         lastBroadcastSeq = payload.seq
-        lastBroadcastHeartbeatAt = broadcastBridge.lastExtensionHeartbeat ?? Date()
+
         let report = payload.toScreenshotRecognitionReport()
         // 丢弃超过 20 秒的跨会话陈旧残留帧，防止冷启动误扣
         guard abs(Date().timeIntervalSince(report.recognizedAt)) <= 20.0 else {
             return
         }
+
+        let handCount = report.confirmedHandCards.count
+        let oppLeft = report.leftRemainingCount.map(String.init) ?? "-"
+        let oppRight = report.rightRemainingCount.map(String.init) ?? "-"
+        let tableDesc = report.tableCards.isEmpty ? report.tableStatus : report.tableCards.map(\.displayTitle).joined()
+        lastBroadcastRecognitionSummary = "手牌\(handCount)张 | 桌面:\(tableDesc) | 左\(oppLeft)/右\(oppRight) (\(String(format: "%.1f", report.processingTimeMs))ms)"
+
         guard let tracker = boundTracker,
               let pipeline = boundPipeline,
               let pip = boundPiP else {
@@ -168,6 +308,22 @@ final class ScreenshotInputManager: ObservableObject {
         lastOutcome = outcome
         let ms = String(format: "%.1f", outcome.diagnostic.totalMs)
         statusMessage = "[ReplayKit·斗地主] 第\(tracker.roundSequence)局 · \(outcome.decision.rawValue)：\(outcome.summary)（总 \(ms) ms）"
+    }
+
+    func buildReplayKitDiagnosticSummaryText() -> String {
+        let hbStr = lastBroadcastHeartbeatAt?.formatted(date: .omitted, time: .standard) ?? "无"
+        return [
+            "=== ReplayKit 跨进程诊断摘要 (v2.1.1 Build 43) ===",
+            "127.0.0.1 监听状态: \(loopbackServerStatus)",
+            "App Group 状态: \(appGroupDiagnosticText)",
+            "当前通道 / 扩展存活: \(lastBroadcastTransportLabel) / \(isBroadcastExtensionActive ? "推帧中" : "未推帧")",
+            "扩展最近心跳: \(hbStr)",
+            "收到扩展帧计数: \(receivedBroadcastFrames)",
+            "最近帧分辨率与方向: \(lastBroadcastFrameResolution) (rot=\(lastBroadcastOrientationRaw), fmt=\(lastBroadcastPixelFormat))",
+            "最近跳帧/拦截原因: \(lastBroadcastSkipReason ?? "无")",
+            "最近一次识别结果: \(lastBroadcastRecognitionSummary)",
+            "================================================",
+        ].joined(separator: "\n")
     }
 
     @discardableResult

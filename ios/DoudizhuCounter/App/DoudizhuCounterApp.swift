@@ -100,6 +100,7 @@ struct DoudizhuCounterApp: App {
                         }
                         pipeline.clearLegacyPersistedPauseFlags()
                         pipeline.syncBroadcastConfig(isActive: false)
+                        inputManager.startLoopbackReceiverIfNeeded()
                         inputManager.consumeLatestBroadcastPayloadIfAvailable()
                         inputManager.consumePendingInbox(tracker: tracker, pipeline: pipeline, pip: pip)
                         _ = inputManager.bindActivePiPSession(tracker: tracker, pipeline: pipeline, pip: pip)
@@ -114,6 +115,7 @@ struct DoudizhuCounterApp: App {
             switch newPhase {
             case .active:
                 pipeline.clearLegacyPersistedPauseFlags()
+                inputManager.startLoopbackReceiverIfNeeded()
                 inputManager.consumeLatestBroadcastPayloadIfAvailable()
                 inputManager.consumePendingInbox(tracker: tracker, pipeline: pipeline, pip: pip)
                 AppRuntimeCoordinator.shared.consumePendingRestorePiPIfNeeded()

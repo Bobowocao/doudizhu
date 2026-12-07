@@ -7,8 +7,8 @@ settings:
   base:
     SWIFT_VERSION: "5.9"
     TARGETED_DEVICE_FAMILY: "1" # iPhone (iPhone 15 priority)
-    MARKETING_VERSION: "2.1.0"
-    CURRENT_PROJECT_VERSION: "42"
+    MARKETING_VERSION: "2.1.1"
+    CURRENT_PROJECT_VERSION: "43"
     COREML_CODEGEN_LANGUAGE: None
 targets:
   DoudizhuCounter:
@@ -49,6 +49,7 @@ targets:
     dependencies:
       - target: BroadcastUploadExtension
         embed: true
+      - sdk: Network.framework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.doudizhucounter.alpha

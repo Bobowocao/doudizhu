@@ -67,6 +67,10 @@ struct BGRImageBuffer: Sendable {
     }
 
     var isCompatibleLayout: Bool {
+        Self.isCompatibleUprightDimensions(width: width, height: height)
+    }
+
+    static func isCompatibleUprightDimensions(width: Int, height: Int) -> Bool {
         if width == Self.calibratedWidth && height == Self.calibratedHeight {
             return true
         }
@@ -75,6 +79,84 @@ struct BGRImageBuffer: Sendable {
         }
         let aspect = Double(width) / Double(height)
         return abs(aspect - Self.calibratedAspect) <= Self.aspectTolerance
+    }
+
+    static func uprightDimensions(width: Int, height: Int, orientation: UInt32) -> (width: Int, height: Int) {
+        let swapAxes = (orientation >= 5 && orientation <= 8)
+        return swapAxes ? (height, width) : (width, height)
+    }
+
+    static func fourCCString(for pixelFormat: UInt32) -> String {
+        let bytes: [UInt8] = [
+            UInt8((pixelFormat >> 24) & 0xff),
+            UInt8((pixelFormat >> 16) & 0xff),
+            UInt8((pixelFormat >> 8) & 0xff),
+            UInt8(pixelFormat & 0xff),
+        ]
+        let chars = bytes.map { b -> Character in
+            if b >= 0x20 && b <= 0x7e {
+                return Character(UnicodeScalar(b))
+            }
+            return "?"
+        }
+        return String(chars)
+    }
+
+    @inline(__always)
+    static func mapUprightCoordinate(
+        dstX: Int,
+        dstY: Int,
+        srcWidth: Int,
+        srcHeight: Int,
+        orientation: UInt32
+    ) -> (x: Int, y: Int) {
+        switch orientation {
+        case 2:
+            return (srcWidth - 1 - dstX, dstY)
+        case 3:
+            return (srcWidth - 1 - dstX, srcHeight - 1 - dstY)
+        case 4:
+            return (dstX, srcHeight - 1 - dstY)
+        case 5:
+            return (dstY, dstX)
+        case 6:
+            return (dstY, srcHeight - 1 - dstX)
+        case 7:
+            return (srcWidth - 1 - dstY, srcHeight - 1 - dstX)
+        case 8:
+            return (srcWidth - 1 - dstY, dstX)
+        default:
+            return (dstX, dstY)
+        }
+    }
+
+    func rotated(orientation: UInt32) -> BGRImageBuffer {
+        guard orientation >= 2 && orientation <= 8 else { return self }
+        let (upW, upH) = Self.uprightDimensions(width: width, height: height, orientation: orientation)
+        guard upW > 0, upH > 0 else { return self }
+        var out = [UInt8](repeating: 0, count: upW * upH * 3)
+        bytes.withUnsafeBufferPointer { srcPtr in
+            out.withUnsafeMutableBufferPointer { dstPtr in
+                for dy in 0..<upH {
+                    let dstRow = dy * upW
+                    for dx in 0..<upW {
+                        let (sx, sy) = Self.mapUprightCoordinate(
+                            dstX: dx,
+                            dstY: dy,
+                            srcWidth: width,
+                            srcHeight: height,
+                            orientation: orientation
+                        )
+                        let s = (sy * width + sx) * 3
+                        let d = (dstRow + dx) * 3
+                        dstPtr[d] = srcPtr[s]
+                        dstPtr[d + 1] = srcPtr[s + 1]
+                        dstPtr[d + 2] = srcPtr[s + 2]
+                    }
+                }
+            }
+        }
+        return BGRImageBuffer(width: upW, height: upH, bytes: out)
     }
 
     func crop(x: Int, y: Int, width cw: Int, height ch: Int) -> BGRImageBuffer {
@@ -507,35 +589,77 @@ struct BGRImageBuffer: Sendable {
     #endif
 
     #if canImport(CoreVideo)
-    /// Broadcast Extension 专用：直接从 ReplayKit `CVPixelBuffer` 提取低内存 `BGRImageBuffer`（支持 32BGRA 与 420v/420f）。
-    static func from(pixelBuffer: CVPixelBuffer) -> BGRImageBuffer? {
-        let width = CVPixelBufferGetWidth(pixelBuffer)
-        let height = CVPixelBufferGetHeight(pixelBuffer)
-        guard width > 0, height > 0 else { return nil }
+    /// Broadcast Extension 专用：支持按 `RPVideoSampleOrientationKey` 融合旋转、格式转换（32BGRA / 420v / 420f）并单次分配直出 `2556×1179` 校准缓冲，避开 50MB 内存上限。
+    static func from(
+        pixelBuffer: CVPixelBuffer,
+        orientation: UInt32 = 1,
+        scaleToCalibrated: Bool = false
+    ) -> BGRImageBuffer? {
+        let srcW = CVPixelBufferGetWidth(pixelBuffer)
+        let srcH = CVPixelBufferGetHeight(pixelBuffer)
+        guard srcW > 0, srcH > 0 else { return nil }
 
+        let (upW, upH) = uprightDimensions(width: srcW, height: srcH, orientation: orientation)
+        guard upW > 0, upH > 0 else { return nil }
+        if scaleToCalibrated && !isCompatibleUprightDimensions(width: upW, height: upH) {
+            return nil
+        }
+
+        let outW = scaleToCalibrated ? calibratedWidth : upW
+        let outH = scaleToCalibrated ? calibratedHeight : upH
         let fmt = CVPixelBufferGetPixelFormatType(pixelBuffer)
+
         CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+
+        var uprightXMap = [Int](repeating: 0, count: outW)
+        var uprightYMap = [Int](repeating: 0, count: outH)
+        if outW == upW {
+            for x in 0..<outW { uprightXMap[x] = x }
+        } else {
+            let sxScale = Double(upW) / Double(outW)
+            for x in 0..<outW {
+                let mapped = Int(((Double(x) + 0.5) * sxScale - 0.5).rounded())
+                uprightXMap[x] = max(0, min(upW - 1, mapped))
+            }
+        }
+        if outH == upH {
+            for y in 0..<outH { uprightYMap[y] = y }
+        } else {
+            let syScale = Double(upH) / Double(outH)
+            for y in 0..<outH {
+                let mapped = Int(((Double(y) + 0.5) * syScale - 0.5).rounded())
+                uprightYMap[y] = max(0, min(upH - 1, mapped))
+            }
+        }
 
         if fmt == kCVPixelFormatType_32BGRA {
             guard let base = CVPixelBufferGetBaseAddress(pixelBuffer) else { return nil }
             let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
             let srcPtr = base.assumingMemoryBound(to: UInt8.self)
-            var bgr = [UInt8](repeating: 0, count: width * height * 3)
+            var bgr = [UInt8](repeating: 0, count: outW * outH * 3)
             bgr.withUnsafeMutableBufferPointer { dstPtr in
-                for y in 0..<height {
-                    let rowStart = y * bytesPerRow
-                    let dstRow = y * width * 3
-                    for x in 0..<width {
-                        let s = rowStart + x * 4
-                        let d = dstRow + x * 3
+                for oy in 0..<outH {
+                    let uy = uprightYMap[oy]
+                    let dstRow = oy * outW * 3
+                    for ox in 0..<outW {
+                        let ux = uprightXMap[ox]
+                        let (sx, sy) = mapUprightCoordinate(
+                            dstX: ux,
+                            dstY: uy,
+                            srcWidth: srcW,
+                            srcHeight: srcH,
+                            orientation: orientation
+                        )
+                        let s = sy * bytesPerRow + sx * 4
+                        let d = dstRow + ox * 3
                         dstPtr[d] = srcPtr[s]
                         dstPtr[d + 1] = srcPtr[s + 1]
                         dstPtr[d + 2] = srcPtr[s + 2]
                     }
                 }
             }
-            return BGRImageBuffer(width: width, height: height, bytes: bgr)
+            return BGRImageBuffer(width: outW, height: outH, bytes: bgr)
         }
 
         if (fmt == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange || fmt == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
@@ -544,19 +668,30 @@ struct BGRImageBuffer: Sendable {
            let uvBase = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 1) {
             let yStride = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0)
             let uvStride = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 1)
+            let uvHeight = CVPixelBufferGetHeightOfPlane(pixelBuffer, 1)
+            let uvWidth = CVPixelBufferGetWidthOfPlane(pixelBuffer, 1)
             let yPtr = yBase.assumingMemoryBound(to: UInt8.self)
             let uvPtr = uvBase.assumingMemoryBound(to: UInt8.self)
             let isFullRange = (fmt == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)
 
-            var bgr = [UInt8](repeating: 0, count: width * height * 3)
+            var bgr = [UInt8](repeating: 0, count: outW * outH * 3)
             bgr.withUnsafeMutableBufferPointer { dstPtr in
-                for y in 0..<height {
-                    let yRow = y * yStride
-                    let uvRow = (y >> 1) * uvStride
-                    let dstRow = y * width * 3
-                    for x in 0..<width {
-                        let rawY = Int(yPtr[yRow + x])
-                        let uvOffset = uvRow + (x & ~1)
+                for oy in 0..<outH {
+                    let uy = uprightYMap[oy]
+                    let dstRow = oy * outW * 3
+                    for ox in 0..<outW {
+                        let ux = uprightXMap[ox]
+                        let (sx, sy) = mapUprightCoordinate(
+                            dstX: ux,
+                            dstY: uy,
+                            srcWidth: srcW,
+                            srcHeight: srcH,
+                            orientation: orientation
+                        )
+                        let rawY = Int(yPtr[sy * yStride + sx])
+                        let uvY = min(max(0, uvHeight - 1), sy >> 1)
+                        let uvXPair = min(max(0, uvWidth - 1), sx >> 1)
+                        let uvOffset = uvY * uvStride + uvXPair * 2
                         let cb = Int(uvPtr[uvOffset]) - 128
                         let cr = Int(uvPtr[uvOffset + 1]) - 128
 
@@ -573,14 +708,14 @@ struct BGRImageBuffer: Sendable {
                             gVal = (c - 100 * cb - 208 * cr + 128) >> 8
                             bVal = (c + 516 * cb + 128) >> 8
                         }
-                        let d = dstRow + x * 3
+                        let d = dstRow + ox * 3
                         dstPtr[d] = UInt8(max(0, min(255, bVal)))
                         dstPtr[d + 1] = UInt8(max(0, min(255, gVal)))
                         dstPtr[d + 2] = UInt8(max(0, min(255, rVal)))
                     }
                 }
             }
-            return BGRImageBuffer(width: width, height: height, bytes: bgr)
+            return BGRImageBuffer(width: outW, height: outH, bytes: bgr)
         }
         return nil
     }

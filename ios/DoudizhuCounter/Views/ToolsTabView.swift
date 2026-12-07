@@ -9,9 +9,12 @@ import UIKit
 import UniformTypeIdentifiers
 
 private struct ForensicLogShareItem: Transferable {
+    let diagnosticHeader: String
+
     static var transferRepresentation: some TransferRepresentation {
-        DataRepresentation(exportedContentType: .plainText) { _ in
-            Data(DecisionTraceLogger.exportRecent10MinutesText().text.utf8)
+        DataRepresentation(exportedContentType: .plainText) { item in
+            let body = DecisionTraceLogger.exportRecent10MinutesText().text
+            return Data((item.diagnosticHeader + "\n\n" + body).utf8)
         }
     }
 }
@@ -289,8 +292,9 @@ struct ToolsTabView: View {
             HStack(spacing: 10) {
                 Button {
                     let result = DecisionTraceLogger.exportRecent10MinutesText()
-                    UIPasteboard.general.string = result.text
-                    copyNotice = "已复制最近10分钟取证日志（\(result.count) 条）"
+                    let header = inputManager.buildReplayKitDiagnosticSummaryText()
+                    UIPasteboard.general.string = header + "\n\n" + result.text
+                    copyNotice = "已复制诊断摘要 + 最近10分钟取证日志（\(result.count) 条，含127.0.0.1状态）"
                 } label: {
                     Label("复制10分钟日志", systemImage: "doc.on.doc")
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
@@ -302,7 +306,7 @@ struct ToolsTabView: View {
                 .buttonStyle(.plain)
 
                 ShareLink(
-                    item: ForensicLogShareItem(),
+                    item: ForensicLogShareItem(diagnosticHeader: inputManager.buildReplayKitDiagnosticSummaryText()),
                     preview: SharePreview("取证日志（最近10分钟）.txt", image: Image(systemName: "doc.text"))
                 ) {
                     Label("导出日志", systemImage: "square.and.arrow.up")
@@ -314,6 +318,27 @@ struct ToolsTabView: View {
                 }
                 .buttonStyle(.plain)
             }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("127.0.0.1 监听：\(inputManager.loopbackServerStatus) · 收帧 \(inputManager.receivedBroadcastFrames)")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(inputManager.isLoopbackServerListening ? Color.green : Color.orange)
+                Text("帧规格：\(inputManager.lastBroadcastFrameResolution) · 识别：\(inputManager.lastBroadcastRecognitionSummary)")
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundStyle(Color.secondary)
+                if let skip = inputManager.lastBroadcastSkipReason {
+                    Text("最近跳过：\(skip)")
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(Color.orange)
+                }
+                Text(inputManager.appGroupDiagnosticText)
+                    .font(.system(size: 10, weight: .regular, design: .rounded))
+                    .foregroundStyle(Color.secondary)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(.tertiarySystemGroupedBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
 
             HStack(spacing: 10) {
                 Button {
