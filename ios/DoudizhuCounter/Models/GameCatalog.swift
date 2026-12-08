@@ -617,9 +617,9 @@ extension GameCatalog {
 
         let candidates = roiPresets(forPlatformId: platformId)
 
-        // 1. 精确匹配同平台 + 同 mappedGameId 或同 legacyTypeId 的非零 ROI
+        // 1. 精确匹配同平台 + 同 mappedGameId 或同 legacyTypeId 的非零 ROI（并严格校验人数一致）
         if let exact = candidates.first(where: {
-            $0.hasCustomROI && ($0.mappedGameId == entry.id || entry.legacyTypeIds.contains($0.legacyTypeId))
+            $0.hasCustomROI && $0.seatLayoutCount == seatCount && ($0.mappedGameId == entry.id || entry.legacyTypeIds.contains($0.legacyTypeId))
         }), let profile = exact.toPlatformROIProfile(preset: legacyWeilePreset) {
             return ResolvedPlatformROI(
                 platformId: platformId,

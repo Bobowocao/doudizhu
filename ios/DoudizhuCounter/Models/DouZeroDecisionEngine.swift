@@ -1208,6 +1208,7 @@ struct DouZeroDecisionEngine: Sendable {
             case (.right, .rightOpponent): return "右(地主)"
             case (.right, .leftOpponent): return "右(队友)"
             case (.right, _): return "右"
+            case (.top, _): return "顶"
             }
         }
 

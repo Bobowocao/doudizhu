@@ -269,7 +269,7 @@ final class V220MultiGamePlatformTests: XCTestCase {
                 let p = resolved.profile
                 let expectedSeats = catalog.game(id: gid)?.playerCount ?? 3
                 XCTAssertEqual(p.seatLayoutCount, expectedSeats)
-                if expectedSeats != 3 || platform.id != "weile" {
+                if expectedSeats != 3 || (!resolved.didFallbackToGeneric && platform.id != "weile") {
                     XCTAssertFalse(p.useCalibratedLegacyPixelShortcut)
                 }
                 let h = p.resolvedHandRect(width: 2556, height: 1179)

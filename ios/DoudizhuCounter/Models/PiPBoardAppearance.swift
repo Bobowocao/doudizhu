@@ -213,7 +213,7 @@ enum PiPThreatStyleResolver {
         guard count > 0 else { return .zero }
         let decks = gameContext?.decks ?? 1
         if shouldEnableThreatHighlight(hasSelfHand: hasSelfHand, counts: counts, variant: variant, gameContext: gameContext) {
-            if (gameContext == nil ? variant == .doudizhu : (gameContext?.allowsAI == true || decks >= 2)),
+            if (gameContext == nil ? variant == .doudizhu : (gameContext?.displayRanks.contains(.bigJoker) == true)),
                (rank == .bigJoker || rank == .smallJoker),
                isRocketThreat(counts: counts, decks: decks) {
                 return .rocket
