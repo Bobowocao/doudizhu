@@ -47,6 +47,7 @@ let package = Package(
                 .copy("Resources/DouZeroWeights"),
                 .copy("Resources/DouZeroResNet"),
                 .copy("Resources/CardVisionCNN"),
+                .copy("Resources/GameCatalog.json"),
             ]
         ),
         .testTarget(
@@ -86,6 +87,7 @@ let package = Package(
                 "V200GoldenReplayTests.swift",
                 "V201CleanupAuditTests.swift",
                 "V210MultiGameCounterTests.swift",
+                "GameCatalogTests.swift",
             ],
             resources: [
                 .copy("Fixtures"),

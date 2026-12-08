@@ -70,6 +70,7 @@ jobs:
             build
           test -f "$PWD/build_device/DoudizhuCounter.app/known_layout_v1.bin"
           test -f "$PWD/build_device/DoudizhuCounter.app/known_layout_v1_meta.json"
+          test -f "$PWD/build_device/DoudizhuCounter.app/GameCatalog.json"
           test -f "$PWD/build_device/DoudizhuCounter.app/douzero_resnet_manifest.json"
           test -f "$PWD/build_device/DoudizhuCounter.app/card_vision_cnn_manifest.json"
           test -d "$PWD/build_device/DoudizhuCounter.app/CardRankCNN.mlmodelc"

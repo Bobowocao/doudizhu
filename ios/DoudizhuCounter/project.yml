@@ -30,6 +30,8 @@ targets:
         buildPhase: resources
       - path: Resources/known_layout_v1_meta.json
         buildPhase: resources
+      - path: Resources/GameCatalog.json
+        buildPhase: resources
       - path: Resources/DouZeroResNet/DouZeroResNet_landlord.mlmodel
       - path: Resources/DouZeroResNet/DouZeroResNet_landlord_up.mlmodel
       - path: Resources/DouZeroResNet/DouZeroResNet_landlord_down.mlmodel
