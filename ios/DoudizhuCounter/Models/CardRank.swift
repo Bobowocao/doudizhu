@@ -76,5 +76,32 @@ enum CardRank: String, CaseIterable, Codable, Identifiable, Sendable {
 enum PlayerSeat: String, Codable, CaseIterable, Sendable {
     case selfSeat = "self"
     case left = "left"
+    case top = "top"
     case right = "right"
+
+    var shortChineseTitle: String {
+        switch self {
+        case .selfSeat: return "己"
+        case .left: return "左"
+        case .top: return "顶"
+        case .right: return "右"
+        }
+    }
+
+    var chineseTitle: String {
+        switch self {
+        case .selfSeat: return "本方"
+        case .left: return "左侧"
+        case .top: return "顶家"
+        case .right: return "右侧"
+        }
+    }
+
+    static func activeOpponentSeats(forPlayerCount playerCount: Int) -> [PlayerSeat] {
+        switch playerCount {
+        case 2: return [.top]
+        case 4: return [.left, .top, .right]
+        default: return [.left, .right]
+        }
+    }
 }

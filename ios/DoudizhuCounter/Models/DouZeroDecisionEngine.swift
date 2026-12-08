@@ -1234,6 +1234,7 @@ struct DouZeroDecisionEngine: Sendable {
                 switch step.seat {
                 case .selfSeat: return "己"
                 case .left: return "左"
+                case .top: return "顶"
                 case .right: return "右"
                 }
             }()

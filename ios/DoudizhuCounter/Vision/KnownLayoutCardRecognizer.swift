@@ -136,6 +136,7 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         roiProfile: PlatformROIProfile = .defaultProfile(for: .weileLegacyApp),
         skipActionButtonsScan: Bool = false,
         previousOpponentBadges: (left: Int?, right: Int?)? = nil,
+        previousTopBadge: Int? = nil,
         explicitBadgeDropOverride: [PlayerSeat: Int] = [:]
     ) throws -> RawLayoutResult {
         guard buffer.isCompatibleLayout else {
@@ -153,24 +154,37 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             ? buffer.resized(toWidth: BGRImageBuffer.calibratedWidth, height: BGRImageBuffer.calibratedHeight)
             : buffer
 
+        let topBadgeROI = (roiProfile.seatLayoutCount == 2 || roiProfile.seatLayoutCount == 4)
+            ? roiProfile.resolvedTopBadgeRect()
+            : nil
+        let maxBadge = max(20, ruleProfile.maxSelfHandCount)
         let opponentCounts = OpponentCountRecognizer.recognize(
             calibratedBuffer: calibrated,
             leftROI: roiProfile.resolvedLeftBadgeRect(),
-            rightROI: roiProfile.resolvedRightBadgeRect()
+            rightROI: roiProfile.resolvedRightBadgeRect(),
+            topROI: topBadgeROI,
+            maxValidBadgeCount: maxBadge
         )
         var expectedBadgeDropBySeat = explicitBadgeDropOverride
         if expectedBadgeDropBySeat[.left] == nil,
            let prevL = previousOpponentBadges?.left,
            let currL = opponentCounts.left.count,
            prevL > currL,
-           (1...20).contains(prevL - currL) {
+           (1...maxBadge).contains(prevL - currL) {
             expectedBadgeDropBySeat[.left] = prevL - currL
+        }
+        if expectedBadgeDropBySeat[.top] == nil,
+           let prevT = previousTopBadge,
+           let currT = opponentCounts.top?.count,
+           prevT > currT,
+           (1...maxBadge).contains(prevT - currT) {
+            expectedBadgeDropBySeat[.top] = prevT - currT
         }
         if expectedBadgeDropBySeat[.right] == nil,
            let prevR = previousOpponentBadges?.right,
            let currR = opponentCounts.right.count,
            prevR > currR,
-           (1...20).contains(prevR - currR) {
+           (1...maxBadge).contains(prevR - currR) {
             expectedBadgeDropBySeat[.right] = prevR - currR
         }
         #if EXTENSION_LIGHTWEIGHT_VISION
@@ -179,6 +193,7 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         let suppressCoreMLForMissingBadges = skipCoreMLWhenBothBadgesMissing
             && opponentCounts.left.count == nil
             && opponentCounts.right.count == nil
+            && opponentCounts.top?.count == nil
             && expectedBadgeDropBySeat.isEmpty
         let allowCoreML = !suppressCoreMLForMissingBadges
         #endif
@@ -200,7 +215,7 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             isSettlement: rawTable.status == "settlement",
             allowCoreML: allowCoreML
         )
-        let rawHand = (!ruleProfile.hasJokers || ruleProfile.variant != .doudizhu)
+        let rawHand = (!ruleProfile.hasJokers || ruleProfile.variant != .doudizhu || ruleProfile.rankCapsOverride != nil)
             ? Self.enforceRuleProfileHandLimits(handOutcome.hand, ruleProfile: ruleProfile)
             : handOutcome.hand
         let handRescued = handOutcome.rescued
@@ -802,7 +817,14 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
                 allowJokers: ruleProfile.hasJokers,
                 scale: scale
             )
-            let seat = roiProfile.classifySeat(x: gBox.x, width: gBox.width, frameWidth: image.width)
+            let seat = roiProfile.classifySeat(
+                x: gBox.x,
+                y: gBox.y,
+                width: gBox.width,
+                height: gBox.height,
+                frameWidth: image.width,
+                frameHeight: image.height
+            )
             if seat == .right && glyphs.contains(where: { $0.rank == nil }) && hasRightRedEnvelopeOverlay(image: image, groupBox: gBox, scale: scale) {
                 glyphs = recoverRightRedEnvelopeGlyphs(glyphs, in: image, groupBox: gBox, scale: scale)
             }
@@ -868,7 +890,8 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
                     in: image,
                     seat: play.seat,
                     groupBox: play.box,
-                    roiProfile: roiProfile
+                    roiProfile: roiProfile,
+                    requireLegalDoudizhuPattern: ruleProfile.allowsAI
                 )
                 coreMLAttemptedZones += 1
                 coreMLAttemptedMs += (CFAbsoluteTimeGetCurrent() - scanT0) * 1000.0
@@ -896,10 +919,23 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             }
 
             let coveredSeats = Set(plays.filter { $0.status == "visible" }.map(\.seat))
-            for seat in [PlayerSeat.left, PlayerSeat.right, PlayerSeat.selfSeat] where !coveredSeats.contains(seat) {
+            let tableCandidateSeats: [PlayerSeat] = {
+                switch roiProfile.seatLayoutCount {
+                case 2: return [.top, .selfSeat]
+                case 4: return [.left, .top, .right, .selfSeat]
+                default: return [.left, .right, .selfSeat]
+                }
+            }()
+            for seat in tableCandidateSeats where !coveredSeats.contains(seat) {
                 guard cnn.hasStrongVFXEnergy(in: image, seat: seat) else { continue }
                 let scanT0 = CFAbsoluteTimeGetCurrent()
-                let rescued = cnn.rescueTableSeat(in: image, seat: seat, groupBox: nil, roiProfile: roiProfile)
+                let rescued = cnn.rescueTableSeat(
+                    in: image,
+                    seat: seat,
+                    groupBox: nil,
+                    roiProfile: roiProfile,
+                    requireLegalDoudizhuPattern: ruleProfile.allowsAI
+                )
                 coreMLAttemptedZones += 1
                 coreMLAttemptedMs += (CFAbsoluteTimeGetCurrent() - scanT0) * 1000.0
                 guard let rescued else { continue }
@@ -945,14 +981,14 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             }
 
             // 角标差值驱动的「零漏牌强校验」：若角标降幅 > 当前可见出牌张数，触发扩框低阈值 CoreML 补扫
-            for seat in [PlayerSeat.left, PlayerSeat.right] {
+            for seat in PlayerSeat.activeOpponentSeats(forPlayerCount: roiProfile.seatLayoutCount) {
                 guard let expectedDrop = expectedBadgeDropBySeat[seat], expectedDrop > 0 else { continue }
                 let existingIdx = plays.firstIndex { $0.seat == seat }
                 let existingPlay = existingIdx.map { plays[$0] }
                 let beforeCount = (existingPlay?.status == "visible") ? (existingPlay?.cards.count ?? 0) : 0
                 guard beforeCount < expectedDrop else { continue }
 
-                let seatLabel = (seat == .left) ? "左侧" : "右侧"
+                let seatLabel = seat.chineseTitle
                 let scanT0 = CFAbsoluteTimeGetCurrent()
                 let rescued = cnn.rescueTableSeat(
                     in: image,
@@ -1178,6 +1214,8 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
         roiProfile: PlatformROIProfile = .defaultProfile(for: .weileLegacyApp),
         skipActionButtonsScan: Bool = false,
         previousOpponentBadges: (left: Int?, right: Int?)? = nil,
+        previousTopBadge: Int? = nil,
+        roiResolutionSummary: String? = nil,
         explicitBadgeDropOverride: [PlayerSeat: Int] = [:]
     ) throws -> ScreenshotRecognitionReport {
         let startTime = CFAbsoluteTimeGetCurrent()
@@ -1188,6 +1226,7 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             roiProfile: roiProfile,
             skipActionButtonsScan: skipActionButtonsScan,
             previousOpponentBadges: previousOpponentBadges,
+            previousTopBadge: previousTopBadge,
             explicitBadgeDropOverride: explicitBadgeDropOverride
         )
         let now = Date()
@@ -1250,11 +1289,7 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             anomaly = "桌面出牌存在特效或遮挡，点数待人工核对"
         } else if raw.table.plays.contains(where: { $0.status != "visible" }) {
             let blockedSeats = raw.table.plays.filter { $0.status != "visible" }.map {
-                switch $0.seat {
-                case .selfSeat: return "本方"
-                case .left: return "左侧"
-                case .right: return "右侧"
-                }
+                $0.seat.chineseTitle
             }.joined(separator: "/")
             anomaly = "桌面\(blockedSeats)存在部分遮挡，其余清晰座位仍正常处理"
         }
@@ -1272,10 +1307,14 @@ final class KnownLayoutCardRecognizer: @unchecked Sendable {
             tablePlays: tablePlays,
             leftRemainingCount: raw.opponentCounts.left.count,
             rightRemainingCount: raw.opponentCounts.right.count,
+            topRemainingCount: raw.opponentCounts.top?.count,
             leftCountConfidence: raw.opponentCounts.left.confidence,
             rightCountConfidence: raw.opponentCounts.right.confidence,
+            topCountConfidence: raw.opponentCounts.top?.confidence,
             leftCountRejectionReason: raw.opponentCounts.left.rejectionReason,
             rightCountRejectionReason: raw.opponentCounts.right.rejectionReason,
+            topCountRejectionReason: raw.opponentCounts.top?.rejectionReason,
+            roiResolutionSummary: roiResolutionSummary ?? roiProfile.sourceDescription,
             publicKittyDetected: raw.publicKittyResult?.cards ?? raw.table.publicKittyDetected,
             publicKittySource: raw.publicKittyResult?.source,
             normalized: raw.normalized,

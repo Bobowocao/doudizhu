@@ -48,6 +48,7 @@ struct CompactArchivedRound: Codable, Equatable, Sendable {
                 switch rec.seat {
                 case .selfSeat: return "S"
                 case .left: return "L"
+                case .top: return "T"
                 case .right: return "R"
                 }
             }()

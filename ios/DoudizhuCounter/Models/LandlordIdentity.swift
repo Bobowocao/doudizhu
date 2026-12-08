@@ -43,6 +43,7 @@ enum LandlordSeat: String, Codable, Sendable, Equatable {
         switch playerSeat {
         case .selfSeat: return .selfPlayer
         case .left: return .leftOpponent
+        case .top: return .unknown
         case .right: return .rightOpponent
         }
     }

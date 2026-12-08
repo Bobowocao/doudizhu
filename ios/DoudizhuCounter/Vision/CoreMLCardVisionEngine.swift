@@ -235,6 +235,8 @@ final class CoreMLCardVisionEngine: @unchecked Sendable {
             switch seat {
             case .left:
                 return IntRect(x: 450, y: 265, width: 450, height: 115)
+            case .top:
+                return IntRect(x: 920, y: 120, width: 620, height: 150)
             case .right:
                 return IntRect(x: 1420, y: 265, width: 470, height: 115)
             case .selfSeat:
@@ -347,6 +349,12 @@ final class CoreMLCardVisionEngine: @unchecked Sendable {
                 xStart = 410
                 xEnd = 1040 - winW
                 yRows = [265]
+            case .top:
+                let topRect = roiProfile.resolvedSeatTablePlayRect(for: .top, width: calibrated.width, height: calibrated.height)
+                xStart = max(300, topRect.x)
+                xEnd = min(calibrated.width - 140, topRect.x + topRect.width) - winW
+                let baseY = max(60, min(calibrated.height - winH, topRect.y + 12))
+                yRows = [baseY]
             case .right:
                 xStart = 1350
                 xEnd = 2000 - winW

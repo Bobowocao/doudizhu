@@ -170,7 +170,8 @@ final class AppRuntimeCoordinator {
 
     private func restorePiPNow(pip: PiPManager, tracker: GameTrackerState, pipeline: AutoFramePipeline) {
         boundInputManager?.startBackgroundScreenshotMonitor()
-        if pipeline.gameVariant.isPureCounterOnly {
+        let pipCtx = pipeline.activePiPGameContext(tracker: tracker)
+        if pipeline.isPureCounterActive {
             let pure = pipeline.pureCounter
             pip.restorePiP(
                 counts: pure.unknownOutsideHand,
@@ -187,7 +188,8 @@ final class AppRuntimeCoordinator {
                 isHardFuse: false,
                 alertBanner: pure.alertBanner,
                 rightPlayConfirmationText: nil,
-                gameVariant: pipeline.gameVariant
+                gameVariant: pipeline.gameVariant,
+                gameContext: pipCtx
             )
             return
         }
@@ -207,7 +209,8 @@ final class AppRuntimeCoordinator {
             isHardFuse: pipeline.isHardLedgerFuseForAI,
             alertBanner: pipeline.reconciliationSummary.pipAlertText,
             rightPlayConfirmationText: pipeline.pipRightPlayConfirmationText,
-            gameVariant: .doudizhu
+            gameVariant: .doudizhu,
+            gameContext: pipCtx
         )
     }
 
@@ -352,19 +355,27 @@ final class AppRuntimeCoordinator {
 
         let sizeStr = "\(buffer.width)×\(buffer.height)"
         do {
-            if activePipeline.gameVariant.isPureCounterOnly {
+            let resolvedROI = activePipeline.activeResolvedROI
+            let prevBadges = activePipeline.activeOpponentBadges
+            let prevTopBadge = activePipeline.activeTopOpponentBadge
+            let pipCtx = activePipeline.activePiPGameContext(tracker: activeTracker)
+            if activePipeline.isPureCounterActive {
                 let report = try autoreleasepool {
                     try recognizer.buildReport(
                         from: buffer,
                         sourceLabel: sourceLabel,
                         ruleProfile: activePipeline.activeRuleProfile,
-                        roiProfile: PlatformROIProfile.defaultProfile(for: activePipeline.platformPreset),
-                        skipActionButtonsScan: true
+                        roiProfile: resolvedROI.profile,
+                        skipActionButtonsScan: true,
+                        previousOpponentBadges: prevBadges,
+                        previousTopBadge: prevTopBadge,
+                        roiResolutionSummary: resolvedROI.diagnosticSummary
                     )
                 }
                 _ = activePipeline.pureCounter.processReport(report, receivedAt: receivedAt)
                 if let pip = activePiP {
                     let pure = activePipeline.pureCounter
+                    let updatedCtx = activePipeline.activePiPGameContext(tracker: activeTracker)
                     _ = pip.bindSession(
                         roundId: pure.roundId,
                         roundSequence: pure.roundSequence,
@@ -380,7 +391,8 @@ final class AppRuntimeCoordinator {
                         isHardFuse: false,
                         alertBanner: pure.alertBanner,
                         rightPlayConfirmationText: nil,
-                        gameVariant: activePipeline.gameVariant
+                        gameVariant: activePipeline.gameVariant,
+                        gameContext: updatedCtx
                     )
                 }
                 return nil
@@ -416,7 +428,8 @@ final class AppRuntimeCoordinator {
                         isHardFuse: activePipeline.isHardLedgerFuseForAI,
                         alertBanner: activePipeline.reconciliationSummary.pipAlertText,
                         rightPlayConfirmationText: activePipeline.pipRightPlayConfirmationText,
-                        gameVariant: .doudizhu
+                        gameVariant: .doudizhu,
+                        gameContext: pipCtx
                     )
                 }
             }

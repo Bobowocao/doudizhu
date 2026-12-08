@@ -172,7 +172,7 @@ final class V095UpgradeAndAuditTests: XCTestCase {
         let x: Int = {
             switch seat {
             case .left: return 360
-            case .selfSeat: return 1180
+            case .selfSeat, .top: return 1180
             case .right: return 1900
             }
         }()

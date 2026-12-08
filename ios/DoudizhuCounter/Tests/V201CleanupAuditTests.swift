@@ -88,7 +88,7 @@ final class V201CleanupAuditTests: XCTestCase {
             switch seat {
             case .left: return 460
             case .right: return 1950
-            case .selfSeat: return 1180
+            case .selfSeat, .top: return 1180
             }
         }()
         return TableSeatPlay(

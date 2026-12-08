@@ -88,6 +88,7 @@ let package = Package(
                 "V201CleanupAuditTests.swift",
                 "V210MultiGameCounterTests.swift",
                 "GameCatalogTests.swift",
+                "V220MultiGamePlatformTests.swift",
             ],
             resources: [
                 .copy("Fixtures"),

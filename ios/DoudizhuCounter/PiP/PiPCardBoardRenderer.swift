@@ -28,6 +28,7 @@ enum PiPCardBoardRenderer {
         subtitle: String? = nil,
         alertBanner: String? = nil,
         gameVariant: GameVariant = .doudizhu,
+        gameContext: PiPGameContext? = nil,
         timestamp: CMTime
     ) -> CMSampleBuffer? {
         _ = remainingKitty
@@ -54,7 +55,8 @@ enum PiPCardBoardRenderer {
             rightPlayConfirmationText: rightPlayConfirmationText,
             subtitle: subtitle,
             alertBanner: alertBanner,
-            gameVariant: gameVariant
+            gameVariant: gameVariant,
+            gameContext: gameContext
         )
         CVPixelBufferUnlockBaseAddress(buffer, [])
         guard drew else { return nil }
@@ -110,7 +112,8 @@ enum PiPCardBoardRenderer {
         rightPlayConfirmationText: String?,
         subtitle: String?,
         alertBanner: String?,
-        gameVariant: GameVariant = .doudizhu
+        gameVariant: GameVariant = .doudizhu,
+        gameContext: PiPGameContext? = nil
     ) -> Bool {
         _ = viewMode
         guard let context = CGContext(
@@ -137,8 +140,9 @@ enum PiPCardBoardRenderer {
         UIGraphicsPushContext(context)
         defer { UIGraphicsPopContext() }
 
-        let ruleProfile = GameRuleProfile.profile(for: gameVariant)
-        let showSplitAI = (preset == .slim7to1 && isDouZeroEnabled && ruleProfile.allowsAI)
+        let ruleProfile = GameRuleProfile.profile(for: gameContext?.variant ?? gameVariant)
+        let allowsAIForBoard = gameContext?.allowsAI ?? ruleProfile.allowsAI
+        let showSplitAI = (preset == .slim7to1 && isDouZeroEnabled && allowsAIForBoard)
         let leftZoneWidth = showSplitAI ? PiPCoreGraphicsBackdropRenderer.leftBoardWidthWithAI : canvasSize.width
 
         // 4px top status strip over counter area
@@ -153,16 +157,19 @@ enum PiPCardBoardRenderer {
         statusColor.setFill()
         UIBezierPath(rect: CGRect(x: 0, y: 0, width: leftZoneWidth, height: 4)).fill()
 
+        let activeRanks = gameContext?.displayRanks ?? ruleProfile.displayRanks
         let headerBandH: CGFloat = showSplitAI ? PiPCoreGraphicsBackdropRenderer.headerHeightWithAI : 24
         let boardHeight: CGFloat = preset == .standard16to9 ? 220 : (canvasSize.height - headerBandH)
         let topOffset: CGFloat = preset == .standard16to9 ? (canvasSize.height - boardHeight) / 2 : headerBandH
-        let totalRemaining = ruleProfile.displayRanks.reduce(0) { $0 + (counts[$1] ?? 0) }
+        let baseRemaining = activeRanks.reduce(0) { $0 + (counts[$1] ?? 0) }
+        let totalRemaining = baseRemaining + ((gameContext == nil) ? 0 : 0)
         let headerText = PiPBoardHeaderFormatter.format(
             roundSequence: roundSequence,
             landlordSeat: landlordSeat,
             totalRemaining: totalRemaining,
             isPaused: isPaused,
-            variant: gameVariant
+            variant: gameVariant,
+            gameContext: gameContext
         )
 
         let outlineColor = UIColor(white: 0.03, alpha: 0.96)
@@ -171,12 +178,26 @@ enum PiPCardBoardRenderer {
         textShadow.shadowOffset = CGSize(width: 0, height: 1.5)
         textShadow.shadowBlurRadius = 2.5
 
-        let headerFont = UIFont.systemFont(ofSize: showSplitAI ? 19 : 17, weight: .bold)
+        let nonAIHeaderMaxW: CGFloat = hasAlert
+            ? max(320, PiPCoreGraphicsBackdropRenderer.headerCenterSafeRange.lowerBound - 24)
+            : max(360, canvasSize.width - 190)
+        let leftHeaderBoxW: CGFloat = showSplitAI ? 360 : nonAIHeaderMaxW
+        let baseHeaderFontSize: CGFloat = showSplitAI ? 19 : 16
         let headerColor: UIColor = isOverDeductAlert
             ? UIColor(red: 0.99, green: 0.50, blue: 0.48, alpha: 1.0)
             : ((hasAlert || isPaused)
                 ? UIColor(red: 0.99, green: 0.78, blue: 0.34, alpha: 1.0)
                 : UIColor(white: 0.95, alpha: 0.98))
+
+        // 自适应缩放超长顶栏文字，确保 4 人余牌与级牌/逢人配信息绝不截断
+        var resolvedHeaderFontSize = baseHeaderFontSize
+        while resolvedHeaderFontSize > 11.5 {
+            let probeAttr: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: resolvedHeaderFontSize, weight: .bold)]
+            let measuredW = (headerText as NSString).size(withAttributes: probeAttr).width
+            if measuredW <= leftHeaderBoxW - 6 { break }
+            resolvedHeaderFontSize -= 0.5
+        }
+        let headerFont = UIFont.systemFont(ofSize: resolvedHeaderFontSize, weight: .bold)
         let headerAttr: [NSAttributedString.Key: Any] = [
             .font: headerFont,
             .foregroundColor: headerColor,
@@ -187,7 +208,7 @@ enum PiPCardBoardRenderer {
         let leftZoneRect = CGRect(
             x: 12,
             y: showSplitAI ? 5 : 3,
-            width: showSplitAI ? 360 : max(120, PiPCoreGraphicsBackdropRenderer.headerLeftMaxX - 12),
+            width: leftHeaderBoxW,
             height: showSplitAI ? 24 : 20
         )
         (headerText as NSString).draw(in: leftZoneRect, withAttributes: headerAttr)
@@ -224,8 +245,9 @@ enum PiPCardBoardRenderer {
             boardHeight: boardHeight,
             titleFontSize: preset == .slim7to1 ? (showSplitAI ? 35 : 38) : 44,
             countFontSize: preset == .slim7to1 ? (showSplitAI ? 42 : 44) : 50,
-            ranks: ruleProfile.displayRanks,
-            variant: gameVariant
+            ranks: activeRanks,
+            variant: gameContext?.variant ?? gameVariant,
+            gameContext: gameContext
         )
 
         if showSplitAI {

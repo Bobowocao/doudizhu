@@ -127,18 +127,18 @@ enum DouZeroResNetFeatureBuilder {
             switch seat {
             case .selfSeat: return .landlord
             case .right: return .landlordDown
-            case .left: return .landlordUp
+            case .left, .top: return .landlordUp
             }
         case .landlordUpriver:
             switch seat {
             case .selfSeat: return .landlordUp
             case .right: return .landlord
-            case .left: return .landlordDown
+            case .left, .top: return .landlordDown
             }
         case .landlordDownriver, .unknown:
             switch seat {
             case .selfSeat: return .landlordDown
-            case .left: return .landlord
+            case .left, .top: return .landlord
             case .right: return .landlordUp
             }
         }

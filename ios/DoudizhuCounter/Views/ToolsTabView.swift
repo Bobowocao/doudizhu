@@ -58,7 +58,7 @@ struct ToolsTabView: View {
     }
 
     private var canUndo: Bool {
-        pipeline.gameVariant.isPureCounterOnly ? pureCounter.canUndo : pipeline.canUndoAnyAction
+        pipeline.isPureCounterActive ? pureCounter.canUndo : pipeline.canUndoAnyAction
     }
 
     var body: some View {
@@ -115,7 +115,7 @@ struct ToolsTabView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("手动计数校准（\(pipeline.gameVariant.shortBadgeTitle) · \(activeRanks.count) 列）")
+                    Text("手动计数校准（\(pipeline.activeCatalogEntry.shortDisplayTitle) · \(activeRanks.count) 列）")
                         .font(.system(size: 15, weight: .bold, design: .rounded))
                     Text("点击网格快速微调外牌计数并实时同步悬浮窗")
                         .font(.system(size: 11, weight: .medium, design: .rounded))
@@ -456,18 +456,22 @@ struct ToolsTabView: View {
     }
 
     private func isThreatRank(rank: CardRank, count: Int) -> Bool {
-        switch pipeline.gameVariant {
-        case .doudizhu:
-            if (rank == .bigJoker || rank == .smallJoker) && (activeCounts[.bigJoker] ?? 0) > 0 && (activeCounts[.smallJoker] ?? 0) > 0 {
-                return true
-            }
-            return rank != .bigJoker && rank != .smallJoker && count == 4
-        case .wakeng:
-            return count == 4
-        case .sandai:
-            if rank == .three { return count == 3 }
-            return count == 4
+        if pipeline.activeCatalogEntry.specialRules.hasLevelCard && rank == pipeline.currentLevelRank && count > 0 {
+            return true
         }
+        if !pipeline.activeCatalogEntry.jokerCounts.hasJokers {
+            if pipeline.activeCatalogEntry.id == "sandai_shaanxi_3p" && rank == .three {
+                return count == 3
+            }
+            return count >= 4
+        }
+        if rank == .bigJoker || rank == .smallJoker {
+            if pipeline.activeCatalogEntry.decks >= 2 {
+                return (activeCounts[.bigJoker] ?? 0) >= 2 && (activeCounts[.smallJoker] ?? 0) >= 2
+            }
+            return (activeCounts[.bigJoker] ?? 0) == 1 && (activeCounts[.smallJoker] ?? 0) == 1
+        }
+        return count >= 4
     }
 }
 #endif

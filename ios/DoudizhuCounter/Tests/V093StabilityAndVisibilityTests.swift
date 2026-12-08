@@ -100,7 +100,7 @@ final class V093StabilityAndVisibilityTests: XCTestCase {
             switch seat {
             case .left: return 520
             case .right: return 1980
-            case .selfSeat: return 1280
+            case .selfSeat, .top: return 1280
             }
         }()
         return TableSeatPlay(

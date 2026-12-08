@@ -470,6 +470,7 @@ enum DouZeroOfficialFeatureBuilder {
         case .selfSeat: return .right
         case .right: return .left
         case .left: return .selfSeat
+        case .top: return .left
         }
     }
 

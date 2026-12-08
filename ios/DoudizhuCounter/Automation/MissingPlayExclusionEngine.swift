@@ -205,7 +205,7 @@ final class MissingPlayExclusionEngine {
         case .right:
             guard let base = rightInitialBaseline else { return nil }
             return max(0, base - recordedRightPlaysCount)
-        case .selfSeat:
+        case .selfSeat, .top:
             return nil
         }
     }
@@ -218,7 +218,7 @@ final class MissingPlayExclusionEngine {
         case .right:
             recordedRightPlaysCount += cards.count
             for c in cards { rightConfirmedPlayedMap[c, default: 0] += 1 }
-        case .selfSeat:
+        case .selfSeat, .top:
             break
         }
     }
@@ -875,6 +875,7 @@ final class MissingPlayExclusionEngine {
                 case .left: return currLeft ?? lastValidLeftCount
                 case .right: return currRight ?? lastValidRightCount
                 case .selfSeat: return tracker.knownHandTotal
+                case .top: return nil
                 }
             }()
 
@@ -1360,7 +1361,7 @@ final class MissingPlayExclusionEngine {
             switch ll {
             case .left: return currLeft ?? lastValidLeftCount
             case .right: return currRight ?? lastValidRightCount
-            case .selfSeat: return nil
+            case .selfSeat, .top: return nil
             }
         }()
         let endgameLocked = !landlordHasOpenMystery
@@ -1638,6 +1639,7 @@ final class MissingPlayExclusionEngine {
         switch seat {
         case .selfSeat: return "本方"
         case .left: return "上家"
+        case .top: return "顶家"
         case .right: return "下家"
         }
     }

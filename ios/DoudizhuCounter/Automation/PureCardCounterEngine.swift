@@ -25,6 +25,7 @@ struct PureCounterOutcome: Equatable, Sendable {
 final class PureCardCounterEngine: ObservableObject {
     @Published private(set) var variant: GameVariant
     @Published private(set) var ruleProfile: GameRuleProfile
+    @Published private(set) var catalogEntry: GameCatalogEntry
     @Published private(set) var roundSequence: Int = 1
     @Published private(set) var roundId: String
     @Published private(set) var phase: PureCounterPhase = .waiting
@@ -35,12 +36,15 @@ final class PureCardCounterEngine: ObservableObject {
     @Published private(set) var manualDeltaByRank: [CardRank: Int] = CardRank.emptyCountMap()
     @Published private(set) var hasSelfHand: Bool = false
     @Published private(set) var leftRemainingCount: Int? = nil
+    @Published private(set) var topRemainingCount: Int? = nil
     @Published private(set) var rightRemainingCount: Int? = nil
     @Published private(set) var isBadgeHiddenRoom: Bool = false
     @Published private(set) var missingDelta: Int = 0
     @Published private(set) var alertBanner: String? = nil
     @Published private(set) var lastStatusSummary: String = "就绪"
     @Published private(set) var canUndo: Bool = false
+    @Published private(set) var currentLevelRank: CardRank = .two
+    @Published private(set) var extraWildcardsRemaining: Int = 0
 
     private var hasMergedWakengKitty: Bool = false
     private var activeTablePlayBySeat: [PlayerSeat: (fingerprint: String?, cards: [CardRank], badgeAtDeduction: Int?)] = [:]
@@ -56,10 +60,30 @@ final class PureCardCounterEngine: ObservableObject {
 
     init(variant: GameVariant = .wakeng, roundId: String = UUID().uuidString) {
         let safeVariant: GameVariant = (variant == .doudizhu) ? .wakeng : variant
+        let catalog = GameCatalogStore.loadDefaultOrFallback()
+        let entry = catalog.game(for: safeVariant) ?? GameCatalogStore.classicDoudizhuFallback
         self.variant = safeVariant
+        self.catalogEntry = entry
         self.ruleProfile = GameRuleProfile.profile(for: safeVariant)
         self.roundId = roundId
+        self.extraWildcardsRemaining = entry.extraWildcardCount
         self.lastStatusSummary = "\(safeVariant.displayName) \(self.ruleProfile.totalCards) 张就绪"
+    }
+
+    init(catalogEntry: GameCatalogEntry, roundId: String = UUID().uuidString) {
+        let safeVariant = catalogEntry.builtInVariant ?? .wakeng
+        self.variant = safeVariant
+        self.catalogEntry = catalogEntry
+        self.ruleProfile = GameRuleProfile.from(catalogEntry: catalogEntry)
+        self.roundId = roundId
+        self.extraWildcardsRemaining = catalogEntry.extraWildcardCount
+        self.lastStatusSummary = "\(catalogEntry.shortDisplayTitle) \(catalogEntry.totalCards) 张就绪"
+    }
+
+    /// 逢人配剩余张数（掼蛋两张红桃当前级牌，上限 2）
+    var fengRenPeiRemaining: Int {
+        guard catalogEntry.specialRules.hasFengRenPei else { return 0 }
+        return min(2, unknownOutsideHand[currentLevelRank] ?? 0)
     }
 
     var unknownOutsideHand: [CardRank: Int] {
@@ -77,7 +101,7 @@ final class PureCardCounterEngine: ObservableObject {
     }
 
     var unknownOutsideHandTotal: Int {
-        unknownOutsideHand.values.reduce(0, +)
+        unknownOutsideHand.values.reduce(0, +) + extraWildcardsRemaining
     }
 
     var initialSelfHandTotal: Int {
@@ -98,9 +122,25 @@ final class PureCardCounterEngine: ObservableObject {
 
     func switchVariant(_ nextVariant: GameVariant) {
         let normalized: GameVariant = (nextVariant == .doudizhu) ? .wakeng : nextVariant
+        let catalog = GameCatalogStore.loadDefaultOrFallback()
+        let entry = catalog.game(for: normalized) ?? GameCatalogStore.classicDoudizhuFallback
         variant = normalized
+        catalogEntry = entry
         ruleProfile = GameRuleProfile.profile(for: normalized)
         resetRound(reason: "切换模式 \(normalized.displayName)", triggerHaptic: false)
+    }
+
+    func switchCatalogEntry(_ entry: GameCatalogEntry) {
+        variant = entry.builtInVariant ?? .wakeng
+        catalogEntry = entry
+        ruleProfile = GameRuleProfile.from(catalogEntry: entry)
+        resetRound(reason: "切换模式 \(entry.shortDisplayTitle)", triggerHaptic: false)
+    }
+
+    func setLevelRank(_ rank: CardRank) {
+        guard rank != .bigJoker && rank != .smallJoker else { return }
+        currentLevelRank = rank
+        lastStatusSummary = "\(catalogEntry.shortDisplayTitle) · 打\(rank.displayTitle)"
     }
 
     func resetRound(reason: String, triggerHaptic: Bool = true) {
@@ -112,9 +152,11 @@ final class PureCardCounterEngine: ObservableObject {
         opponentPlayedCards = CardRank.emptyCountMap()
         selfPlayedCards = CardRank.emptyCountMap()
         manualDeltaByRank = CardRank.emptyCountMap()
+        extraWildcardsRemaining = catalogEntry.extraWildcardCount
         hasSelfHand = false
         hasMergedWakengKitty = false
         leftRemainingCount = nil
+        topRemainingCount = nil
         rightRemainingCount = nil
         isBadgeHiddenRoom = false
         missingDelta = 0
@@ -128,7 +170,8 @@ final class PureCardCounterEngine: ObservableObject {
         badgeMissingStreakWhileSelfVisible = 0
         manualUndoStack.removeAll()
         canUndo = false
-        lastStatusSummary = "第\(roundSequence)局 · \(variant.shortBadgeTitle)\(ruleProfile.totalCards)张（\(reason)）"
+        let displayTitle = catalogEntry.builtInVariant != nil ? variant.shortBadgeTitle : catalogEntry.shortDisplayTitle
+        lastStatusSummary = "第\(roundSequence)局 · \(displayTitle)\(ruleProfile.totalCards)张（\(reason)）"
         if triggerHaptic {
             onRoundDidReset?()
         }
@@ -136,17 +179,29 @@ final class PureCardCounterEngine: ObservableObject {
 
     @discardableResult
     func processReport(_ report: ScreenshotRecognitionReport, receivedAt: Date = Date()) -> PureCounterOutcome {
-        // 1. 屏蔽大小王并按规则上限统计清晰手牌
+        // 1. 按规则上限统计清晰手牌（有王玩法保留大小王）
         let filteredHandCards = sanitizeCards(report.confirmedHandCards)
         let hasUnrecognizedHand = report.handRanks.contains { $0 == nil }
         let handCountMap = countMap(from: filteredHandCards)
         let handTotal = filteredHandCards.count
         let leftBadge = report.leftRemainingCount
+        let topBadge = report.topRemainingCount
         let rightBadge = report.rightRemainingCount
+        let activeOppSeats = catalogEntry.activeOpponentSeats
+
+        func badgeValue(for seat: PlayerSeat) -> Int? {
+            switch seat {
+            case .left: return leftBadge
+            case .top: return topBadge
+            case .right: return rightBadge
+            case .selfSeat: return nil
+            }
+        }
+        let allActiveBadgesNil = activeOppSeats.allSatisfy { badgeValue(for: $0) == nil }
 
         // 2. 结算 / 双空屏连续 2 帧（>=2.5s）自动换局
         let isEmptyOrSettlement = (report.tableStatus == "settlement")
-            || (handTotal == 0 && leftBadge == nil && rightBadge == nil && report.tablePlays.isEmpty)
+            || (handTotal == 0 && allActiveBadgesNil && report.tablePlays.isEmpty)
         if isEmptyOrSettlement {
             if phase == .playing || phase == .bidding {
                 consecutiveSettlementOrEmptyCount += 1
@@ -179,21 +234,22 @@ final class PureCardCounterEngine: ObservableObject {
             firstEmptyFrameAt = nil
         }
 
-        // 3. 对局结束后角标回满开局满牌区（挖坑 16/16，三代 17/17）自动切新局
+        // 3. 对局结束后全对手角标回满开局满牌区自动切新局
         let fullOppCount = ruleProfile.initialSelfHandCount
+        let allBadgesFull = !activeOppSeats.isEmpty && activeOppSeats.allSatisfy { badgeValue(for: $0) == fullOppCount }
         if (phase == .playing || phase == .settlement),
            opponentPlayedTotal > 0,
-           leftBadge == fullOppCount,
-           rightBadge == fullOppCount {
+           allBadgesFull {
             resetRound(reason: "对手角标回满新局")
         }
 
         // 4. 整副换牌新局检测（已入局中出现 >= 3 张超出初始锚点的新牌，挖坑收底 16->20 除外）
+        let isWakengBuiltIn = (catalogEntry.builtInVariant == .wakeng)
         var didReset = false
         var didMergeKitty = false
         if hasSelfHand && !hasUnrecognizedHand && handTotal > 0 {
             let excessCards = excessCardCount(observed: handCountMap, anchor: initialSelfHand)
-            let isLikelyWakengKittyPickup = (variant == .wakeng)
+            let isLikelyWakengKittyPickup = isWakengBuiltIn
                 && (phase == .bidding)
                 && !hasMergedWakengKitty
                 && (initialSelfHandTotal >= 14 && initialSelfHandTotal <= 16)
@@ -209,17 +265,23 @@ final class PureCardCounterEngine: ObservableObject {
             }
         }
 
-        // 5. 锚定开局己方手牌
+        // 5. 锚定开局己方手牌（兼容 5 张干瞪眼、10~16 张跑得快、25~28 张两副牌）
         var didMutate = didReset || didMergeKitty
-        if !hasSelfHand && !hasUnrecognizedHand && handTotal >= max(12, ruleProfile.initialSelfHandCount - 3) {
+        let minAnchorThreshold: Int = {
+            if ruleProfile.initialSelfHandCount <= 8 {
+                return max(3, ruleProfile.initialSelfHandCount - 2)
+            }
+            if ruleProfile.initialSelfHandCount <= 12 {
+                return max(7, ruleProfile.initialSelfHandCount - 3)
+            }
+            return max(12, ruleProfile.initialSelfHandCount - 3)
+        }()
+        if !hasSelfHand && !hasUnrecognizedHand && handTotal >= minAnchorThreshold {
             initialSelfHand = ruleProfile.clampCounts(handCountMap)
             liveSelfHand = initialSelfHand
             hasSelfHand = true
             didMutate = true
-            if variant == .sandai {
-                // 三代 51 张：0 底牌、无叫分锁，首帧立即进入对局扣牌态
-                phase = .playing
-            } else {
+            if isWakengBuiltIn {
                 // 挖坑 52 张：首帧若己手已 >=17（晚开启）直接 Playing，否则进入叫分锁定期
                 if handTotal >= 17 {
                     hasMergedWakengKitty = true
@@ -227,23 +289,27 @@ final class PureCardCounterEngine: ObservableObject {
                 } else {
                     phase = .bidding
                 }
+            } else {
+                // 其余纯记牌玩法（三代/跑得快/掼蛋/双扣/510K/升级/二人等）：首帧即进入对局扣牌态
+                phase = .playing
             }
         } else if !hasUnrecognizedHand && handTotal > 0 {
             liveSelfHand = ruleProfile.clampCounts(handCountMap)
         }
 
-        // 6. 无角标亲友房自适应检测（持续看到清晰手牌但双对手角标均 nil）
-        if hasSelfHand && leftBadge == nil && rightBadge == nil {
+        // 6. 无角标亲友房自适应检测（持续看到清晰手牌但活跃对手角标全 nil）
+        if hasSelfHand && allActiveBadgesNil {
             badgeMissingStreakWhileSelfVisible += 1
             if badgeMissingStreakWhileSelfVisible >= 2 {
                 isBadgeHiddenRoom = true
             }
-        } else if leftBadge != nil || rightBadge != nil {
+        } else if !allActiveBadgesNil {
             badgeMissingStreakWhileSelfVisible = 0
             isBadgeHiddenRoom = false
         }
 
         if let leftBadge { leftRemainingCount = leftBadge }
+        if let topBadge { topRemainingCount = topBadge }
         if let rightBadge { rightRemainingCount = rightBadge }
 
         // 7. 清理本帧已退场的桌面滞留缓存
@@ -254,9 +320,9 @@ final class PureCardCounterEngine: ObservableObject {
 
         // 8. 挖坑叫分解锁判定（防止红心4叫分 1/2/3 分气泡误扣）
         let visibleOppPlays = report.tablePlays.filter {
-            ($0.seat == .left || $0.seat == .right) && $0.status == "visible" && !sanitizeCards($0.cards).isEmpty
+            activeOppSeats.contains($0.seat) && $0.status == "visible" && !sanitizeCards($0.cards).isEmpty
         }
-        if variant == .wakeng && phase == .bidding {
+        if isWakengBuiltIn && phase == .bidding {
             let oppPickedKittyBadge = (leftBadge == 20 || rightBadge == 20)
             let oppCountChangedWithPlay = !visibleOppPlays.isEmpty && (
                 (leftBadge != nil && leftBadge != 16)
@@ -276,8 +342,7 @@ final class PureCardCounterEngine: ObservableObject {
         var deductedLabels: [String] = []
         if phase == .playing {
             let isShowdownSuspected = !isBadgeHiddenRoom
-                && leftBadge == nil
-                && rightBadge == nil
+                && allActiveBadgesNil
                 && report.tablePlays.contains { sanitizeCards($0.cards).count >= 7 }
 
             if !isShowdownSuspected {
@@ -287,7 +352,7 @@ final class PureCardCounterEngine: ObservableObject {
                     guard !cards.isEmpty else { continue }
 
                     let seat = seatPlay.seat
-                    let currentSeatBadge: Int? = (seat == .left) ? leftBadge : (seat == .right ? rightBadge : nil)
+                    let currentSeatBadge = badgeValue(for: seat)
                     let prevObservedBadge = lastObservedBadgeBySeat[seat]
 
                     if let active = activeTablePlayBySeat[seat] {
@@ -315,7 +380,7 @@ final class PureCardCounterEngine: ObservableObject {
                         for card in cards {
                             selfPlayedCards[card, default: 0] += 1
                         }
-                    } else {
+                    } else if activeOppSeats.contains(seat) {
                         for card in cards {
                             let maxCap = ruleProfile.maxCount(for: card)
                             let curUsed = (initialSelfHand[card] ?? 0) + (opponentPlayedCards[card] ?? 0)
@@ -324,21 +389,22 @@ final class PureCardCounterEngine: ObservableObject {
                             }
                         }
                         didMutate = true
-                        let seatTag = seat == .left ? "左" : "右"
-                        deductedLabels.append("\(seatTag):\(cards.map(\.displayTitle).joined())")
+                        deductedLabels.append("\(seat.shortChineseTitle):\(cards.map(\.displayTitle).joined())")
                     }
                 }
             }
         }
 
         if let leftBadge { lastObservedBadgeBySeat[.left] = leftBadge }
+        if let topBadge { lastObservedBadgeBySeat[.top] = topBadge }
         if let rightBadge { lastObservedBadgeBySeat[.right] = rightBadge }
 
-        // 10. 帧间差额提示（有角标且无恶意熔断）
-        updateMissingDeltaAndAlert(leftBadge: leftBadge, rightBadge: rightBadge)
+        // 10. 帧间差额提示（活跃对手角标全部存在时计算，正确扣减留底未发废牌）
+        updateMissingDeltaAndAlert(leftBadge: leftBadge, topBadge: topBadge, rightBadge: rightBadge)
         lastProcessedFingerprint = report.tableFingerprint
         lastProcessedAt = receivedAt
 
+        let shortTitle = catalogEntry.builtInVariant != nil ? variant.shortBadgeTitle : catalogEntry.shortDisplayTitle
         let summary: String = {
             if !deductedLabels.isEmpty {
                 return "已记 " + deductedLabels.joined(separator: " ")
@@ -349,7 +415,7 @@ final class PureCardCounterEngine: ObservableObject {
             if phase == .bidding {
                 return "叫分锁定(16) · 外余\(unknownOutsideHandTotal)张"
             }
-            return "\(variant.shortBadgeTitle) · 外余\(unknownOutsideHandTotal)张"
+            return "\(shortTitle) · 外余\(unknownOutsideHandTotal)张"
         }()
         lastStatusSummary = summary
 
@@ -454,16 +520,31 @@ final class PureCardCounterEngine: ObservableObject {
         phase = .playing
     }
 
-    private func updateMissingDeltaAndAlert(leftBadge: Int?, rightBadge: Int?) {
-        guard phase == .playing,
-              !isBadgeHiddenRoom,
-              let l = leftBadge,
-              let r = rightBadge else {
+    private func updateMissingDeltaAndAlert(leftBadge: Int?, topBadge: Int?, rightBadge: Int?) {
+        guard phase == .playing, !isBadgeHiddenRoom else {
             missingDelta = 0
             alertBanner = nil
             return
         }
-        let delta = unknownOutsideHandTotal - (l + r)
+        var oppSum = 0
+        for seat in catalogEntry.activeOpponentSeats {
+            let val: Int? = {
+                switch seat {
+                case .left: return leftBadge
+                case .top: return topBadge
+                case .right: return rightBadge
+                case .selfSeat: return nil
+                }
+            }()
+            guard let val else {
+                missingDelta = 0
+                alertBanner = nil
+                return
+            }
+            oppSum += val
+        }
+        let expectedOutside = oppSum + catalogEntry.undealtReserveCount
+        let delta = unknownOutsideHandTotal - expectedOutside
         missingDelta = delta
         if delta > 0 {
             alertBanner = "漏\(delta)张"

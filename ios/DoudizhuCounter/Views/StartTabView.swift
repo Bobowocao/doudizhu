@@ -1,6 +1,6 @@
 //
 // StartTabView.swift
-// DoudizhuCounter (v2.1.0 - Tab 1「开始」：平台选择、三模卡片、规则胶囊、动态 DouZero 区与光晕启停按钮)
+// DoudizhuCounter (v2.2.0 - Tab 1「开始」：79 平台切换、31 玩法直达、P0 快捷卡、级牌快捷切换与启停按钮)
 //
 #if canImport(SwiftUI) && canImport(UIKit)
 import SwiftUI
@@ -85,6 +85,12 @@ struct StartTabView: View {
     @ObservedObject var monitor: BackgroundScreenshotMonitor
 
     @State private var glowPulse: Bool = false
+    @State private var showGamePickerSheet: Bool = false
+    @State private var showPlatformPickerSheet: Bool = false
+
+    private let levelRanksOrder: [CardRank] = [
+        .two, .three, .four, .five, .six, .seven, .eight, .nine, .ten, .jack, .queen, .king, .ace,
+    ]
 
     private var isPiPRunning: Bool {
         pip.isUserArmed || pip.isActive || monitor.isMonitoring
@@ -98,7 +104,7 @@ struct StartTabView: View {
     }
 
     private var currentRemainingTotal: Int {
-        pipeline.gameVariant.isPureCounterOnly
+        pipeline.isPureCounterActive
             ? pureCounter.unknownOutsideHandTotal
             : tracker.unknownOutsideHand.values.reduce(0, +)
     }
@@ -113,9 +119,13 @@ struct StartTabView: View {
                 VStack(spacing: 16) {
                     topHeaderBar
                     modeSelectionGrid
+                    allCatalogBannerCard
+                    if pipeline.activeCatalogEntry.specialRules.hasLevelCard {
+                        levelRankQuickSelectorCard
+                    }
                     rulePillsRow
                     liveSummaryStrip
-                    if pipeline.gameVariant == .doudizhu {
+                    if pipeline.isDouZeroEligible {
                         douZeroControlCard
                     }
                     masterActionSection
@@ -128,9 +138,25 @@ struct StartTabView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) {
-                    Text("一壳三模 · 记牌助手")
+                    Text("全能多游戏 · 记牌助手")
                         .font(.system(size: 16, weight: .semibold, design: .rounded))
                 }
+            }
+            .sheet(isPresented: $showGamePickerSheet) {
+                GameCatalogPickerSheet(
+                    tracker: tracker,
+                    pipeline: pipeline,
+                    pip: pip,
+                    inputManager: inputManager
+                )
+            }
+            .sheet(isPresented: $showPlatformPickerSheet) {
+                PlatformCatalogPickerSheet(
+                    tracker: tracker,
+                    pipeline: pipeline,
+                    pip: pip,
+                    inputManager: inputManager
+                )
             }
         }
         .onAppear {
@@ -148,23 +174,31 @@ struct StartTabView: View {
                 ForEach(PlatformPreset.allCases) { preset in
                     Button {
                         pipeline.setPlatformPreset(preset)
+                        _ = inputManager.bindActivePiPSession(tracker: tracker, pipeline: pipeline, pip: pip)
                     } label: {
                         HStack {
                             Text(preset.displayName)
-                            if pipeline.platformPreset == preset {
+                            if pipeline.selectedPlatformId == "weile" && pipeline.platformPreset == preset {
                                 Image(systemName: "checkmark")
                             }
                         }
                     }
+                }
+                Divider()
+                Button {
+                    showPlatformPickerSheet = true
+                } label: {
+                    Label("选择全部 \(pipeline.activeCatalog.platforms.count) 个平台...", systemImage: "square.grid.2x2")
                 }
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "gamecontroller.fill")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Color.accentColor)
-                    Text(pipeline.platformPreset.displayName)
+                    Text(pipeline.selectedPlatformShortName)
                         .font(.system(size: 14, weight: .semibold, design: .rounded))
                         .foregroundStyle(Color.primary)
+                        .lineLimit(1)
                     Image(systemName: "chevron.down")
                         .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(Color.secondary)
@@ -209,7 +243,7 @@ struct StartTabView: View {
             spacing: 10
         ) {
             ForEach(GameVariant.allCases) { variant in
-                let isSelected = (pipeline.gameVariant == variant)
+                let isSelected = (pipeline.activeCatalogEntry.builtInVariant == variant)
                 Button {
                     let impact = UIImpactFeedbackGenerator(style: .light)
                     impact.impactOccurred()
@@ -271,6 +305,107 @@ struct StartTabView: View {
     }
 
     @ViewBuilder
+    private var allCatalogBannerCard: some View {
+        let isExtendedMode = (pipeline.activeCatalogEntry.builtInVariant == nil)
+        Button {
+            showGamePickerSheet = true
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: isExtendedMode ? "sparkles.rectangle.stack.fill" : "square.grid.3x3.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(isExtendedMode ? Color.white : Color.accentColor)
+                    .frame(width: 34, height: 34)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10)
+                            .fill(isExtendedMode ? Color.accentColor : Color.accentColor.opacity(0.12))
+                    )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(isExtendedMode ? "当前扩展玩法：\(pipeline.activeCatalogEntry.name)" : "全量 \(pipeline.activeCatalog.games.count) 种扑克玩法库")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                    Text(
+                        isExtendedMode
+                            ? "\(pipeline.activeCatalogEntry.playerCount)人 · \(pipeline.activeCatalogEntry.decks)副\(pipeline.activeCatalogEntry.totalCards)张 · 点击切换"
+                            : "支持跑得快、掼蛋、双扣、五十K、升级、打拱、红十、自由自定义"
+                    )
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundStyle(Color.secondary)
+                    .lineLimit(1)
+                }
+                Spacer()
+                Text("切换")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.accentColor.opacity(0.12))
+                    .foregroundStyle(Color.accentColor)
+                    .clipShape(Capsule())
+            }
+            .padding(12)
+            .background(Color(.secondarySystemGroupedBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .stroke(isExtendedMode ? Color.accentColor : Color.primary.opacity(0.06), lineWidth: isExtendedMode ? 2 : 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var levelRankQuickSelectorCard: some View {
+        let levelRemaining = pureCounter.unknownOutsideHand[pipeline.currentLevelRank] ?? 0
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("级牌与逢人配（打 \(pipeline.currentLevelRank.displayTitle)）", systemImage: "star.circle.fill")
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.orange)
+                Spacer()
+                Text("级牌余 \(levelRemaining) 张")
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Color.primary)
+                if pipeline.activeCatalogEntry.specialRules.hasFengRenPei {
+                    Text("· 逢人配 \(pureCounter.fengRenPeiRemaining)/2")
+                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        .foregroundStyle(Color.orange)
+                }
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(levelRanksOrder, id: \.self) { rank in
+                        let selected = (pipeline.currentLevelRank == rank)
+                        Button {
+                            let impact = UIImpactFeedbackGenerator(style: .light)
+                            impact.impactOccurred()
+                            pipeline.setCurrentLevelRank(rank, tracker: tracker)
+                            _ = inputManager.bindActivePiPSession(tracker: tracker, pipeline: pipeline, pip: pip)
+                        } label: {
+                            Text(rank.displayTitle)
+                                .font(.system(size: 12, weight: .bold, design: .rounded))
+                                .frame(minWidth: 30)
+                                .padding(.vertical, 6)
+                                .padding(.horizontal, 6)
+                                .background(selected ? Color.orange : Color(.tertiarySystemGroupedBackground))
+                                .foregroundStyle(selected ? Color.white : Color.primary)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .stroke(Color.orange.opacity(0.35), lineWidth: 1)
+        )
+    }
+
+    @ViewBuilder
     private var rulePillsRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
@@ -296,7 +431,7 @@ struct StartTabView: View {
     private var liveSummaryStrip: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("\(pipeline.gameVariant.displayName) · 第 \(currentRoundSeq) 局")
+                Text("\(pipeline.activeCatalogEntry.shortDisplayTitle) · 第 \(currentRoundSeq) 局")
                     .font(.system(size: 14, weight: .bold, design: .rounded))
                     .foregroundStyle(Color.primary)
                 Spacer()
@@ -305,7 +440,7 @@ struct StartTabView: View {
                     .foregroundStyle(Color.accentColor)
             }
 
-            if pipeline.gameVariant.isPureCounterOnly {
+            if pipeline.isPureCounterActive {
                 HStack(spacing: 8) {
                     Text(pureCounter.phase.rawValue)
                         .font(.system(size: 11, weight: .semibold, design: .rounded))
@@ -485,7 +620,7 @@ struct StartTabView: View {
 
             Text(
                 pipeline.captureChannel == .replayKit
-                    ? "点击圆形按钮呼起系统录屏，扩展内 3.5 FPS 轻量识牌实时驱动悬浮窗"
+                    ? "点击圆形按钮呼起系统录屏，扩展轻量 2 FPS 传图 + 主 App 满血识图"
                     : "快捷指令模式：点亮悬浮窗后，配合“轻点背面/小白点”静默传帧记牌"
             )
             .font(.system(size: 11, weight: .medium, design: .rounded))
@@ -587,7 +722,8 @@ struct StartTabView: View {
     }
 
     private func startPiPOnly() {
-        let isPure = pipeline.gameVariant.isPureCounterOnly
+        let isPure = pipeline.isPureCounterActive
+        let pipCtx = pipeline.activePiPGameContext(tracker: tracker)
         pip.startPiP(
             initialCounts: pipeline.activeDisplayCounts(tracker: tracker),
             roundSequence: pipeline.activeDisplayRoundSequence(tracker: tracker),
@@ -598,7 +734,8 @@ struct StartTabView: View {
             isDouZeroEnabled: isPure ? false : pipeline.isDouZeroEnabled,
             playStyle: pipeline.douZeroPlayStyle,
             isHardFuse: isPure ? false : pipeline.isHardLedgerFuseForAI,
-            gameVariant: pipeline.gameVariant
+            gameVariant: pipeline.gameVariant,
+            gameContext: pipCtx
         )
     }
 }

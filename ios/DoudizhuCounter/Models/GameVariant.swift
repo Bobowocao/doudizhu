@@ -50,16 +50,75 @@ enum GameVariant: String, CaseIterable, Codable, Identifiable, Sendable {
 
 struct GameRuleProfile: Equatable, Codable, Sendable {
     let variant: GameVariant
+    let catalogGameId: String
     let totalCards: Int
     let hasJokers: Bool
+    let decks: Int
+    let playerCount: Int
     let initialSelfHandCount: Int
     let kittyCount: Int
+    let undealtReserveCount: Int
     let maxSelfHandCount: Int
     let hasBiddingLock: Bool
     let allowsAI: Bool
     let allowsVoice: Bool
+    let hasLevelCard: Bool
+    let hasFengRenPei: Bool
+    let hasTrumpSuit: Bool
+    let extraWildcardCount: Int
+    let rankCapsOverride: [String: Int]?
     let rulePills: [String]
     let displayRanks: [CardRank]
+
+    init(
+        variant: GameVariant,
+        catalogGameId: String? = nil,
+        totalCards: Int,
+        hasJokers: Bool,
+        decks: Int = 1,
+        playerCount: Int = 3,
+        initialSelfHandCount: Int,
+        kittyCount: Int,
+        undealtReserveCount: Int = 0,
+        maxSelfHandCount: Int,
+        hasBiddingLock: Bool,
+        allowsAI: Bool,
+        allowsVoice: Bool,
+        hasLevelCard: Bool = false,
+        hasFengRenPei: Bool = false,
+        hasTrumpSuit: Bool = false,
+        extraWildcardCount: Int = 0,
+        rankCapsOverride: [String: Int]? = nil,
+        rulePills: [String],
+        displayRanks: [CardRank]
+    ) {
+        self.variant = variant
+        self.catalogGameId = catalogGameId ?? {
+            switch variant {
+            case .doudizhu: return "doudizhu_classic_3p"
+            case .wakeng: return "wakeng_shaanxi_3p"
+            case .sandai: return "sandai_shaanxi_3p"
+            }
+        }()
+        self.totalCards = totalCards
+        self.hasJokers = hasJokers
+        self.decks = decks
+        self.playerCount = playerCount
+        self.initialSelfHandCount = initialSelfHandCount
+        self.kittyCount = kittyCount
+        self.undealtReserveCount = undealtReserveCount
+        self.maxSelfHandCount = maxSelfHandCount
+        self.hasBiddingLock = hasBiddingLock
+        self.allowsAI = allowsAI
+        self.allowsVoice = allowsVoice
+        self.hasLevelCard = hasLevelCard
+        self.hasFengRenPei = hasFengRenPei
+        self.hasTrumpSuit = hasTrumpSuit
+        self.extraWildcardCount = extraWildcardCount
+        self.rankCapsOverride = rankCapsOverride
+        self.rulePills = rulePills
+        self.displayRanks = displayRanks
+    }
 
     /// 挖坑 & 三代统一采用头牌在左的 13 列顺序：`3 | 2 | A | K | Q | J | 10 | 9 | 8 | 7 | 6 | 5 | 4`
     static let shaanxiPureDisplayRanks: [CardRank] = [
@@ -68,6 +127,9 @@ struct GameRuleProfile: Equatable, Codable, Sendable {
     ]
 
     func maxCount(for rank: CardRank) -> Int {
+        if let rankCapsOverride {
+            return rankCapsOverride[rank.rawValue] ?? 0
+        }
         switch variant {
         case .doudizhu:
             return rank.initialCount

@@ -196,6 +196,14 @@ final class AutoFramePipeline: ObservableObject {
     @Published private(set) var isNewRoundHapticEnabled: Bool = true
     @Published private(set) var isSpeakerMuteLockEnabled: Bool = true
 
+    // v2.2.0 全量 31 玩法 & 79 平台数据驱动状态
+    let activeCatalog: GameCatalog = GameCatalogStore.loadDefaultOrFallback()
+    @Published private(set) var activeCatalogEntry: GameCatalogEntry = GameCatalogStore.classicDoudizhuFallback
+    @Published private(set) var selectedPlatformId: String = "weile"
+    @Published private(set) var customGameDraft: CustomGameRuleDraft = .default
+    @Published private(set) var currentLevelRank: CardRank = .two
+    @Published private(set) var lastROIResolutionNote: String = "微乐老版 App 标定 ROI"
+
     let pureCounter = PureCardCounterEngine()
     private let broadcastBridge = SharedBroadcastBridge()
     var onBroadcastConfigChanged: ((BroadcastSessionConfig) -> Void)?
@@ -256,12 +264,80 @@ final class AutoFramePipeline: ObservableObject {
         SelfPlayerRole.derived(from: landlordSeat)
     }
 
+    /// 严格仅经典三人斗地主允许挂载 DouZero AI 与语音，其余 30 个玩法统一走纯记牌管线
+    var isDouZeroEligible: Bool {
+        activeCatalogEntry.isClassicDouZeroDoudizhu
+    }
+
+    var isPureCounterActive: Bool {
+        !isDouZeroEligible
+    }
+
     /// 当前活跃模式的对手余牌角标快照（用于主 App 满血识图角标差值零漏牌强校验）
     var activeOpponentBadges: (left: Int?, right: Int?) {
-        if gameVariant.isPureCounterOnly {
+        if isPureCounterActive {
             return (pureCounter.leftRemainingCount, pureCounter.rightRemainingCount)
         }
         return (exclusionEngine.lastValidLeftCount, exclusionEngine.lastValidRightCount)
+    }
+
+    var activeTopOpponentBadge: Int? {
+        isPureCounterActive ? pureCounter.topRemainingCount : nil
+    }
+
+    var activeResolvedROI: ResolvedPlatformROI {
+        activeCatalog.resolveROI(
+            gameId: activeCatalogEntry.id,
+            platformId: selectedPlatformId,
+            legacyWeilePreset: platformPreset
+        )
+    }
+
+    var activeROIProfile: PlatformROIProfile {
+        activeResolvedROI.profile
+    }
+
+    var selectedPlatformShortName: String {
+        if selectedPlatformId == "weile" {
+            return platformPreset.shortLabel
+        }
+        let raw = activeCatalog.platform(id: selectedPlatformId)?.displayName ?? selectedPlatformId
+        if let paren = raw.firstIndex(of: "（") {
+            return String(raw[..<paren])
+        }
+        return String(raw.prefix(8))
+    }
+
+    func activePiPGameContext(tracker: GameTrackerState) -> PiPGameContext {
+        let entry = activeCatalogEntry
+        let isPure = isPureCounterActive
+        let fengRemaining: Int = {
+            guard entry.specialRules.hasFengRenPei else { return 0 }
+            if isPure {
+                return pureCounter.fengRenPeiRemaining
+            }
+            return min(2, tracker.unknownOutsideHand[currentLevelRank] ?? 0)
+        }()
+        return PiPGameContext(
+            gameId: entry.id,
+            gameShortName: entry.shortDisplayTitle,
+            platformShortName: selectedPlatformShortName,
+            playerCount: entry.playerCount,
+            decks: entry.decks,
+            totalCards: entry.totalCards,
+            displayRanks: activeDisplayRanks,
+            allowsAI: isDouZeroEligible,
+            hasLevelCard: entry.specialRules.hasLevelCard,
+            hasFengRenPei: entry.specialRules.hasFengRenPei,
+            hasTrumpSuit: entry.specialRules.hasTrumpSuit,
+            currentLevelRank: currentLevelRank,
+            fengRenPeiRemaining: fengRemaining,
+            undealtReserveCount: entry.undealtReserveCount,
+            leftRemainingCount: isPure ? pureCounter.leftRemainingCount : exclusionEngine.lastValidLeftCount,
+            topRemainingCount: isPure ? pureCounter.topRemainingCount : nil,
+            rightRemainingCount: isPure ? pureCounter.rightRemainingCount : exclusionEngine.lastValidRightCount,
+            variant: gameVariant
+        )
     }
 
     var isHardLedgerFuseForAI: Bool {
@@ -377,20 +453,41 @@ final class AutoFramePipeline: ObservableObject {
         self.douZeroPlayStyle = DouZeroPreferencesStore.loadUserSelectableStyle(from: preferencesDefaults)
         self.advisorOutputMode = AdvisorOutputModeStore.load(from: preferencesDefaults)
         let savedVariant = AppPreferencesStore.loadVariant(from: preferencesDefaults)
-        self.gameVariant = savedVariant
-        self.platformPreset = AppPreferencesStore.loadPlatform(from: preferencesDefaults)
+        let savedPlatformPreset = AppPreferencesStore.loadPlatform(from: preferencesDefaults)
+        let savedCustomDraft = GameCatalogPreferencesStore.loadCustomDraft(from: preferencesDefaults)
+        let savedGameId = GameCatalogPreferencesStore.loadSelectedGameId(from: preferencesDefaults)
+        let savedPlatformId = GameCatalogPreferencesStore.loadSelectedPlatformId(from: preferencesDefaults)
+        let savedLevelRank = GameCatalogPreferencesStore.loadLevelRank(from: preferencesDefaults)
+
+        self.customGameDraft = savedCustomDraft
+        self.currentLevelRank = savedLevelRank
+        self.selectedPlatformId = (activeCatalog.platform(id: savedPlatformId) != nil) ? savedPlatformId : "weile"
+        self.platformPreset = savedPlatformPreset
+
+        let resolvedEntry: GameCatalogEntry = {
+            if savedGameId == "free_custom" {
+                return savedCustomDraft.toCatalogEntry()
+            }
+            return activeCatalog.game(id: savedGameId)
+                ?? activeCatalog.game(for: savedVariant)
+                ?? GameCatalogStore.classicDoudizhuFallback
+        }()
+        self.activeCatalogEntry = resolvedEntry
+        self.gameVariant = resolvedEntry.builtInVariant ?? .wakeng
         self.captureChannel = AppPreferencesStore.loadCaptureChannel(from: preferencesDefaults)
         self.appThemeMode = AppPreferencesStore.loadThemeMode(from: preferencesDefaults)
         self.isNewRoundHapticEnabled = AppPreferencesStore.loadNewRoundHapticEnabled(from: preferencesDefaults)
         let muteLock = AppPreferencesStore.loadSpeakerMuteLockEnabled(from: preferencesDefaults)
         self.isSpeakerMuteLockEnabled = muteLock
         self.voiceAdvisor.setSpeakerMuteLockEnabled(muteLock)
-        if savedVariant.isPureCounterOnly {
-            self.pureCounter.switchVariant(savedVariant)
+        self.pureCounter.setLevelRank(savedLevelRank)
+        if !resolvedEntry.isClassicDouZeroDoudizhu {
+            self.pureCounter.switchCatalogEntry(resolvedEntry)
         }
         self.pureCounter.onRoundDidReset = { [weak self] in
             self?.triggerNewRoundHapticIfNeeded()
         }
+        self.lastROIResolutionNote = activeResolvedROI.diagnosticSummary
         clearLegacyPersistedPauseFlags()
     }
 
@@ -676,7 +773,7 @@ final class AutoFramePipeline: ObservableObject {
                 case .selfSeat: return .selfPlayer
                 case .left: return .leftOpponent
                 case .right: return .rightOpponent
-                case nil: return .unknown
+                case .top, nil: return .unknown
                 }
             }()
             landlordLockSource = .none
@@ -2652,6 +2749,8 @@ final class AutoFramePipeline: ObservableObject {
                     rightConf = effConf
                 case .selfSeat:
                     mySig = AtomicCardAlgebra.classifyMove(AtomicCardAlgebra.vecFromRanks(play.cards))
+                case .top:
+                    break
                 }
             }
             if mySig == nil && !selfHealedCardsThisFrame.isEmpty {
@@ -2927,6 +3026,8 @@ final class AutoFramePipeline: ObservableObject {
                         return nil
                     case .selfSeat:
                         return tracker.knownHandTotal
+                    case .top:
+                        return activeLedger?.topCount
                     }
                 }()
                 lastCommittedTablePlayBySeat[item.seat] = CommittedSeatPlayState(
@@ -3848,6 +3949,7 @@ final class AutoFramePipeline: ObservableObject {
         switch seat {
         case .selfSeat: return "本方"
         case .left: return "对手/左侧"
+        case .top: return "对手/顶家"
         case .right: return "对手/右侧"
         }
     }
@@ -4001,52 +4103,100 @@ final class AutoFramePipeline: ObservableObject {
         return outcomes
     }
 
-    // MARK: - v2.1.0 Multi-Game & Dual-Channel Support
+    // MARK: - v2.1.0 & v2.2.0 Multi-Game & Dual-Channel Support
 
     var activeRuleProfile: GameRuleProfile {
-        GameRuleProfile.profile(for: gameVariant)
+        GameRuleProfile.from(catalogEntry: activeCatalogEntry)
     }
 
     var activeDisplayRanks: [CardRank] {
-        activeRuleProfile.displayRanks
+        activeCatalogEntry.activeDisplayRanks
     }
 
     var activeAlertBanner: String? {
-        gameVariant.isPureCounterOnly ? pureCounter.alertBanner : reconciliationSummary.pipAlertText
+        isPureCounterActive ? pureCounter.alertBanner : reconciliationSummary.pipAlertText
     }
 
     func activeDisplayCounts(tracker: GameTrackerState) -> [CardRank: Int] {
-        gameVariant.isPureCounterOnly ? pureCounter.unknownOutsideHand : tracker.activeDisplayCounts
+        isPureCounterActive ? pureCounter.unknownOutsideHand : tracker.activeDisplayCounts
     }
 
     func activeDisplayRoundSequence(tracker: GameTrackerState) -> Int {
-        gameVariant.isPureCounterOnly ? pureCounter.roundSequence : tracker.roundSequence
+        isPureCounterActive ? pureCounter.roundSequence : tracker.roundSequence
     }
 
     func activeDisplayHasSelfHand(tracker: GameTrackerState) -> Bool {
-        gameVariant.isPureCounterOnly ? pureCounter.hasSelfHand : tracker.hasSelfHand
+        isPureCounterActive ? pureCounter.hasSelfHand : tracker.hasSelfHand
     }
 
     func setGameVariant(_ variant: GameVariant, tracker: GameTrackerState) {
-        AppPreferencesStore.saveVariant(variant, to: preferencesDefaults)
-        let changed = (gameVariant != variant)
-        gameVariant = variant
-        if changed {
-            tracker.startNewRound(archiveReason: "切换玩法 \(variant.displayName)")
-            resetPipelineHistory()
-            if variant.isPureCounterOnly {
-                pureCounter.switchVariant(variant)
-            } else {
-                pureCounter.resetRound(reason: "切换至斗地主待命", triggerHaptic: false)
+        let targetId: String = {
+            switch variant {
+            case .doudizhu: return "doudizhu_classic_3p"
+            case .wakeng: return "wakeng_shaanxi_3p"
+            case .sandai: return "sandai_shaanxi_3p"
             }
-            lastDecisionText = "已切换至 \(variant.displayName)（\(variant.shortSubtitle)）"
+        }()
+        setActiveGame(id: targetId, tracker: tracker)
+    }
+
+    func setActiveGame(id gameId: String, tracker: GameTrackerState) {
+        let nextEntry: GameCatalogEntry = {
+            if gameId == "free_custom" {
+                return customGameDraft.toCatalogEntry()
+            }
+            return activeCatalog.game(id: gameId) ?? GameCatalogStore.classicDoudizhuFallback
+        }()
+        let changed = (activeCatalogEntry.id != nextEntry.id) || (nextEntry.id == "free_custom" && activeCatalogEntry != nextEntry)
+        let mappedVariant = nextEntry.builtInVariant ?? .wakeng
+        AppPreferencesStore.saveVariant(mappedVariant, to: preferencesDefaults)
+        GameCatalogPreferencesStore.saveSelectedGameId(nextEntry.id, to: preferencesDefaults)
+
+        activeCatalogEntry = nextEntry
+        gameVariant = mappedVariant
+        lastROIResolutionNote = activeResolvedROI.diagnosticSummary
+
+        if changed {
+            tracker.configure(catalogEntry: nextEntry, archiveReason: "切换玩法 \(nextEntry.name)")
+            tracker.setLevelRank(currentLevelRank)
+            resetPipelineHistory()
+            cancelPendingInferenceAndClearRecommendation()
+            pureCounter.setLevelRank(currentLevelRank)
+            if nextEntry.isClassicDouZeroDoudizhu {
+                pureCounter.resetRound(reason: "切换至斗地主待命", triggerHaptic: false)
+            } else {
+                pureCounter.switchCatalogEntry(nextEntry)
+            }
+            let desc = nextEntry.rulePills.joined(separator: " · ")
+            lastDecisionText = "已切换至 \(nextEntry.name)（\(desc)）"
         }
         syncBroadcastConfig(isActive: false)
     }
 
     func setPlatformPreset(_ preset: PlatformPreset) {
         platformPreset = AppPreferencesStore.savePlatform(preset, to: preferencesDefaults)
+        selectedPlatformId = GameCatalogPreferencesStore.saveSelectedPlatformId("weile", to: preferencesDefaults)
+        lastROIResolutionNote = activeResolvedROI.diagnosticSummary
         syncBroadcastConfig(isActive: false)
+    }
+
+    func setSelectedPlatform(id platformId: String) {
+        let safeId = (activeCatalog.platform(id: platformId) != nil) ? platformId : "weile"
+        selectedPlatformId = GameCatalogPreferencesStore.saveSelectedPlatformId(safeId, to: preferencesDefaults)
+        lastROIResolutionNote = activeResolvedROI.diagnosticSummary
+        syncBroadcastConfig(isActive: false)
+    }
+
+    func updateCustomGameDraft(_ draft: CustomGameRuleDraft, tracker: GameTrackerState) {
+        customGameDraft = GameCatalogPreferencesStore.saveCustomDraft(draft, to: preferencesDefaults)
+        setActiveGame(id: "free_custom", tracker: tracker)
+    }
+
+    func setCurrentLevelRank(_ rank: CardRank, tracker: GameTrackerState) {
+        let saved = GameCatalogPreferencesStore.saveLevelRank(rank, to: preferencesDefaults)
+        currentLevelRank = saved
+        tracker.setLevelRank(saved)
+        pureCounter.setLevelRank(saved)
     }
 
     func setCaptureChannel(_ mode: CaptureChannelMode) {
@@ -4096,7 +4246,7 @@ final class AutoFramePipeline: ObservableObject {
         tracker: GameTrackerState,
         onStateChanged: (() -> (Bool, Double))? = nil
     ) {
-        if gameVariant.isPureCounterOnly {
+        if isPureCounterActive {
             if pureCounter.applyManualDecrement(rank: rank) {
                 lastDecisionText = pureCounter.lastStatusSummary
                 _ = onStateChanged?()
@@ -4111,7 +4261,7 @@ final class AutoFramePipeline: ObservableObject {
         tracker: GameTrackerState,
         onStateChanged: (() -> (Bool, Double))? = nil
     ) {
-        if gameVariant.isPureCounterOnly {
+        if isPureCounterActive {
             if pureCounter.applyManualIncrement(rank: rank) {
                 lastDecisionText = pureCounter.lastStatusSummary
                 _ = onStateChanged?()
@@ -4126,7 +4276,7 @@ final class AutoFramePipeline: ObservableObject {
         tracker: GameTrackerState,
         onStateChanged: (() -> (Bool, Double))? = nil
     ) -> Bool {
-        if gameVariant.isPureCounterOnly {
+        if isPureCounterActive {
             let undone = pureCounter.undoLastManualChange()
             if undone {
                 lastDecisionText = pureCounter.lastStatusSummary
@@ -4138,7 +4288,7 @@ final class AutoFramePipeline: ObservableObject {
     }
 
     func resetUnifiedRound(tracker: GameTrackerState, reason: String = "手动重置") {
-        if gameVariant.isPureCounterOnly {
+        if isPureCounterActive {
             pureCounter.resetRound(reason: reason, triggerHaptic: true)
             lastDecisionText = pureCounter.lastStatusSummary
         } else {

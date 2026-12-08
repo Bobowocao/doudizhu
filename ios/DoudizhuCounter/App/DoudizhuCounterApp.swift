@@ -58,7 +58,7 @@ struct DoudizhuCounterApp: App {
                             pip?.updateAutoCaptureTimerBanner(banner)
                         }
                         pipeline.onRecommendationUpdatedWithForce = { [weak pip, weak pipeline, weak tracker] recommendation, forceRefresh in
-                            guard pipeline?.gameVariant == .doudizhu else { return }
+                            guard pipeline?.isDouZeroEligible == true else { return }
                             let liveHand = (pipeline?.liveSelfHand.values.reduce(0, +) ?? 0) > 0
                                 ? pipeline?.liveSelfHand
                                 : tracker?.knownHand
@@ -71,7 +71,7 @@ struct DoudizhuCounterApp: App {
                             )
                         }
                         pipeline.onRecommendationUpdated = { [weak pip, weak pipeline, weak tracker] recommendation in
-                            guard pipeline?.gameVariant == .doudizhu else { return }
+                            guard pipeline?.isDouZeroEligible == true else { return }
                             let liveHand = (pipeline?.liveSelfHand.values.reduce(0, +) ?? 0) > 0
                                 ? pipeline?.liveSelfHand
                                 : tracker?.knownHand

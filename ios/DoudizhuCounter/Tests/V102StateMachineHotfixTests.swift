@@ -123,7 +123,7 @@ final class V102StateMachineHotfixTests: XCTestCase {
         switch seat {
         case .left: x = 420
         case .right: x = 1850
-        case .selfSeat: x = 1120
+        case .selfSeat, .top: x = 1120
         }
         return TableSeatPlay(
             seat: seat,

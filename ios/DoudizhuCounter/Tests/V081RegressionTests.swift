@@ -41,7 +41,7 @@ final class V081RegressionTests: XCTestCase {
         switch seat {
         case .left: midX = 520
         case .right: midX = 1980
-        case .selfSeat: midX = 1280
+        case .selfSeat, .top: midX = 1280
         }
         return TableSeatPlay(
             seat: seat,

@@ -321,9 +321,12 @@ final class ScreenshotInputManager: ObservableObject {
         let hb = next.frame.envelope.heartbeat
         let activeConfig = latestLoopbackConfigSnapshot()
         let prevBadges = boundPipeline?.activeOpponentBadges ?? (nil, nil)
-        let isPure = activeConfig.variant.isPureCounterOnly
-        let ruleProfile = GameRuleProfile.profile(for: activeConfig.variant)
-        let roiProfile = PlatformROIProfile.defaultProfile(for: activeConfig.platform)
+        let prevTopBadge = boundPipeline?.activeTopOpponentBadge
+        let isPure = boundPipeline?.isPureCounterActive ?? activeConfig.variant.isPureCounterOnly
+        let ruleProfile = boundPipeline?.activeRuleProfile ?? GameRuleProfile.profile(for: activeConfig.variant)
+        let resolvedROI = boundPipeline?.activeResolvedROI
+        let roiProfile = resolvedROI?.profile ?? PlatformROIProfile.defaultProfile(for: activeConfig.platform)
+        let roiSummary = resolvedROI?.diagnosticSummary
 
         replayKitVisionQueue.async { [weak self] in
             let decodeT0 = CFAbsoluteTimeGetCurrent()
@@ -348,7 +351,9 @@ final class ScreenshotInputManager: ObservableObject {
                     ruleProfile: ruleProfile,
                     roiProfile: roiProfile,
                     skipActionButtonsScan: isPure,
-                    previousOpponentBadges: prevBadges
+                    previousOpponentBadges: prevBadges,
+                    previousTopBadge: prevTopBadge,
+                    roiResolutionSummary: roiSummary
                 )
                 Task { @MainActor [weak self] in
                     guard let self else { return }
@@ -392,10 +397,12 @@ final class ScreenshotInputManager: ObservableObject {
 
         let handCount = report.confirmedHandCards.count
         let oppLeft = report.leftRemainingCount.map(String.init) ?? "-"
+        let oppTop = report.topRemainingCount.map(String.init) ?? "-"
         let oppRight = report.rightRemainingCount.map(String.init) ?? "-"
+        let roiTag = report.roiResolutionSummary.map { " | ROI:\($0)" } ?? ""
         let tableDesc = report.tableCards.isEmpty ? report.tableStatus : report.tableCards.map(\.displayTitle).joined()
         let coreMLMsText = report.coreMLRescueElapsedMs.map { String(format: "%.1fms", $0) } ?? "未触发"
-        let summaryLine = "手牌\(handCount)张 | 桌面:\(tableDesc)(\(report.tableCards.count)张, rows=\(report.detectedTableRows)) | 左\(oppLeft)/右\(oppRight) | 解码=\(String(format: "%.1f", decodeMs))ms, 识图=\(String(format: "%.1f", report.processingTimeMs))ms, CoreML识图耗时=\(coreMLMsText)"
+        let summaryLine = "手牌\(handCount)张 | 桌面:\(tableDesc)(\(report.tableCards.count)张, rows=\(report.detectedTableRows)) | 左\(oppLeft)/顶\(oppTop)/右\(oppRight) | 解码=\(String(format: "%.1f", decodeMs))ms, 识图=\(String(format: "%.1f", report.processingTimeMs))ms, CoreML识图耗时=\(coreMLMsText)\(roiTag)"
         lastBroadcastRecognitionSummary = summaryLine
         appendBlackBoxLog("[满血识图#\(seq)] \(summaryLine) \(report.visionSourceTag)")
         for rescueLog in report.badgeDeltaRescueLogs {
@@ -413,11 +420,12 @@ final class ScreenshotInputManager: ObservableObject {
         lastReport = report
         lastComparison = FrameComparisonEngine.compare(previous: previousReport, current: report)
 
-        if pipeline.gameVariant.isPureCounterOnly {
+        if pipeline.isPureCounterActive {
+            let gameBadge = pipeline.activeCatalogEntry.shortDisplayTitle
             let pureOutcome = pipeline.pureCounter.processReport(report, receivedAt: report.recognizedAt)
             let pipResult = bindActivePiPSession(tracker: tracker, pipeline: pipeline, pip: pip)
-            statusMessage = "[ReplayKit·\(pipeline.gameVariant.shortBadgeTitle)] 第\(pipeline.pureCounter.roundSequence)局 · \(pureOutcome.deductedSummary)（\(String(format: "%.1f", report.processingTimeMs)) ms）"
-            appendBlackBoxLog("[PiP刷新·\(pipeline.gameVariant.shortBadgeTitle)] \(pureOutcome.deductedSummary) (enqueued=\(pipResult.0))")
+            statusMessage = "[ReplayKit·\(gameBadge)] 第\(pipeline.pureCounter.roundSequence)局 · \(pureOutcome.deductedSummary)（\(String(format: "%.1f", report.processingTimeMs)) ms）"
+            appendBlackBoxLog("[PiP刷新·\(gameBadge)] \(pureOutcome.deductedSummary) (enqueued=\(pipResult.0))")
             return
         }
 
@@ -504,11 +512,12 @@ final class ScreenshotInputManager: ObservableObject {
         lastReport = report
         lastComparison = FrameComparisonEngine.compare(previous: previousReport, current: report)
 
-        if pipeline.gameVariant.isPureCounterOnly {
+        if pipeline.isPureCounterActive {
+            let gameBadge = pipeline.activeCatalogEntry.shortDisplayTitle
             let pureOutcome = pipeline.pureCounter.processReport(report, receivedAt: report.recognizedAt)
             let pipResult = bindActivePiPSession(tracker: tracker, pipeline: pipeline, pip: pip)
-            statusMessage = "[ReplayKit·\(pipeline.gameVariant.shortBadgeTitle)] 第\(pipeline.pureCounter.roundSequence)局 · \(pureOutcome.deductedSummary)（\(String(format: "%.1f", report.processingTimeMs)) ms）"
-            appendBlackBoxLog("[PiP刷新·\(pipeline.gameVariant.shortBadgeTitle)] \(pureOutcome.deductedSummary) (enqueued=\(pipResult.0))")
+            statusMessage = "[ReplayKit·\(gameBadge)] 第\(pipeline.pureCounter.roundSequence)局 · \(pureOutcome.deductedSummary)（\(String(format: "%.1f", report.processingTimeMs)) ms）"
+            appendBlackBoxLog("[PiP刷新·\(gameBadge)] \(pureOutcome.deductedSummary) (enqueued=\(pipResult.0))")
             return
         }
 
@@ -570,7 +579,8 @@ final class ScreenshotInputManager: ObservableObject {
         pipeline: AutoFramePipeline,
         pip: PiPManager
     ) -> (Bool, Double) {
-        if pipeline.gameVariant.isPureCounterOnly {
+        let pipCtx = pipeline.activePiPGameContext(tracker: tracker)
+        if pipeline.isPureCounterActive {
             let pure = pipeline.pureCounter
             return pip.bindSession(
                 roundId: pure.roundId,
@@ -587,7 +597,8 @@ final class ScreenshotInputManager: ObservableObject {
                 isHardFuse: false,
                 alertBanner: pure.alertBanner,
                 rightPlayConfirmationText: nil,
-                gameVariant: pipeline.gameVariant
+                gameVariant: pipeline.gameVariant,
+                gameContext: pipCtx
             )
         }
         try? SessionPersistence.save(pipeline.makeCombinedSnapshot(tracker: tracker))
@@ -606,7 +617,8 @@ final class ScreenshotInputManager: ObservableObject {
             isHardFuse: pipeline.isHardLedgerFuseForAI,
             alertBanner: pipeline.reconciliationSummary.pipAlertText,
             rightPlayConfirmationText: pipeline.pipRightPlayConfirmationText,
-            gameVariant: .doudizhu
+            gameVariant: .doudizhu,
+            gameContext: pipCtx
         )
     }
 
@@ -864,8 +876,10 @@ final class ScreenshotInputManager: ObservableObject {
 
         do {
             let prevBadges = pipeline.activeOpponentBadges
+            let prevTopBadge = pipeline.activeTopOpponentBadge
+            let resolvedROI = pipeline.activeResolvedROI
             let report: ScreenshotRecognitionReport
-            if pipeline.gameVariant.isPureCounterOnly {
+            if pipeline.isPureCounterActive {
                 guard let buffer = BGRImageBuffer.from(uiImage: task.image) else {
                     throw NSError(
                         domain: "KnownLayoutCardRecognizer",
@@ -877,28 +891,22 @@ final class ScreenshotInputManager: ObservableObject {
                     from: buffer,
                     sourceLabel: task.sourceLabel,
                     ruleProfile: pipeline.activeRuleProfile,
-                    roiProfile: PlatformROIProfile.defaultProfile(for: pipeline.platformPreset),
+                    roiProfile: resolvedROI.profile,
                     skipActionButtonsScan: true,
-                    previousOpponentBadges: prevBadges
-                )
-            } else if pipeline.platformPreset == .weileMiniProgram,
-                      let buffer = BGRImageBuffer.from(uiImage: task.image) {
-                report = try recognizer.buildReport(
-                    from: buffer,
-                    sourceLabel: task.sourceLabel,
-                    ruleProfile: .profile(for: .doudizhu),
-                    roiProfile: PlatformROIProfile.defaultProfile(for: .weileMiniProgram),
-                    skipActionButtonsScan: false,
-                    previousOpponentBadges: prevBadges
+                    previousOpponentBadges: prevBadges,
+                    previousTopBadge: prevTopBadge,
+                    roiResolutionSummary: resolvedROI.diagnosticSummary
                 )
             } else if let buffer = BGRImageBuffer.from(uiImage: task.image) {
                 report = try recognizer.buildReport(
                     from: buffer,
                     sourceLabel: task.sourceLabel,
                     ruleProfile: .profile(for: .doudizhu),
-                    roiProfile: PlatformROIProfile.defaultProfile(for: .weileLegacyApp),
+                    roiProfile: resolvedROI.profile,
                     skipActionButtonsScan: false,
-                    previousOpponentBadges: prevBadges
+                    previousOpponentBadges: prevBadges,
+                    previousTopBadge: prevTopBadge,
+                    roiResolutionSummary: resolvedROI.diagnosticSummary
                 )
             } else {
                 report = try await recognizer.recognize(image: task.image, sourceLabel: task.sourceLabel)
@@ -907,11 +915,12 @@ final class ScreenshotInputManager: ObservableObject {
             lastReport = report
             lastComparison = FrameComparisonEngine.compare(previous: previousReport, current: report)
 
-            if pipeline.gameVariant.isPureCounterOnly {
+            if pipeline.isPureCounterActive {
+                let gameBadge = pipeline.activeCatalogEntry.shortDisplayTitle
                 let pureOutcome = pipeline.pureCounter.processReport(report, receivedAt: task.receivedAt)
                 _ = bindActivePiPSession(tracker: tracker, pipeline: pipeline, pip: pip)
                 let ms = String(format: "%.1f", report.processingTimeMs)
-                statusMessage = "[\(task.sourceKind.rawValue)·\(pipeline.gameVariant.shortBadgeTitle)] 第\(pipeline.pureCounter.roundSequence)局 · \(pureOutcome.deductedSummary)（纯记牌 \(ms) ms）"
+                statusMessage = "[\(task.sourceKind.rawValue)·\(gameBadge)] 第\(pipeline.pureCounter.roundSequence)局 · \(pureOutcome.deductedSummary)（纯记牌 \(ms) ms）"
                 return
             }
 

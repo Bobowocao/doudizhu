@@ -79,6 +79,9 @@ final class GameTrackerState: ObservableObject {
     @Published private(set) var unknownOutsideHandCeiling: Int? = nil
     @Published private(set) var playHistory: [DouZeroPlayRecord] = []
     @Published private(set) var lastValidPlay: DouZeroPlayRecord? = nil
+    @Published private(set) var activeCatalogEntry: GameCatalogEntry = GameCatalogStore.classicDoudizhuFallback
+    @Published private(set) var currentLevelRank: CardRank = .two
+    @Published private(set) var extraWildcardsRemaining: Int = 0
     @Published var viewMode: CountingViewMode = .unknownOutsideHand
 
     private(set) var hasSelfHand = false
@@ -90,15 +93,37 @@ final class GameTrackerState: ObservableObject {
     private var manualUndoStack: [(rank: CardRank, deltaPlayed: Int)] = []
     let confidenceThreshold: Double = 0.60
 
-    init(roundId: String = UUID().uuidString) {
+    init(roundId: String = UUID().uuidString, catalogEntry: GameCatalogEntry = GameCatalogStore.classicDoudizhuFallback) {
         self.roundId = roundId
+        self.activeCatalogEntry = catalogEntry
+        self.extraWildcardsRemaining = catalogEntry.extraWildcardCount
     }
 
-    /// 口径 4: 全桌尚未打出的牌（总牌库 54 - 已打出）
+    func configure(catalogEntry: GameCatalogEntry, archiveReason: String? = nil) {
+        activeCatalogEntry = catalogEntry
+        startNewRound(archiveReason: archiveReason ?? "切换玩法 \(catalogEntry.name)")
+    }
+
+    func setLevelRank(_ rank: CardRank) {
+        guard rank != .bigJoker && rank != .smallJoker else { return }
+        currentLevelRank = rank
+    }
+
+    var standardRankDeckTotal: Int {
+        CardRank.allCases.reduce(0) { $0 + activeCatalogEntry.maxCount(for: $1) }
+    }
+
+    var fengRenPeiRemaining: Int {
+        guard activeCatalogEntry.specialRules.hasFengRenPei else { return 0 }
+        return min(2, unknownOutsideHand[currentLevelRank] ?? 0)
+    }
+
+    /// 口径 4: 全桌尚未打出的牌（总牌库标准点数上限 - 已打出）
     var unplayedTotal: [CardRank: Int] {
         var result = CardRank.emptyCountMap()
         for rank in CardRank.allCases {
-            result[rank] = rank.initialCount - (playedCards[rank] ?? 0)
+            let cap = activeCatalogEntry.maxCount(for: rank)
+            result[rank] = max(0, cap - (playedCards[rank] ?? 0))
         }
         return result
     }
@@ -132,7 +157,8 @@ final class GameTrackerState: ObservableObject {
         playedCardsTotal == 0
             && knownHandTotal == 0
             && publicKitty.isEmpty
-            && unplayedTotal == CardRank.initialCountMap()
+            && extraWildcardsRemaining == activeCatalogEntry.extraWildcardCount
+            && unplayedTotal == activeCatalogEntry.initialCountMap()
             && verifyFiveViewConservation()
     }
 
@@ -144,16 +170,19 @@ final class GameTrackerState: ObservableObject {
         let unp = unplayedTotal
         let unk = unknownOutsideHand
         for rank in CardRank.allCases {
+            let cap = activeCatalogEntry.maxCount(for: rank)
             let k = knownHand[rank] ?? 0
             let p = playedCards[rank] ?? 0
             let u1 = unp[rank] ?? -1
             let u2 = unk[rank] ?? -1
-            if p < 0 || k < 0 || p + k > rank.initialCount { return false }
-            if u1 != rank.initialCount - p { return false }
+            if p < 0 || k < 0 || p + k > cap { return false }
+            if u1 != cap - p { return false }
             if u2 != u1 - k { return false }
         }
-        return (unplayedTotalCount + playedCardsTotal == 54)
-            && (unknownOutsideHandTotal + knownHandTotal + playedCardsTotal == 54)
+        let targetStdTotal = standardRankDeckTotal
+        return (unplayedTotalCount + playedCardsTotal == targetStdTotal)
+            && (unknownOutsideHandTotal + knownHandTotal + playedCardsTotal == targetStdTotal)
+            && (targetStdTotal + extraWildcardsRemaining == activeCatalogEntry.totalCards)
     }
 
     private func tightenUnknownCeiling() {
@@ -167,8 +196,9 @@ final class GameTrackerState: ObservableObject {
 
     @discardableResult
     func setSelfHand(_ cards: [CardRank]) -> Bool {
-        guard cards.count <= 20 else {
-            anomalies.append(AnomalyLogItem(kind: "self_hand_limit", detail: "己方手牌总数不能超过 20 张"))
+        let maxHand = activeCatalogEntry.effectiveMaxSelfHandCount
+        guard cards.count <= maxHand else {
+            anomalies.append(AnomalyLogItem(kind: "self_hand_limit", detail: "己方手牌总数不能超过 \(maxHand) 张"))
             return false
         }
         var next = CardRank.emptyCountMap()
@@ -184,7 +214,8 @@ final class GameTrackerState: ObservableObject {
         if !hasSelfHand {
             knownHand = next
             hasSelfHand = true
-            if cards.count == 17 || cards.count == 20 {
+            let initHandTarget = activeCatalogEntry.handSizePerPlayer ?? 17
+            if cards.count == initHandTarget || cards.count == maxHand {
                 initialHandLocked = true
             }
             unknownOutsideHandCeiling = unknownOutsideHandTotal
@@ -222,7 +253,7 @@ final class GameTrackerState: ObservableObject {
             knownHand[rank, default: 0] -= count
             playedCards[rank, default: 0] += count
         }
-        if unknownOutsideHandTotal > beforeUnknown || unknownOutsideHandTotal > (unknownOutsideHandCeiling ?? 54) {
+        if unknownOutsideHandTotal > beforeUnknown || unknownOutsideHandTotal > (unknownOutsideHandCeiling ?? standardRankDeckTotal) {
             for (rank, count) in removedCountMap where count > 0 {
                 knownHand[rank, default: 0] += count
                 playedCards[rank, default: 0] -= count
@@ -413,7 +444,7 @@ final class GameTrackerState: ObservableObject {
             playedCards[rank, default: 0] += count
         }
         if unknownOutsideHandTotal > beforeUnknown
-            || unknownOutsideHandTotal > (unknownOutsideHandCeiling ?? 54)
+            || unknownOutsideHandTotal > (unknownOutsideHandCeiling ?? standardRankDeckTotal)
             || unknownOutsideHand != beforeUnknownMap {
             for (rank, count) in needed where count > 0 {
                 knownHand[rank, default: 0] += count
@@ -437,8 +468,8 @@ final class GameTrackerState: ObservableObject {
         for c in removed { toRestore[c, default: 0] += 1 }
         for (rank, count) in toRestore where count > 0 {
             guard (playedCards[rank] ?? 0) >= count,
-                  knownHandTotal + removed.count <= 20,
-                  (knownHand[rank] ?? 0) + count <= rank.initialCount else {
+                  knownHandTotal + removed.count <= activeCatalogEntry.effectiveMaxSelfHandCount,
+                  (knownHand[rank] ?? 0) + count <= activeCatalogEntry.maxCount(for: rank) else {
                 return false
             }
         }
@@ -522,16 +553,23 @@ final class GameTrackerState: ObservableObject {
             anomalies.append(AnomalyLogItem(kind: "low_confidence", detail: "置信度不足 (\(conf))，已拦截自动扣牌"))
             return false
         }
-        guard let play = DoudizhuRules.classify(cards) else {
-            anomalies.append(AnomalyLogItem(kind: "invalid_hand", detail: "非法牌型，已拦截"))
-            return false
-        }
-        if enforceBeatRule, let target = activePlay, let leader = activePlayer, leader != player {
-            guard DoudizhuRules.canBeat(play, target: target) else {
-                anomalies.append(AnomalyLogItem(kind: "cannot_beat", detail: "出牌压不过当前桌面牌"))
+        let classifiedPlay = DoudizhuRules.classify(cards)
+        if activeCatalogEntry.isClassicDouZeroDoudizhu {
+            guard let play = classifiedPlay else {
+                anomalies.append(AnomalyLogItem(kind: "invalid_hand", detail: "非法牌型，已拦截"))
                 return false
             }
+            if enforceBeatRule, let target = activePlay, let leader = activePlayer, leader != player {
+                guard DoudizhuRules.canBeat(play, target: target) else {
+                    anomalies.append(AnomalyLogItem(kind: "cannot_beat", detail: "出牌压不过当前桌面牌"))
+                    return false
+                }
+            }
+        } else if cards.isEmpty {
+            anomalies.append(AnomalyLogItem(kind: "invalid_hand", detail: "出牌为空，已拦截"))
+            return false
         }
+        let play = classifiedPlay
         var needed = CardRank.emptyCountMap()
         for c in cards { needed[c, default: 0] += 1 }
         let unplayed = unplayedTotal
@@ -598,7 +636,7 @@ final class GameTrackerState: ObservableObject {
         }
         confirmedEventIds.insert(eventId)
         consecutivePasses += 1
-        if consecutivePasses >= 2 {
+        if consecutivePasses >= max(1, activeCatalogEntry.playerCount - 1) {
             activePlay = nil
             activePlayer = nil
             consecutivePasses = 0
@@ -609,7 +647,7 @@ final class GameTrackerState: ObservableObject {
     func toPiPPayload(mode: CountingViewMode? = nil) -> PiPPayload {
         let selected = mode ?? viewMode
         let source = selected == .unknownOutsideHand ? unknownOutsideHand : unplayedTotal
-        let cols = CardRank.allCases.map {
+        let cols = activeCatalogEntry.activeDisplayRanks.map {
             PiPColumnItem(rank: $0, display: $0.displayTitle, count: source[$0] ?? 0)
         }
         return PiPPayload(
@@ -622,9 +660,10 @@ final class GameTrackerState: ObservableObject {
     }
 
     func manualDecrement(_ rank: CardRank) {
+        let cap = activeCatalogEntry.maxCount(for: rank)
         let currentPlayed = playedCards[rank] ?? 0
-        guard currentPlayed < rank.initialCount else { return }
-        if hasSelfHand && (knownHand[rank] ?? 0) > rank.initialCount - (currentPlayed + 1) {
+        guard currentPlayed < cap else { return }
+        if hasSelfHand && (knownHand[rank] ?? 0) > cap - (currentPlayed + 1) {
             return
         }
         playedCards[rank] = currentPlayed + 1
@@ -647,8 +686,9 @@ final class GameTrackerState: ObservableObject {
             canUndoManualChange = false
             return false
         }
+        let cap = activeCatalogEntry.maxCount(for: last.rank)
         let current = playedCards[last.rank] ?? 0
-        let reverted = max(0, min(last.rank.initialCount, current - last.deltaPlayed))
+        let reverted = max(0, min(cap, current - last.deltaPlayed))
         playedCards[last.rank] = reverted
         canUndoManualChange = !manualUndoStack.isEmpty
         return true
@@ -709,6 +749,7 @@ final class GameTrackerState: ObservableObject {
         playHistory.removeAll()
         lastValidPlay = nil
         lastRestoredSessionNotice = nil
+        extraWildcardsRemaining = activeCatalogEntry.extraWildcardCount
     }
 
     func makeSnapshot() -> GameTrackerSnapshot {
@@ -737,10 +778,11 @@ final class GameTrackerState: ObservableObject {
         var nextKnown = CardRank.emptyCountMap()
         var nextPlayed = CardRank.emptyCountMap()
         for rank in CardRank.allCases {
+            let cap = activeCatalogEntry.maxCount(for: rank)
             let p = snapshot.playedCards[rank.rawValue] ?? 0
             let k = snapshot.knownHand[rank.rawValue] ?? 0
-            guard p >= 0, p <= rank.initialCount, k >= 0, k <= rank.initialCount - p else {
-                anomalies.append(AnomalyLogItem(kind: "restore_corrupted", detail: "恢复存档计数校验失败，已重置为标准 54 张"))
+            guard p >= 0, p <= cap, k >= 0, k <= cap - p else {
+                anomalies.append(AnomalyLogItem(kind: "restore_corrupted", detail: "恢复存档计数校验失败，已重置为当前牌库默认值"))
                 reset()
                 return false
             }

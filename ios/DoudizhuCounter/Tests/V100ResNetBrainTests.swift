@@ -551,7 +551,7 @@ final class V100ResNetBrainTests: XCTestCase {
             switch seat {
             case .left: return 620
             case .right: return 1930
-            case .selfSeat: return 1278
+            case .selfSeat, .top: return 1278
             }
         }()
         return TableSeatPlay(

@@ -85,10 +85,14 @@ struct ScreenshotRecognitionReport: Codable, Sendable {
     let tablePlays: [TableSeatPlay]
     let leftRemainingCount: Int?
     let rightRemainingCount: Int?
+    var topRemainingCount: Int? = nil
     let leftCountConfidence: Double?
     let rightCountConfidence: Double?
+    var topCountConfidence: Double? = nil
     let leftCountRejectionReason: String?
     let rightCountRejectionReason: String?
+    var topCountRejectionReason: String? = nil
+    var roiResolutionSummary: String? = nil
     let publicKittyDetected: [CardRank]
     let normalized: Bool
     let imageWidth: Int
@@ -123,10 +127,14 @@ struct ScreenshotRecognitionReport: Codable, Sendable {
         tablePlays: [TableSeatPlay] = [],
         leftRemainingCount: Int? = nil,
         rightRemainingCount: Int? = nil,
+        topRemainingCount: Int? = nil,
         leftCountConfidence: Double? = nil,
         rightCountConfidence: Double? = nil,
+        topCountConfidence: Double? = nil,
         leftCountRejectionReason: String? = nil,
         rightCountRejectionReason: String? = nil,
+        topCountRejectionReason: String? = nil,
+        roiResolutionSummary: String? = nil,
         publicKittyDetected: [CardRank] = [],
         publicKittySource: PublicKittySource? = nil,
         normalized: Bool,
@@ -160,10 +168,14 @@ struct ScreenshotRecognitionReport: Codable, Sendable {
         self.tablePlays = tablePlays
         self.leftRemainingCount = leftRemainingCount
         self.rightRemainingCount = rightRemainingCount
+        self.topRemainingCount = topRemainingCount
         self.leftCountConfidence = leftCountConfidence
         self.rightCountConfidence = rightCountConfidence
+        self.topCountConfidence = topCountConfidence
         self.leftCountRejectionReason = leftCountRejectionReason
         self.rightCountRejectionReason = rightCountRejectionReason
+        self.topCountRejectionReason = topCountRejectionReason
+        self.roiResolutionSummary = roiResolutionSummary
         self.publicKittyDetected = publicKittyDetected
         self.normalized = normalized
         self.imageWidth = imageWidth
@@ -191,6 +203,9 @@ struct ScreenshotRecognitionReport: Codable, Sendable {
     var publicKitty: [CardRank] { publicKittyDetected }
     var leftPlayed: [CardRank] {
         tablePlays.filter { $0.seat == .left && $0.status == "visible" }.flatMap(\.cards)
+    }
+    var topPlayed: [CardRank] {
+        tablePlays.filter { $0.seat == .top && $0.status == "visible" }.flatMap(\.cards)
     }
     var rightPlayed: [CardRank] {
         tablePlays.filter { $0.seat == .right && $0.status == "visible" }.flatMap(\.cards)

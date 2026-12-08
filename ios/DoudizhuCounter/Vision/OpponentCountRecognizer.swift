@@ -14,6 +14,13 @@ struct OpponentCountReading: Codable, Sendable, Equatable {
 struct OpponentCountsResult: Codable, Sendable, Equatable {
     let left: OpponentCountReading
     let right: OpponentCountReading
+    var top: OpponentCountReading? = nil
+
+    init(left: OpponentCountReading, right: OpponentCountReading, top: OpponentCountReading? = nil) {
+        self.left = left
+        self.right = right
+        self.top = top
+    }
 }
 
 private struct NormalizedDigitTemplate: Sendable {
@@ -71,7 +78,9 @@ enum OpponentCountRecognizer {
     static func recognize(
         calibratedBuffer: BGRImageBuffer,
         leftROI: IntRect = leftBadgeROI,
-        rightROI: IntRect = rightBadgeROI
+        rightROI: IntRect = rightBadgeROI,
+        topROI: IntRect? = nil,
+        maxValidBadgeCount: Int = 20
     ) -> OpponentCountsResult {
         guard calibratedBuffer.isCompatibleLayout else {
             let err = OpponentCountReading(
@@ -80,16 +89,22 @@ enum OpponentCountRecognizer {
                 badgeDetected: false,
                 rejectionReason: "图像比例不兼容2556×1179"
             )
-            return OpponentCountsResult(left: err, right: err)
+            return OpponentCountsResult(left: err, right: err, top: topROI != nil ? err : nil)
         }
         let scale = Double(calibratedBuffer.width) / Double(BGRImageBuffer.calibratedWidth)
         return OpponentCountsResult(
-            left: recognizeBadge(in: calibratedBuffer, roi: leftROI, scale: scale),
-            right: recognizeBadge(in: calibratedBuffer, roi: rightROI, scale: scale)
+            left: recognizeBadge(in: calibratedBuffer, roi: leftROI, scale: scale, maxValidCount: maxValidBadgeCount),
+            right: recognizeBadge(in: calibratedBuffer, roi: rightROI, scale: scale, maxValidCount: maxValidBadgeCount),
+            top: topROI.map { recognizeBadge(in: calibratedBuffer, roi: $0, scale: scale, maxValidCount: maxValidBadgeCount) }
         )
     }
 
-    private static func recognizeBadge(in image: BGRImageBuffer, roi: IntRect, scale: Double = 1.0) -> OpponentCountReading {
+    private static func recognizeBadge(
+        in image: BGRImageBuffer,
+        roi: IntRect,
+        scale: Double = 1.0,
+        maxValidCount: Int = 20
+    ) -> OpponentCountReading {
         let crop = image.crop(x: roi.x, y: roi.y, width: roi.width, height: roi.height)
         let total = max(1, crop.width * crop.height)
 
@@ -343,14 +358,14 @@ enum OpponentCountRecognizer {
         }
 
         guard let parsed = Int(text),
-              (0...20).contains(parsed),
+              (0...max(20, maxValidCount)).contains(parsed),
               minScore >= minValidConfidence,
               minMargin >= minValidMargin else {
             return OpponentCountReading(
                 count: nil,
                 confidence: max(0, minScore),
                 badgeDetected: true,
-                rejectionReason: "数字置信度不足(\(String(format: "%.2f", minScore)),Δ=\(String(format: "%.2f", minMargin)))或非0~20数字"
+                rejectionReason: "数字置信度不足(\(String(format: "%.2f", minScore)),Δ=\(String(format: "%.2f", minMargin)))或非0~\(max(20, maxValidCount))数字"
             )
         }
 

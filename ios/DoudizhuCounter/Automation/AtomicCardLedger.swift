@@ -56,10 +56,38 @@ struct AtomicCommittedKey: Hashable, Codable, Sendable {
 struct AtomicLedgerAudit: Sendable, Equatable {
     let pool: [Int]
     let poolMap: [CardRank: Int]
+    let opponentHandsTotal: Int
+    let undealtReserveCount: Int
+    let extraWildcardsRemaining: Int
+    let totalDeckCards: Int
     let outsideTrueTotal: Int
     let poolTotal: Int
     let missingDelta: Int
     let statusText: String
+
+    init(
+        pool: [Int],
+        poolMap: [CardRank: Int],
+        opponentHandsTotal: Int? = nil,
+        undealtReserveCount: Int = 0,
+        extraWildcardsRemaining: Int = 0,
+        totalDeckCards: Int = 54,
+        outsideTrueTotal: Int,
+        poolTotal: Int,
+        missingDelta: Int,
+        statusText: String
+    ) {
+        self.pool = pool
+        self.poolMap = poolMap
+        self.opponentHandsTotal = opponentHandsTotal ?? max(0, outsideTrueTotal - undealtReserveCount)
+        self.undealtReserveCount = undealtReserveCount
+        self.extraWildcardsRemaining = extraWildcardsRemaining
+        self.totalDeckCards = totalDeckCards
+        self.outsideTrueTotal = outsideTrueTotal
+        self.poolTotal = poolTotal
+        self.missingDelta = missingDelta
+        self.statusText = statusText
+    }
 }
 
 struct AtomicLedgerFrameOutcome: Sendable {
@@ -74,8 +102,10 @@ struct AtomicCardLedgerSnapshot: Codable, Sendable, Equatable {
     let wPool: [Int]
     let leftCount: Int
     let rightCount: Int
+    let topCount: Int?
     let activeLeftTx: AtomicPendingTx?
     let activeRightTx: AtomicPendingTx?
+    let activeTopTx: AtomicPendingTx?
     let unresolvedTxs: [AtomicPendingTx]
     let committedKeys: [AtomicCommittedKey]
     let lastTableMoveSeat: PlayerSeat?
@@ -83,11 +113,76 @@ struct AtomicCardLedgerSnapshot: Codable, Sendable, Equatable {
     let lastFrameTs: Double
     let myRole: AtomicRole
     let bottom3: [Int]?
+    let catalogGameId: String?
+    let deckVector: [Int]?
+    let totalDeckCards: Int?
+    let undealtReserveCount: Int?
+    let extraWildcardTotal: Int?
+    let extraWildcardsRemaining: Int?
+    let levelRankRaw: String?
+    let fengRenPeiRemaining: Int?
+    let activeOpponentSeats: [PlayerSeat]?
+    let enforceDoudizhuMoveClassifier: Bool?
+
+    init(
+        o0: [Int],
+        wPool: [Int],
+        leftCount: Int,
+        rightCount: Int,
+        topCount: Int? = 0,
+        activeLeftTx: AtomicPendingTx?,
+        activeRightTx: AtomicPendingTx?,
+        activeTopTx: AtomicPendingTx? = nil,
+        unresolvedTxs: [AtomicPendingTx],
+        committedKeys: [AtomicCommittedKey],
+        lastTableMoveSeat: PlayerSeat?,
+        lastTableMoveSig: MoveSignature?,
+        lastFrameTs: Double,
+        myRole: AtomicRole,
+        bottom3: [Int]?,
+        catalogGameId: String? = "doudizhu_classic_3p",
+        deckVector: [Int]? = AtomicCardAlgebra.deckVector,
+        totalDeckCards: Int? = 54,
+        undealtReserveCount: Int? = 0,
+        extraWildcardTotal: Int? = 0,
+        extraWildcardsRemaining: Int? = 0,
+        levelRankRaw: String? = nil,
+        fengRenPeiRemaining: Int? = 0,
+        activeOpponentSeats: [PlayerSeat]? = [.left, .right],
+        enforceDoudizhuMoveClassifier: Bool? = true
+    ) {
+        self.o0 = o0
+        self.wPool = wPool
+        self.leftCount = leftCount
+        self.rightCount = rightCount
+        self.topCount = topCount
+        self.activeLeftTx = activeLeftTx
+        self.activeRightTx = activeRightTx
+        self.activeTopTx = activeTopTx
+        self.unresolvedTxs = unresolvedTxs
+        self.committedKeys = committedKeys
+        self.lastTableMoveSeat = lastTableMoveSeat
+        self.lastTableMoveSig = lastTableMoveSig
+        self.lastFrameTs = lastFrameTs
+        self.myRole = myRole
+        self.bottom3 = bottom3
+        self.catalogGameId = catalogGameId
+        self.deckVector = deckVector
+        self.totalDeckCards = totalDeckCards
+        self.undealtReserveCount = undealtReserveCount
+        self.extraWildcardTotal = extraWildcardTotal
+        self.extraWildcardsRemaining = extraWildcardsRemaining
+        self.levelRankRaw = levelRankRaw
+        self.fengRenPeiRemaining = fengRenPeiRemaining
+        self.activeOpponentSeats = activeOpponentSeats
+        self.enforceDoudizhuMoveClassifier = enforceDoudizhuMoveClassifier
+    }
 }
 
 enum AtomicLedgerError: Error, LocalizedError {
     case invalidInitialHandCount(expected: Int, actual: Int)
     case nonConservingInitialTotals(left: Int, right: Int, me: Int)
+    case nonConservingCatalogTotals(expected: Int, actual: Int)
     case initialHandExceedsDeck
     case kittyConflictsWithInitialHand
 
@@ -97,8 +192,10 @@ enum AtomicLedgerError: Error, LocalizedError {
             return "己方初始手牌张数不合法（期望 \(expected)，实际 \(actual)）"
         case .nonConservingInitialTotals(let l, let r, let m):
             return "开局总张数不守恒（左\(l)+右\(r)+己\(m) != 54）"
+        case .nonConservingCatalogTotals(let expected, let actual):
+            return "开局牌库张数不守恒（期望 \(expected)，实际 \(actual)）"
         case .initialHandExceedsDeck:
-            return "初始手牌超过54张牌库上限"
+            return "初始手牌超过当前牌库单门上限"
         case .kittyConflictsWithInitialHand:
             return "地主底牌与己方初始手牌冲突(OCR需重检)"
         }
@@ -274,8 +371,10 @@ final class AtomicCardLedger {
     private(set) var wPool: [Int]
     private(set) var leftCount: Int
     private(set) var rightCount: Int
+    private(set) var topCount: Int = 0
     private(set) var activeLeftTx: AtomicPendingTx?
     private(set) var activeRightTx: AtomicPendingTx?
+    private(set) var activeTopTx: AtomicPendingTx?
     private(set) var unresolvedTxs: [AtomicPendingTx] = []
     private(set) var committedKeys: Set<AtomicCommittedKey> = []
     private(set) var lastTableMoveSeat: PlayerSeat?
@@ -283,6 +382,21 @@ final class AtomicCardLedger {
     private(set) var lastFrameTs: Double = 0
     let myRole: AtomicRole
     let bottom3: [Int]?
+
+    // v2.2.0 数据驱动多游戏扩展字段（默认向后兼容 54 张经典斗地主）
+    let catalogGameId: String
+    let deckVector: [Int]
+    let totalDeckCards: Int
+    let undealtReserveCount: Int
+    let extraWildcardTotal: Int
+    private(set) var extraWildcardsRemaining: Int
+    let activeOpponentSeats: [PlayerSeat]
+    let maxHandPerSeat: Int
+    let enforceDoudizhuMoveClassifier: Bool
+    let hasLevelCardRule: Bool
+    let hasFengRenPeiRule: Bool
+    private(set) var levelRank: CardRank?
+    private(set) var fengRenPeiRemaining: Int
 
     init(
         myInitialHand: [Int],
@@ -314,6 +428,102 @@ final class AtomicCardLedger {
         self.wPool = o0Vec
         self.leftCount = leftInitCount
         self.rightCount = rightInitCount
+        self.topCount = 0
+        self.catalogGameId = "doudizhu_classic_3p"
+        self.deckVector = AtomicCardAlgebra.deckVector
+        self.totalDeckCards = 54
+        self.undealtReserveCount = 0
+        self.extraWildcardTotal = 0
+        self.extraWildcardsRemaining = 0
+        self.activeOpponentSeats = [.left, .right]
+        self.maxHandPerSeat = 20
+        self.enforceDoudizhuMoveClassifier = true
+        self.hasLevelCardRule = false
+        self.hasFengRenPeiRule = false
+        self.levelRank = nil
+        self.fengRenPeiRemaining = 0
+    }
+
+    /// 由 `GameCatalogEntry` 直接驱动初始化 1~2 副牌、2~4 人局、留底废牌及级牌/逢人配账本
+    init(
+        catalogEntry: GameCatalogEntry,
+        myInitialHand: [Int]? = nil,
+        seatInitialCounts: [PlayerSeat: Int]? = nil,
+        levelRank: CardRank? = nil
+    ) throws {
+        let targetDeck = catalogEntry.deckVector
+        let meVec = myInitialHand ?? [Int](repeating: 0, count: 15)
+        guard meVec.count == 15 else {
+            throw AtomicLedgerError.initialHandExceedsDeck
+        }
+        let o0Vec = AtomicCardAlgebra.vecSub(targetDeck, meVec)
+        guard o0Vec.allSatisfy({ $0 >= 0 }) else {
+            throw AtomicLedgerError.initialHandExceedsDeck
+        }
+        let expectedTotal = catalogEntry.totalCards
+        let actualDeckSum = AtomicCardAlgebra.vecSum(targetDeck) + catalogEntry.extraWildcardCount
+        guard actualDeckSum == expectedTotal else {
+            throw AtomicLedgerError.nonConservingCatalogTotals(expected: expectedTotal, actual: actualDeckSum)
+        }
+
+        let oppSeats = catalogEntry.activeOpponentSeats
+        var initLeft = 0
+        var initTop = 0
+        var initRight = 0
+        if let provided = seatInitialCounts {
+            initLeft = provided[.left] ?? 0
+            initTop = provided[.top] ?? 0
+            initRight = provided[.right] ?? 0
+        } else if let perSeat = catalogEntry.handSizePerPlayer {
+            for seat in oppSeats {
+                switch seat {
+                case .left: initLeft = perSeat
+                case .top: initTop = perSeat
+                case .right: initRight = perSeat
+                case .selfSeat: break
+                }
+            }
+        } else {
+            let remainingPoolForPlayers = max(0, AtomicCardAlgebra.vecSum(o0Vec) - catalogEntry.undealtReserveCount)
+            let divisor = myInitialHand == nil ? max(1, catalogEntry.playerCount) : max(1, oppSeats.count)
+            let base = remainingPoolForPlayers / divisor
+            for seat in oppSeats {
+                switch seat {
+                case .left: initLeft = base
+                case .top: initTop = base
+                case .right: initRight = base
+                case .selfSeat: break
+                }
+            }
+        }
+
+        let resolvedLevelRank: CardRank? = catalogEntry.specialRules.hasLevelCard ? (levelRank ?? .two) : nil
+        let resolvedFengRenPei: Int = {
+            guard catalogEntry.specialRules.hasFengRenPei, let lr = resolvedLevelRank else { return 0 }
+            let idx = AtomicCardAlgebra.rankIndex[lr] ?? 2
+            return min(2, o0Vec[idx])
+        }()
+
+        self.myRole = .peasant
+        self.bottom3 = nil
+        self.o0 = o0Vec
+        self.wPool = o0Vec
+        self.leftCount = initLeft
+        self.topCount = initTop
+        self.rightCount = initRight
+        self.catalogGameId = catalogEntry.id
+        self.deckVector = targetDeck
+        self.totalDeckCards = expectedTotal
+        self.undealtReserveCount = catalogEntry.undealtReserveCount
+        self.extraWildcardTotal = catalogEntry.extraWildcardCount
+        self.extraWildcardsRemaining = catalogEntry.extraWildcardCount
+        self.activeOpponentSeats = oppSeats
+        self.maxHandPerSeat = max(20, catalogEntry.effectiveMaxSelfHandCount)
+        self.enforceDoudizhuMoveClassifier = catalogEntry.isClassicDouZeroDoudizhu
+        self.hasLevelCardRule = catalogEntry.specialRules.hasLevelCard
+        self.hasFengRenPeiRule = catalogEntry.specialRules.hasFengRenPei
+        self.levelRank = resolvedLevelRank
+        self.fengRenPeiRemaining = resolvedFengRenPei
     }
 
     init(snapshot: AtomicCardLedgerSnapshot) {
@@ -323,13 +533,29 @@ final class AtomicCardLedger {
         self.wPool = snapshot.wPool
         self.leftCount = snapshot.leftCount
         self.rightCount = snapshot.rightCount
+        self.topCount = snapshot.topCount ?? 0
         self.activeLeftTx = snapshot.activeLeftTx
         self.activeRightTx = snapshot.activeRightTx
+        self.activeTopTx = snapshot.activeTopTx
         self.unresolvedTxs = snapshot.unresolvedTxs
         self.committedKeys = Set(snapshot.committedKeys)
         self.lastTableMoveSeat = snapshot.lastTableMoveSeat
         self.lastTableMoveSig = snapshot.lastTableMoveSig
         self.lastFrameTs = snapshot.lastFrameTs
+        self.catalogGameId = snapshot.catalogGameId ?? "doudizhu_classic_3p"
+        self.deckVector = snapshot.deckVector ?? AtomicCardAlgebra.deckVector
+        self.totalDeckCards = snapshot.totalDeckCards ?? 54
+        self.undealtReserveCount = snapshot.undealtReserveCount ?? 0
+        self.extraWildcardTotal = snapshot.extraWildcardTotal ?? 0
+        self.extraWildcardsRemaining = snapshot.extraWildcardsRemaining ?? 0
+        let seats = snapshot.activeOpponentSeats ?? [.left, .right]
+        self.activeOpponentSeats = seats
+        self.maxHandPerSeat = max(20, (snapshot.totalDeckCards ?? 54) / max(1, seats.count))
+        self.enforceDoudizhuMoveClassifier = snapshot.enforceDoudizhuMoveClassifier ?? true
+        self.levelRank = snapshot.levelRankRaw.flatMap { CardRank(rawValue: $0) }
+        self.hasLevelCardRule = (self.levelRank != nil)
+        self.hasFengRenPeiRule = (snapshot.fengRenPeiRemaining ?? 0) > 0
+        self.fengRenPeiRemaining = snapshot.fengRenPeiRemaining ?? 0
     }
 
     func makeSnapshot() -> AtomicCardLedgerSnapshot {
@@ -338,15 +564,27 @@ final class AtomicCardLedger {
             wPool: wPool,
             leftCount: leftCount,
             rightCount: rightCount,
+            topCount: topCount,
             activeLeftTx: activeLeftTx,
             activeRightTx: activeRightTx,
+            activeTopTx: activeTopTx,
             unresolvedTxs: unresolvedTxs,
             committedKeys: Array(committedKeys),
             lastTableMoveSeat: lastTableMoveSeat,
             lastTableMoveSig: lastTableMoveSig,
             lastFrameTs: lastFrameTs,
             myRole: myRole,
-            bottom3: bottom3
+            bottom3: bottom3,
+            catalogGameId: catalogGameId,
+            deckVector: deckVector,
+            totalDeckCards: totalDeckCards,
+            undealtReserveCount: undealtReserveCount,
+            extraWildcardTotal: extraWildcardTotal,
+            extraWildcardsRemaining: extraWildcardsRemaining,
+            levelRankRaw: levelRank?.rawValue,
+            fengRenPeiRemaining: fengRenPeiRemaining,
+            activeOpponentSeats: activeOpponentSeats,
+            enforceDoudizhuMoveClassifier: enforceDoudizhuMoveClassifier
         )
     }
 
@@ -355,36 +593,88 @@ final class AtomicCardLedger {
         self.wPool = snapshot.wPool
         self.leftCount = snapshot.leftCount
         self.rightCount = snapshot.rightCount
+        self.topCount = snapshot.topCount ?? 0
         self.activeLeftTx = snapshot.activeLeftTx
         self.activeRightTx = snapshot.activeRightTx
+        self.activeTopTx = snapshot.activeTopTx
         self.unresolvedTxs = snapshot.unresolvedTxs
         self.committedKeys = Set(snapshot.committedKeys)
         self.lastTableMoveSeat = snapshot.lastTableMoveSeat
         self.lastTableMoveSig = snapshot.lastTableMoveSig
         self.lastFrameTs = snapshot.lastFrameTs
+        self.extraWildcardsRemaining = snapshot.extraWildcardsRemaining ?? 0
+        if let lrRaw = snapshot.levelRankRaw {
+            self.levelRank = CardRank(rawValue: lrRaw)
+        }
+        if let frp = snapshot.fengRenPeiRemaining {
+            self.fengRenPeiRemaining = frp
+        }
+    }
+
+    func setLevelRank(_ rank: CardRank) {
+        guard hasLevelCardRule else { return }
+        levelRank = rank
+        if hasFengRenPeiRule, let idx = AtomicCardAlgebra.rankIndex[rank] {
+            fengRenPeiRemaining = min(2, wPool[idx])
+        }
+    }
+
+    func adjustFengRenPei(delta: Int) {
+        guard hasFengRenPeiRule, let rank = levelRank, let idx = AtomicCardAlgebra.rankIndex[rank] else { return }
+        let cap = min(2, wPool[idx])
+        fengRenPeiRemaining = max(0, min(cap, fengRenPeiRemaining + delta))
+    }
+
+    var opponentHandsTotal: Int {
+        var sum = 0
+        for seat in activeOpponentSeats {
+            sum += currentCount(for: seat)
+        }
+        return sum
+    }
+
+    var poolTotalIncludingExtra: Int {
+        AtomicCardAlgebra.vecSum(wPool) + extraWildcardsRemaining
+    }
+
+    private func syncFengRenPeiCeilingIfNeeded() {
+        guard hasFengRenPeiRule, let rank = levelRank, let idx = AtomicCardAlgebra.rankIndex[rank] else { return }
+        fengRenPeiRemaining = min(fengRenPeiRemaining, wPool[idx])
     }
 
     private func activeTx(for seat: PlayerSeat) -> AtomicPendingTx? {
-        seat == .left ? activeLeftTx : activeRightTx
+        switch seat {
+        case .left: return activeLeftTx
+        case .right: return activeRightTx
+        case .top: return activeTopTx
+        case .selfSeat: return nil
+        }
     }
 
     private func setActiveTx(_ tx: AtomicPendingTx?, for seat: PlayerSeat) {
-        if seat == .left {
-            activeLeftTx = tx
-        } else if seat == .right {
-            activeRightTx = tx
+        switch seat {
+        case .left: activeLeftTx = tx
+        case .right: activeRightTx = tx
+        case .top: activeTopTx = tx
+        case .selfSeat: break
         }
     }
 
     private func currentCount(for seat: PlayerSeat) -> Int {
-        seat == .left ? leftCount : rightCount
+        switch seat {
+        case .left: return leftCount
+        case .right: return rightCount
+        case .top: return topCount
+        case .selfSeat: return 0
+        }
     }
 
     private func setCurrentCount(_ count: Int, for seat: PlayerSeat) {
-        if seat == .left {
-            leftCount = count
-        } else if seat == .right {
-            rightCount = count
+        switch seat {
+        case .left: leftCount = count
+        case .right: rightCount = count
+        case .top: topCount = count
+        case .selfSeat: break
         }
     }
 
@@ -399,9 +689,9 @@ final class AtomicCardLedger {
     /// Reversibly heals a seat's remaining count upward when subsequent clear frames recover from a
     /// temporary low/occluded badge misread, shrinking matching unresolved false-missing transactions.
     func healReboundCount(seat: PlayerSeat, to reboundCount: Int) {
-        guard seat == .left || seat == .right else { return }
+        guard activeOpponentSeats.contains(seat) else { return }
         let oldC = currentCount(for: seat)
-        guard reboundCount > oldC, reboundCount <= 20 else { return }
+        guard reboundCount > oldC, reboundCount <= maxHandPerSeat else { return }
         var remainingGain = reboundCount - oldC
         setCurrentCount(reboundCount, for: seat)
 
@@ -413,7 +703,7 @@ final class AtomicCardLedger {
                 let shrunk = AtomicPendingTx(
                     player: tx.player,
                     cBefore: tx.cBefore,
-                    cAfter: min(20, tx.cAfter + remainingGain),
+                    cAfter: min(maxHandPerSeat, tx.cAfter + remainingGain),
                     size: tx.size - remainingGain,
                     singleTurnGuaranteed: false,
                     prevMove: tx.prevMove,
@@ -436,7 +726,7 @@ final class AtomicCardLedger {
                         nextTxs.append(AtomicPendingTx(
                             player: tx.player,
                             cBefore: tx.cBefore,
-                            cAfter: min(20, tx.cAfter + remainingGain),
+                            cAfter: min(maxHandPerSeat, tx.cAfter + remainingGain),
                             size: tx.size - remainingGain,
                             singleTurnGuaranteed: false,
                             prevMove: nil,
@@ -462,10 +752,11 @@ final class AtomicCardLedger {
     /// deducting it from `wPool`, reconciling `unresolvedTxs`, and marking the committed badge key.
     @discardableResult
     func reclaimUnresolvedPlay(seat: PlayerSeat, cards: [CardRank]) -> Bool {
-        guard (seat == .left || seat == .right), !cards.isEmpty else { return false }
+        guard activeOpponentSeats.contains(seat), !cards.isEmpty else { return false }
         let vec = AtomicCardAlgebra.vecFromRanks(cards)
         guard AtomicCardAlgebra.vecLe(vec, wPool) else { return false }
         wPool = AtomicCardAlgebra.vecSub(wPool, vec)
+        syncFengRenPeiCeilingIfNeeded()
         if let sig = AtomicCardAlgebra.classifyMove(vec) {
             lastTableMoveSeat = seat
             lastTableMoveSig = sig
@@ -513,15 +804,17 @@ final class AtomicCardLedger {
         return deduced
     }
 
-    /// Processes a single snapshot frame with monotonic badge filtering, same-frame dual-seat ordering,
+    /// Processes a single snapshot frame with monotonic badge filtering, same-frame dual/multi-seat ordering,
     /// zero-delay legal-move commitment, and exact Theorems 1-3 unique deduction.
     @discardableResult
     func observeFrame(
         ts: Double,
         cLeft: Int?,
         cRight: Int?,
+        cTop: Int? = nil,
         tableLeft: [Int]?,
         tableRight: [Int]?,
+        tableTop: [Int]? = nil,
         myPlayedSig: MoveSignature? = nil,
         autoSolveHidden: Bool = true
     ) -> AtomicLedgerFrameOutcome {
@@ -534,9 +827,10 @@ final class AtomicCardLedger {
             lastTableMoveSig = myPlayedSig
         }
 
-        // Order dual-seat simultaneous observations so the weaker lead move precedes the stronger counter move.
-        var seatOrder: [PlayerSeat] = [.left, .right]
-        if let tl = tableLeft, let tr = tableRight,
+        // Order simultaneous observations so the weaker lead move precedes the stronger counter move.
+        var seatOrder: [PlayerSeat] = activeOpponentSeats
+        if activeOpponentSeats == [.left, .right],
+           let tl = tableLeft, let tr = tableRight,
            let sigL = AtomicCardAlgebra.classifyMove(tl),
            let sigR = AtomicCardAlgebra.classifyMove(tr),
            AtomicCardAlgebra.canBeat(sigL, over: sigR),
@@ -549,7 +843,15 @@ final class AtomicCardLedger {
         var dirtyVisible = false
 
         for seat in seatOrder {
-            let obsC = (seat == .left ? cLeft : cRight) ?? currentCount(for: seat)
+            let observedBadge: Int? = {
+                switch seat {
+                case .left: return cLeft
+                case .right: return cRight
+                case .top: return cTop
+                case .selfSeat: return nil
+                }
+            }()
+            let obsC = observedBadge ?? currentCount(for: seat)
             let oldC = currentCount(for: seat)
             if obsC > oldC || obsC < 0 {
                 // Ignore upward badge OCR bounce within the same round.
@@ -579,17 +881,29 @@ final class AtomicCardLedger {
                 setCurrentCount(obsC, for: seat)
             }
 
-            let obsTbl = (seat == .left ? tableLeft : tableRight)
+            let obsTbl: [Int]? = {
+                switch seat {
+                case .left: return tableLeft
+                case .right: return tableRight
+                case .top: return tableTop
+                case .selfSeat: return nil
+                }
+            }()
             if var tx = activeTx(for: seat), tx.resolvedVec == nil, let tbl = obsTbl {
-                if AtomicCardAlgebra.vecSum(tbl) == tx.size && AtomicCardAlgebra.vecLe(tbl, wPool),
-                   let sig = AtomicCardAlgebra.classifyMove(tbl) {
+                let sig = AtomicCardAlgebra.classifyMove(tbl)
+                let sizeAndPoolOK = AtomicCardAlgebra.vecSum(tbl) == tx.size && AtomicCardAlgebra.vecLe(tbl, wPool)
+                let moveAllowed = !enforceDoudizhuMoveClassifier || (sig != nil)
+                if sizeAndPoolOK && moveAllowed {
                     wPool = AtomicCardAlgebra.vecSub(wPool, tbl)
+                    syncFengRenPeiCeilingIfNeeded()
                     tx.resolvedVec = tbl
                     let committedKey = AtomicCommittedKey(player: seat, cBefore: tx.cBefore, cAfter: tx.cAfter)
                     committedKeys.insert(committedKey)
                     setActiveTx(nil, for: seat)
                     lastTableMoveSeat = seat
-                    lastTableMoveSig = sig
+                    if let sig {
+                        lastTableMoveSig = sig
+                    }
                     committedPlays.append((seat: seat, cards: AtomicCardAlgebra.ranksFromVec(tbl), key: committedKey))
                     didMutate = true
                 } else {
@@ -619,6 +933,7 @@ final class AtomicCardLedger {
         let vec = AtomicCardAlgebra.vecFromRanks(cards)
         guard AtomicCardAlgebra.vecLe(vec, wPool) else { return false }
         wPool = AtomicCardAlgebra.vecSub(wPool, vec)
+        syncFengRenPeiCeilingIfNeeded()
         return true
     }
 
@@ -627,10 +942,11 @@ final class AtomicCardLedger {
     /// subsequent frames when the badge recovers will not double-deduct the same play.
     @discardableResult
     func recordExternalTablePlay(seat: PlayerSeat, cards: [CardRank]) -> Bool {
-        guard seat == .left || seat == .right, !cards.isEmpty else { return false }
+        guard activeOpponentSeats.contains(seat), !cards.isEmpty else { return false }
         let vec = AtomicCardAlgebra.vecFromRanks(cards)
         guard AtomicCardAlgebra.vecLe(vec, wPool) else { return false }
         wPool = AtomicCardAlgebra.vecSub(wPool, vec)
+        syncFengRenPeiCeilingIfNeeded()
 
         let oldC = currentCount(for: seat)
         let newC = max(0, oldC - cards.count)
@@ -647,8 +963,9 @@ final class AtomicCardLedger {
     }
 
     func audit() -> AtomicLedgerAudit {
-        let cOut = leftCount + rightCount
-        let poolSum = AtomicCardAlgebra.vecSum(wPool)
+        let oppHands = opponentHandsTotal
+        let cOut = oppHands + undealtReserveCount
+        let poolSum = poolTotalIncludingExtra
         let delta = poolSum - cOut
         let status: String
         if delta == 0 {
@@ -661,6 +978,10 @@ final class AtomicCardLedger {
         return AtomicLedgerAudit(
             pool: wPool,
             poolMap: AtomicCardAlgebra.mapFromVec(wPool),
+            opponentHandsTotal: oppHands,
+            undealtReserveCount: undealtReserveCount,
+            extraWildcardsRemaining: extraWildcardsRemaining,
+            totalDeckCards: totalDeckCards,
             outsideTrueTotal: cOut,
             poolTotal: poolSum,
             missingDelta: delta,
@@ -669,42 +990,52 @@ final class AtomicCardLedger {
     }
 
     private func tryExactUniqueDeduction() -> [(seat: PlayerSeat, cards: [CardRank], theorem: String)] {
-        let cOut = leftCount + rightCount
-        let delta = AtomicCardAlgebra.vecSum(wPool) - cOut
+        let oppHands = opponentHandsTotal
+        let cOut = oppHands + undealtReserveCount
+        let delta = poolTotalIncludingExtra - cOut
         guard delta > 0 else { return [] }
 
-        // Theorem 1: Both opponents finished (cOut == 0) -> entire remaining pool was played.
-        if cOut == 0 {
+        // 留底/未发废牌 > 0 且无独立额外赖子时，不得在对手出光手牌时清空废牌堆（定理 1 仅适用于零留底局面）
+        if undealtReserveCount == 0 && extraWildcardsRemaining == 0 && oppHands == 0 {
             let cards = AtomicCardAlgebra.ranksFromVec(wPool)
             wPool = [Int](repeating: 0, count: 15)
+            syncFengRenPeiCeilingIfNeeded()
             unresolvedTxs.removeAll()
             activeLeftTx = nil
             activeRightTx = nil
-            return cards.isEmpty ? [] : [(seat: .right, cards: cards, theorem: "定理1(残局清零)")]
+            activeTopTx = nil
+            let targetSeat = activeOpponentSeats.last ?? .right
+            return cards.isEmpty ? [] : [(seat: targetSeat, cards: cards, theorem: "定理1(残局清零)")]
         }
 
         // Theorem 2: Only one non-zero rank remains in W -> all delta cards must be that rank.
         let nonzero = wPool.enumerated().filter { $0.element > 0 }
-        if nonzero.count == 1, let only = nonzero.first, only.element >= delta {
+        if extraWildcardsRemaining == 0, nonzero.count == 1, let only = nonzero.first, only.element >= delta {
             wPool[only.offset] -= delta
+            syncFengRenPeiCeilingIfNeeded()
             let rank = CardRank.allCases[only.offset]
             let cards = Array(repeating: rank, count: delta)
             unresolvedTxs.removeAll()
             activeLeftTx = nil
             activeRightTx = nil
-            return [(seat: .left, cards: cards, theorem: "定理2(单花色池)")]
+            activeTopTx = nil
+            let targetSeat = activeOpponentSeats.first ?? .left
+            return [(seat: targetSeat, cards: cards, theorem: "定理2(单花色池)")]
         }
 
         // Theorem 3: Exactly 1 single-turn unresolved transaction whose unique legal candidate in W matches delta.
+        guard undealtReserveCount == 0 && enforceDoudizhuMoveClassifier else { return [] }
         var pendingAll = unresolvedTxs
         if let txL = activeLeftTx, txL.resolvedVec == nil { pendingAll.append(txL) }
         if let txR = activeRightTx, txR.resolvedVec == nil { pendingAll.append(txR) }
+        if let txT = activeTopTx, txT.resolvedVec == nil { pendingAll.append(txT) }
 
         if pendingAll.count == 1, let tx = pendingAll.first, tx.singleTurnGuaranteed,
            tx.size == delta, (1...4).contains(tx.size) {
             let cands = Self.enumerateLegalCandidates(wPool: wPool, count: tx.size, prev: tx.prevMove)
             if cands.count == 1, let sol = cands.first {
                 wPool = AtomicCardAlgebra.vecSub(wPool, sol)
+                syncFengRenPeiCeilingIfNeeded()
                 let key = AtomicCommittedKey(player: tx.player, cBefore: tx.cBefore, cAfter: tx.cAfter)
                 committedKeys.insert(key)
                 unresolvedTxs.removeAll()
