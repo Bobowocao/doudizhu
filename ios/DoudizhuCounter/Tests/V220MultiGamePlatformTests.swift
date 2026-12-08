@@ -134,8 +134,10 @@ final class V220MultiGamePlatformTests: XCTestCase {
         XCTAssertEqual(ledger.audit().outsideTrueTotal, 69)
         XCTAssertEqual(ledger.audit().poolTotal, 69)
         XCTAssertEqual(ledger.audit().missingDelta, 0)
-        // 外池原本 8 张 5 -> 顶出 2 张 + 右出 1 张 = 剩余 5 张 5 -> 逢人配上限仍可 <=2
-        XCTAssertEqual(ledger.audit().poolMap[.six], 1)
+        // 己方初始手牌含 2 张 6（外池初始 6 张），左炸弹 5 张 6 + 右顺子 3-7 含 1 张 6 -> 外池 6 归零；
+        // 外池原本 8 张 5 -> 顶出 2 张 5 + 右顺子出 1 张 5 = 剩余 5 张 5 -> 逢人配上限仍可 <=2
+        XCTAssertEqual(ledger.audit().poolMap[.six], 0)
+        XCTAssertEqual(ledger.audit().poolMap[.five], 5)
         ledger.setLevelRank(.ace)
         XCTAssertEqual(ledger.levelRank, .ace)
         XCTAssertEqual(ledger.fengRenPeiRemaining, 2)
